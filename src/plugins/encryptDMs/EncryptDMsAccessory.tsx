@@ -32,7 +32,8 @@ import { cl, ConversionResult, decryptMessage } from "./utils";
 // Discord's real message-content markup classes — applying them to our decrypted
 // text makes bold/italic/code/spoilers/headers/custom-emoji render exactly like a
 // native message instead of unstyled plain text.
-const MarkupClasses = findCssClassesLazy("markup", "messageContent");
+const MarkupClasses = findCssClassesLazy("markup", "codeContainer");
+const MessageContentClasses = findCssClassesLazy("messageContent", "markupRtl");
 
 const ConversionSetters = new Map<string, Set<(v: ConversionResult) => void>>();
 const DecodedMessages = new Map<string, ConversionResult>();
@@ -229,7 +230,7 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
             <EncryptDMsIcon width={16} height={16} className={cl("accessory-icon")} />
             <div className={cl("content")}>
                 {result && (
-                    <div className={classes(MarkupClasses.markup, MarkupClasses.messageContent, cl("decoded-text"))}>
+                    <div className={classes(MarkupClasses.markup, MessageContentClasses.messageContent, cl("decoded-text"))}>
                         {Parser.parse(result.text, true, {
                             channelId: message.channel_id,
                             messageId: message.id,
