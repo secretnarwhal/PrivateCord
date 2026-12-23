@@ -8,6 +8,8 @@ PrivateCord's plugins for the real Discord app, on top of [Valenced](https://val
 | GhostMessages | `/ghost`, a prefix or a mode for messages that delete themselves right after they arrive                       |
 | GifVault      | Folders, names, tags, search and sorting for your favorite GIFs. Hold a GIF or a folder in the GIF picker      |
 | Edit Locally  | Hold any message to change its text, only for you. MessageEditor on desktop                                    |
+| Chat Tray     | A tray in the chat bar with GIFs, stickers, gifts and the switches of the other plugins. Buttons can be pinned |
+| Translate     | Translates a message, or everything that you send or get, with Google Translate                                |
 
 Valenced already has a silent typing plugin and a message logger.
 

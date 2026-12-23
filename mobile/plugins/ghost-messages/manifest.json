@@ -5,7 +5,7 @@
     "description": "Send messages that delete themselves right after they arrive, with /ghost, a prefix or for everything you send.",
     "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
     "icon": "EyeSlashIcon",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "dependencies": {
         "valenced.api": { "version": ">=1 <2" },
         "discord": { "version": "*" }

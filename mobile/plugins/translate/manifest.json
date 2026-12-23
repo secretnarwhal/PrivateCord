@@ -1,0 +1,15 @@
+{
+    "format": 1,
+    "id": "privatecord.translate",
+    "name": "Translate",
+    "description": "Hold a message to translate it, or translate everything that you send or get. Uses Google Translate.",
+    "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+    "icon": "LanguageIcon",
+    "version": "1.0.0",
+    "dependencies": {
+        "valenced.api": { "version": ">=1 <2" },
+        "discord": { "version": "*" },
+        "privatecord.encrypt-dms": { "version": ">=1", "optional": true }
+    },
+    "dist": { "script": "index.js" }
+}

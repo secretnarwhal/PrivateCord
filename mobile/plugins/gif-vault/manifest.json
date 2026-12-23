@@ -5,7 +5,7 @@
     "description": "Turns your favorite GIFs into a file explorer, with folders in folders, names, tags, search and sorting. Can take over your folders from PrivateCord on desktop.",
     "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
     "icon": "FolderIcon",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "dependencies": {
         "valenced.api": { "version": ">=1 <2" },
         "discord": { "version": "*" }

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { openAlert } from "../../shared/alert";
+import { closeSheets, openAlert, openSheet } from "../../shared/sheets";
 import {
     createFolder, deleteFolder, Folder, FolderId, getGifFolder, getGifName, getPath, getSubtree, Gif,
     moveFolder, Sort, SORT_LABELS, updateFolder, updateGif, Vault
@@ -18,8 +18,6 @@ export interface Store {
     get(): Settings;
     update(changes: Partial<Settings>): void;
 }
-
-const SHEET = "PRIVATECORD_GIF_VAULT";
 
 const FOLDER_COLORS = {
     Default: null,
@@ -38,19 +36,6 @@ interface Field {
     label: string;
     value: string;
 }
-
-function openSheet(title: string, children: React.ReactNode) {
-    const { ActionSheet, BottomSheetTitleHeader } = valenced.discord.design.Design;
-    const Sheet = () => (
-        <ActionSheet>
-            <BottomSheetTitleHeader title={title} />
-            {children}
-        </ActionSheet>
-    );
-    valenced.discord.actions.ActionSheetActionCreators.openLazy(Promise.resolve({ default: Sheet }), SHEET, {});
-}
-
-const closeSheets = () => valenced.discord.actions.ActionSheetActionCreators.hideAllActionSheets();
 
 function openForm(title: string, fields: Field[], onSave: (values: string[]) => void) {
     const { Stack, TextInput } = valenced.discord.design.Design;

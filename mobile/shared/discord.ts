@@ -18,6 +18,9 @@ interface Command {
     execute(value: string | undefined, channelId: string): string | void;
 }
 
+// The shortest encrypted message has 28 bytes
+export const ENCRYPTED = /^(?:[\w+/-]{4}){9,}(?:[\w+/-]{4}|[\w+/-]{3}=|[\w+/-]{2}==)$/;
+
 const CHAT_COMMAND = 1;
 const STRING_OPTION = 3;
 /** Sends the text that the command returns */

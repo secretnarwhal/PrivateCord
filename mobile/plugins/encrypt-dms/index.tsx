@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { addCommand, Message, onModule, showContent, showToast } from "../../shared/discord";
+import { addCommand, ENCRYPTED, Message, onModule, showContent, showToast } from "../../shared/discord";
+import { openAlert } from "../../shared/sheets";
+import { addTrayButton } from "../../shared/tray";
 
 interface Settings {
     sharedKey: string;
@@ -14,9 +16,6 @@ interface Settings {
 }
 
 const defaultSettings: Settings = { sharedKey: "", encryptEverything: false, chats: {} };
-
-// The shortest encrypted message has 28 bytes
-const ENCRYPTED = /^(?:[\w+/-]{4}){9,}(?:[\w+/-]{4}|[\w+/-]{3}=|[\w+/-]{2}==)$/;
 
 const UNSUPPORTED = "Not sent: EncryptDMs doesn't work with this version of Discord. Turn off encryption to send";
 const MISSING_KEY = "Not sent: there is no key for this chat. Set one with /encrypt, or turn off encryption";
@@ -112,6 +111,19 @@ export default plugin<Settings>({
             }
         };
 
+        const openKeyEditor = (channelId: string) => {
+            const { TextInput } = valenced.discord.design.Design;
+            let key = "";
+            openAlert("Encrypt this chat", (
+                <TextInput
+                    label="Key"
+                    description="The other person has to use the same key"
+                    autoFocus
+                    onChange={(value: string) => { key = value.trim(); }}
+                />
+            ), "Encrypt", false, () => key && toggle(channelId, key));
+        };
+
         cleanup(
             onModule("actions/MessageActionCreators.tsx", ({ default: actions }) => {
                 // Everything that sends a message ends up in this function
@@ -148,6 +160,15 @@ export default plugin<Settings>({
                     }
                     return row;
                 }));
+            }),
+            addTrayButton("encrypt-dms", {
+                label: "Encryption",
+                icon: "LockIcon",
+                useIsOn(channelId) {
+                    jsonStorage.use();
+                    return isEncrypting(channelId);
+                },
+                onPress: channelId => getKey(channelId) || isEncrypting(channelId) ? toggle(channelId, undefined) : openKeyEditor(channelId)
             }),
             addCommand("-5001", {
                 name: "encrypt",

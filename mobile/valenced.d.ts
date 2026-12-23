@@ -45,7 +45,7 @@ declare const valenced: {
         };
         common: { flux: { Dispatcher: any; }; };
         design: { Design: Record<string, any>; };
-        flux: { Stores: { MessageStore: any; }; };
+        flux: { Stores: { MessageStore: any; UserStore: any; }; };
         utils: { modules: { finders: { getModuleWithImportedPath(path: string, callback: (exports: any) => void): Unpatch; }; }; };
     };
     externals: { ReactNativeClipboard: { Clipboard: { getString(): Promise<string>; setString(text: string): void; }; }; };

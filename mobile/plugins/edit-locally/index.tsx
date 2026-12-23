@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { openAlert } from "../../shared/alert";
 import { Message, onModule, showContent } from "../../shared/discord";
+import { closeSheets, openAlert } from "../../shared/sheets";
 
 interface Edit {
     channelId: string;
@@ -105,7 +105,7 @@ export default plugin<Settings>({
                                     variant="danger"
                                     icon={<TableRowAssetIcon name="RefreshIcon" variant="danger" />}
                                     onPress={() => {
-                                        valenced.discord.actions.ActionSheetActionCreators.hideAllActionSheets();
+                                        closeSheets();
                                         restoreMessage(message.id);
                                     }}
                                 />

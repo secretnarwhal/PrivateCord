@@ -5,6 +5,7 @@
  */
 
 import { addCommand, onModule } from "../../shared/discord";
+import { addTrayButton } from "../../shared/tray";
 
 interface Settings {
     everything: boolean;
@@ -40,6 +41,12 @@ export default plugin<Settings>({
                         return response;
                     });
                 }));
+            }),
+            addTrayButton("ghost-messages", {
+                label: "Ghost mode",
+                icon: "EyeSlashIcon",
+                useIsOn: () => jsonStorage.use()?.everything ?? false,
+                onPress: () => jsonStorage.set({ everything: !jsonStorage.cache?.everything })
             }),
             addCommand("-5002", {
                 name: "ghost",
