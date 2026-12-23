@@ -21,9 +21,9 @@ interface PluginApi<T> {
 }
 
 interface PluginOptions<T> {
-    jsonStorage: { load: boolean; default: T; };
+    jsonStorage?: { load: boolean; default: T; };
     start(api: PluginApi<T>): void;
-    SettingsComponent(props: { api: PluginApi<T>; }): React.ReactNode;
+    SettingsComponent?(props: { api: PluginApi<T>; }): React.ReactNode;
 }
 
 type Unpatch = () => void;

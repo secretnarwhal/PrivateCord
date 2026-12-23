@@ -147,6 +147,30 @@
                 }
             }
         },
+        "privatecord.more-reactions": {
+            "name": "More Reactions",
+            "description": "A second row of your most used reactions when you hold a message.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "ReactionIcon",
+            "channels": {
+                "latest": "1.0.0"
+            },
+            "versions": {
+                "1.0.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.more-reactions@1.0.0.zip",
+                    "sha256": "9d1ce37d63095d226acf30dc7549d142eb86e13b29bacee012ab23bc0b1ba986",
+                    "size": 1436,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
+        },
         "privatecord.translate": {
             "name": "Translate",
             "description": "Hold a message to translate it, or translate everything that you send or get. Uses Google Translate.",

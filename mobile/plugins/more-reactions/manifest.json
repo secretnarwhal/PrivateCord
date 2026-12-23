@@ -1,0 +1,14 @@
+{
+    "format": 1,
+    "id": "privatecord.more-reactions",
+    "name": "More Reactions",
+    "description": "A second row of your most used reactions when you hold a message.",
+    "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+    "icon": "ReactionIcon",
+    "version": "1.0.0",
+    "dependencies": {
+        "valenced.api": { "version": ">=1 <2" },
+        "discord": { "version": "*" }
+    },
+    "dist": { "script": "index.js" }
+}

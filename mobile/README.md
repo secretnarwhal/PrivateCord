@@ -2,15 +2,16 @@
 
 PrivateCord's plugins for the real Discord app, on top of [Valenced](https://valenced.app), the successor of Kettu.
 
-| Plugin        | What it does                                                                                                   |
-| ------------- | -------------------------------------------------------------------------------------------------------------- |
-| EncryptDMs    | Encrypts what you send, with the same format and keys as on desktop. `/encrypt` in a chat sets its key          |
-| GhostMessages | `/ghost`, a prefix or a mode for messages that delete themselves right after they arrive                       |
-| GifVault      | Folders, names, tags, search and sorting for your favorite GIFs. Hold a GIF or a folder in the GIF picker      |
-| Edit Locally  | Hold any message to change its text, only for you. MessageEditor on desktop                                    |
-| Chat Tray     | A tray in the chat bar with GIFs, stickers, gifts and the switches of the other plugins. Buttons can be pinned |
-| Translate     | Translates a message, or everything that you send or get, with Google Translate                                |
-| DM Bubbles    | Floating chat bubbles for direct messages, one per person. Needs Android 12 or newer                           |
+| Plugin         | What it does                                                                                                   |
+| -------------- | -------------------------------------------------------------------------------------------------------------- |
+| EncryptDMs     | Encrypts what you send, with the same format and keys as on desktop. `/encrypt` in a chat sets its key         |
+| GhostMessages  | `/ghost`, a prefix or a mode for messages that delete themselves right after they arrive                       |
+| GifVault       | Folders, names, tags, search and sorting for your favorite GIFs. Hold a GIF or a folder in the GIF picker      |
+| Edit Locally   | Hold any message to change its text, only for you. MessageEditor on desktop                                    |
+| Chat Tray      | A tray in the chat bar with GIFs, stickers, gifts and the switches of the other plugins. Buttons can be pinned |
+| Translate      | Translates a message, or everything that you send or get, with Google Translate                                |
+| DM Bubbles     | Floating chat bubbles for direct messages, one per person. Needs Android 12 or newer                           |
+| More Reactions | A second row of your most used reactions when you hold a message                                               |
 
 Valenced already has a silent typing plugin and a message logger.
 
