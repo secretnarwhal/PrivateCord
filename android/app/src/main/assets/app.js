@@ -44,6 +44,7 @@ window.Vencord = Vencord;
                 app.closePopout();
                 return true;
             }
+            if (app.closeOverlay?.()) return true;
             // Inside of a settings page. Go back to the list first
             if (click('[class*="mobile_"]:not([class*="mobileNavigationOpen_"]) > [class*="contentHeader_"] button[class*="icon-only_"]')) return true;
             // Everything that covers the page also closes with the key, like popouts
@@ -51,7 +52,6 @@ window.Vencord = Vencord;
                 app.closePopout();
                 return true;
             }
-            if (click(".vc-mobile-search-open button")) return true;
             if (app.bubble || sidebar.getIsOpen() || !location.pathname.startsWith("/channels/")) return false;
 
             Common.FluxDispatcher.dispatch({ type: "MOBILE_WEB_SIDEBAR_OPEN" });

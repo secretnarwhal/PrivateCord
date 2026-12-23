@@ -4,14 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { closeAllModals } from "@utils/modal";
 import { ActivityType } from "@vencord/discord-types/enums";
 import { findComponentByCodeLazy } from "@webpack";
 import {
     Avatar,
-    ComponentDispatch,
-    FluxDispatcher,
-    IconUtils,
-    NavigationRouter,
     openUserProfileModal,
     PresenceStore,
     ReactDOM,
@@ -22,40 +19,21 @@ import {
     useStateFromStores,
 } from "@webpack/common";
 
+import { openAccount, STATUS_LABELS } from "./Account";
 import {
     BellIcon,
     ChevronSmallDownIcon,
     cl,
+    getAvatar,
+    goTo,
     NitroWheelIcon,
     QuestsIcon,
     SettingsIcon,
     ShopIcon,
 } from "./common";
+import { openNotifications } from "./Notifications";
 
 const Nameplate = findComponentByCodeLazy<any>("nameplate:", ".maskImage},animate:");
-
-const STATUS_LABELS: Record<string, string> = {
-    online: "Online",
-    idle: "Idle",
-    dnd: "Do Not Disturb",
-    invisible: "Invisible",
-};
-
-function openAccountSheet() {
-    document
-        .querySelector<HTMLElement>(
-            '[class*="panels_"] [class*="accountPopoutButtonWrapper_"], [class*="panels_"] [class*="avatarWrapper_"]',
-        )
-        ?.click();
-}
-
-const closeProfile = () => FluxDispatcher.dispatch({ type: "USER_PROFILE_MODAL_CLOSE" });
-
-function goTo(path: string) {
-    closeProfile();
-    NavigationRouter.transitionTo(path);
-    FluxDispatcher.dispatch({ type: "MOBILE_WEB_SIDEBAR_CLOSE" });
-}
 
 const LINKS = [
     { label: "Quests", Icon: QuestsIcon, onClick: () => goTo("/quest-home") },
@@ -65,7 +43,7 @@ const LINKS = [
         label: "Settings",
         Icon: SettingsIcon,
         onClick() {
-            closeProfile();
+            closeAllModals();
             SettingsRouter.openUserSettings();
         },
     },
@@ -94,7 +72,7 @@ export function YouBar() {
             <Nameplate nameplate={(user as any).nameplate} selected placement="account" />
             <div className={cl("you-avatar")}>
                 <Avatar
-                    src={IconUtils.getUserAvatarURL(user, false, 96)}
+                    src={getAvatar(user)}
                     size="SIZE_48"
                     status={status}
                     aria-label="Your profile"
@@ -104,7 +82,7 @@ export function YouBar() {
                 className={cl("you-name")}
                 onClick={e => {
                     e.stopPropagation();
-                    openAccountSheet();
+                    openAccount();
                 }}
             >
                 <span>
@@ -118,7 +96,7 @@ export function YouBar() {
                 aria-label="Notifications"
                 onClick={e => {
                     e.stopPropagation();
-                    ComponentDispatch.dispatch("TOGGLE_INBOX");
+                    openNotifications();
                 }}
             >
                 <BellIcon width={18} height={18} size="custom" color="currentColor" />

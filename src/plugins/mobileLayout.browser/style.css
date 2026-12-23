@@ -21,6 +21,7 @@ body *:not(input, textarea, [contenteditable="true"], [contenteditable="true"] *
 }
 
 /* Tooltips stay stuck on touchscreens */
+[class*="tooltipLayer_"],
 [class*="layer_"]:has(> [class*="tooltip_"]) {
     display: none;
 }
@@ -120,14 +121,20 @@ body *:not(input, textarea, [contenteditable="true"], [contenteditable="true"] *
 }
 
 nav[class*="container_"] > [class*="container_"] > header[class*="header_"] {
-    height: 60px;
+    height: 116px;
     padding: 0;
     border: 0;
     box-shadow: none;
 }
 
-header [class*="primaryInfo_"] [class*="guildDropdown_"] {
-    margin-bottom: 14px;
+header:has(.vc-mobile-server-header) > [class*="primaryInfo_"] {
+    align-self: flex-start;
+    margin-top: 10px;
+}
+
+/* Part of the buttons below */
+header > [class*="primaryInfo_"] > :has(> [class*="inviteButton_"]) {
+    display: none;
 }
 
 header [class*="primaryInfo_"] [class*="guildDropdown_"] h2 {
@@ -136,14 +143,17 @@ header [class*="primaryInfo_"] [class*="guildDropdown_"] h2 {
     font-weight: 700;
 }
 
-.vc-mobile-members {
+.vc-mobile-server-header {
     position: absolute;
-    top: 38px;
-    inset-inline-start: 16px;
+    inset: 44px 16px auto;
+}
+
+.vc-mobile-members {
+    margin-bottom: 10px;
     color: var(--text-subtle);
     font-size: 13px;
+    line-height: 16px;
     font-weight: 500;
-    pointer-events: none;
 }
 
 /* These are only meant to appear on hover */
@@ -174,29 +184,18 @@ li[class*="containerDefault_"] [class*="children_"] > span > [class*="iconItem_"
     gap: 12px;
 }
 
-.vc-mobile-actions > button {
+.vc-mobile-server-header .vc-mobile-actions {
+    gap: 8px;
+}
+
+.vc-mobile-actions > .vc-mobile-button[aria-label] {
     flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
     width: 32px;
-    min-width: 32px;
-    height: 32px;
     padding: 0;
-    border-radius: 8px;
-    color: var(--text-strong);
 }
 
-.vc-mobile-action {
-    background: var(--background-mod-subtle);
-    font-size: 14px;
-    font-weight: 600;
-}
-
-.vc-mobile-actions > .vc-mobile-action-wide {
+.vc-mobile-actions > .vc-mobile-button {
     flex: 1;
-    width: auto;
 }
 
 .vc-mobile-cards {
@@ -442,29 +441,192 @@ li[class*="dm_"] [class*="iconsContainer_"] {
 }
 
 [class*="profileContentColumns_"] {
+    position: relative;
+    display: flex;
     flex-direction: column;
+    align-content: start;
     height: 100%;
     overflow-y: auto;
     padding-bottom: 104px;
 }
 
-[class*="profileContentColumns_"] > main {
-    width: 100%;
-    height: auto;
-    border-radius: 0;
-    outline: 0;
+/* Everything becomes part of one column, so that the tabs can go between the buttons and the cards */
+[class*="profileContentColumns_"]
+    :is(main, [class*="profileBody_"], [class*="profileBody_"] > div:first-child),
+[class*="profileContentColumns_"] [class*="profileBody_"] > div:first-child > div {
+    display: contents;
 }
 
-[class*="fullscreenOnMobile_"] [class*="layoutContainer_"] {
-    display: block;
+[class*="profileContentColumns_"] > main > [class*="profileHeader_"] {
+    flex: 0 0 auto;
+    height: 200px;
+}
+
+[class*="profileHeader_"] [class*="profileHeaderBannerContainer_"] > div,
+[class*="profileHeader_"] [class*="banner_"] {
+    height: 110px !important;
+    min-height: 0 !important;
+}
+
+[class*="profileHeader_"] > [class*="avatar_"] {
+    top: 142px;
+    left: 20px;
+    zoom: 0.7;
+}
+
+[class*="profileHeader_"]
+    > :is([class*="referenceContainer_"], [class*="container_"][class*="editable_"]) {
+    margin-inline-start: -32px;
+}
+
+[class*="profileHeader_"] [class*="banner_"] {
+    mask: none !important;
+}
+
+[class*="profileHeader_"] > [class*="avatar_"] {
+    background: var(--background-base-lower);
+    border-radius: 50%;
+    outline: 8px solid var(--background-base-lower);
+}
+
+/* Editing has its own page */
+[class*="profileHeader_"] [class*="editButton_"],
+[class*="modalHeaderButtons_"] > :not([aria-label="Close"], :has([aria-label="Close"])),
+[class*="profileContentColumns_"]:has(.vc-mobile-own-name)
+    :is(
+        [class*="profileButtons_"],
+        [class*="profileBody_"] > div:first-child > div > [class*="container_"]
+    ) {
+    display: none !important;
+}
+
+[class*="modalHeaderButtons_"] {
+    inset-inline: 16px auto !important;
+    top: 16px !important;
+}
+
+[class*="modalHeaderButtons_"] button {
+    background: rgb(0 0 0 / 60%);
+    border: 0;
+    border-radius: 8px;
+    color: white;
+}
+
+[class*="profileBody_"] > div:first-child > div > * {
+    order: 1;
+    margin-inline: 16px;
+}
+
+[class*="profileBody_"] > [class*="profileOverlay_"],
+[class*="profileBody_"] > [class*="profileBanner_"] {
+    order: 2;
+    margin: 12px 16px 0;
+}
+
+[class*="profileBody_"] > [class*="profileButtons_"],
+.vc-mobile-edit-profile {
+    order: 3;
+    margin: 16px 16px 0;
+}
+
+.vc-mobile-edit-profile > button {
+    width: 100%;
+}
+
+[class*="profileButtons_"] > button:first-child {
+    flex: 1;
+}
+
+[class*="profileButtons_"] button {
+    min-width: 40px;
+    height: 40px;
+    border-radius: 12px;
 }
 
 [class*="profileContentColumns_"] > [class*="container_"] {
+    order: 4;
     flex: 0 0 auto;
     box-sizing: border-box;
     height: auto;
     margin: 0;
-    padding: 20px 16px 0;
+    padding: 12px 16px 0;
+}
+
+[class*="profileContentColumns_"] > [class*="container_"] > [class*="tabListScroller_"] {
+    margin: 0;
+    padding: 0 !important;
+}
+
+[class*="profileContentColumns_"] [role="tablist"] > [role="tab"] {
+    flex: 1 0 auto;
+    margin: 0;
+    padding: 12px 8px !important;
+    text-align: center;
+}
+
+[class*="profileContentColumns_"] [role="tab"][aria-selected="true"] {
+    color: var(--text-brand) !important;
+}
+
+[class*="profileContentColumns_"] [role="tab"][aria-selected="true"]::after {
+    bottom: 0;
+    background: currentColor;
+}
+
+.vc-mobile-profile-card,
+[class*="profileBody_"] > section {
+    order: 5;
+    box-sizing: border-box;
+    margin: 16px 16px 0;
+    padding: 16px;
+    background: var(--background-mod-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+}
+
+[class*="profileContentColumns_"]:not(:has([aria-controls="vc-main-tab"][aria-selected="true"]))
+    :is(.vc-mobile-profile-card, [class*="profileBody_"] > section) {
+    display: none;
+}
+
+.vc-mobile-profile-card {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-strong);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.vc-mobile-faces {
+    display: flex;
+    margin-inline-start: auto;
+}
+
+.vc-mobile-faces > img {
+    width: 24px;
+    height: 24px;
+    margin-inline-start: -6px;
+    border: 2px solid var(--background-surface-high);
+    border-radius: 50%;
+}
+
+.vc-mobile-own-name {
+    order: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 16px;
+    padding: 0;
+    background: none;
+    color: var(--text-strong);
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: 700;
+}
+
+[class*="fullscreenOnMobile_"] [class*="layoutContainer_"] {
+    display: block;
 }
 
 /* ---- You ---- */
@@ -472,7 +634,7 @@ li[class*="dm_"] [class*="iconsContainer_"] {
 .vc-mobile-links {
     position: fixed;
     inset: auto 0 16px;
-    z-index: 2000;
+    z-index: 1002;
     display: flex;
     width: fit-content;
     margin: 0 auto;
@@ -567,31 +729,6 @@ section[class*="themedMobile_"]:has(.vc-mobile-online) [class*="titleWrapper_"] 
     border-radius: 50%;
 }
 
-.vc-mobile-search {
-    position: absolute;
-    inset: 0 12px 0 46px;
-    z-index: 1;
-    display: none;
-    align-items: center;
-    background: var(--vc-mobile-surface);
-}
-
-.vc-mobile-search-open {
-    display: flex;
-}
-
-.vc-mobile-search input {
-    flex: 1;
-    min-width: 0;
-    height: 40px;
-    padding: 0 16px;
-    background: var(--background-mod-subtle);
-    border: 0;
-    border-radius: 20px;
-    color: var(--text-strong);
-    font-size: 16px;
-}
-
 button[class*="btnHamburger_"] {
     flex: 0 0 auto;
     width: 40px;
@@ -665,7 +802,12 @@ button[class*="btnHamburger_"]::before {
     order: 1;
 }
 
-.vc-mobile-mic {
+[class*="channelTextArea_"] [class*="buttons_"] > :has(> .vc-mobile-gift) {
+    order: -1;
+}
+
+.vc-mobile-mic,
+.vc-mobile-gift {
     display: grid;
     place-items: center;
     width: 32px;
@@ -675,7 +817,7 @@ button[class*="btnHamburger_"]::before {
 
 /* The microphone turns into the send button while typing */
 [class*="channelTextArea_"]:has(textarea:not(:placeholder-shown), [class*="channelAttachmentArea_"])
-    .vc-chatbar-button,
+    :is(.vc-mobile-mic, .vc-mobile-gift),
 [class*="channelTextArea_"]:has(.vc-mobile-mic):not(
         :has(textarea:not(:placeholder-shown), [class*="channelAttachmentArea_"])
     )
@@ -722,20 +864,189 @@ button[class*="btnHamburger_"]::before {
     box-sizing: border-box;
 }
 
+[class*="layer_"]:has(> [role="menu"], > * > [role="menu"]) {
+    background: var(--background-base-low);
+}
+
 [class*="layer_"] [role="menu"] {
     width: 100%;
     max-width: none;
-    max-height: 70vh;
+    max-height: 85vh;
     box-sizing: border-box;
-    padding-bottom: 8px;
+    padding: 20px 16px 16px;
+    background: none;
     border: 0;
     border-radius: 0;
 }
 
+[class*="layer_"] [role="menu"]::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    inset-inline: 0;
+    width: 32px;
+    height: 4px;
+    margin: auto;
+    background: var(--text-muted);
+    border-radius: 2px;
+    opacity: 0.6;
+}
+
+[class*="layer_"] [role="menu"] > [class*="scroller_"] {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 0;
+    scrollbar-gutter: auto;
+}
+
+[class*="layer_"] [role="menu"] > [class*="scroller_"] > [class*="separator_"] {
+    display: none;
+}
+
+[class*="layer_"] [role="menu"] [role="group"] {
+    flex: 0 0 auto;
+    background: var(--background-mod-subtle);
+    border-radius: 16px;
+    overflow: hidden;
+}
+
+[class*="layer_"]
+    [role="menu"]
+    [role="group"]:has(.vc-mobile-server, .vc-mobile-reactions, .vc-mobile-labelled-buttons) {
+    background: none;
+    border-radius: 0;
+}
+
+[class*="layer_"] [role="menu"] [class*="item_"] {
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+}
+
 [class*="layer_"] [role="menu"] [class*="item_"][class*="labelContainer_"] {
-    min-height: 48px;
-    padding-inline: 16px;
+    position: relative;
+    gap: 12px;
+    min-height: 56px;
+    padding: 8px 16px;
     font-size: 16px;
+}
+
+[class*="layer_"] [role="menu"] [class*="labelContainer_"] + [class*="labelContainer_"]::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 16px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+[class*="layer_"]
+    [role="menuitem"]:has(> [class*="iconContainer_"]):not(:has(> [class*="iconContainerLeft_"])) {
+    flex-direction: row-reverse;
+}
+
+[class*="layer_"] [class*="iconContainerLeft_"] ~ [class*="iconContainer_"] {
+    display: none;
+}
+
+[class*="layer_"] [role="menuitem"]:has(> [class*="iconContainer_"])::before {
+    inset-inline-start: 52px !important;
+}
+
+[class*="layer_"] [role="menuitem"] > [class*="iconContainer_"],
+[class*="layer_"] [role="menuitem"] > [class*="iconContainer_"] > svg {
+    width: 24px;
+    height: 24px;
+    margin: 0;
+}
+
+[class*="layer_"] :is([id^="guild-header-popout"], [id^="guild-context"])[role="menuitem"] {
+    flex-direction: row;
+}
+
+[class*="layer_"]
+    :is([id^="guild-header-popout"], [id^="guild-context"])[role="menuitem"]
+    > [class*="iconContainer_"] {
+    display: none;
+}
+
+.vc-mobile-reactions {
+    display: flex;
+    justify-content: space-between;
+}
+
+.vc-mobile-reactions button {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    background: var(--background-mod-subtle);
+    border-radius: 50%;
+    color: var(--text-strong);
+}
+
+.vc-mobile-reactions img {
+    width: 24px;
+    height: 24px;
+}
+
+.vc-mobile-server {
+    color: var(--text-default);
+    font-size: 14px;
+    line-height: 18px;
+}
+
+.vc-mobile-server-banner {
+    width: 100%;
+    height: 120px;
+    margin-bottom: 12px;
+    border-radius: 16px;
+    object-fit: cover;
+}
+
+.vc-mobile-server-icon {
+    display: grid;
+    place-items: center;
+    width: 60px;
+    height: 60px;
+    background: var(--background-mod-normal);
+    border-radius: 14px;
+    color: var(--text-strong);
+    font-size: 20px;
+}
+
+.vc-mobile-server > h2 {
+    margin: 12px 0 4px;
+    color: var(--text-strong);
+    font-size: 20px;
+    line-height: 24px;
+    font-weight: 700;
+}
+
+.vc-mobile-counts {
+    display: flex;
+    gap: 16px;
+    margin: 8px 0 16px;
+    color: var(--text-subtle);
+    font-size: 12px;
+}
+
+.vc-mobile-counts > span {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.vc-mobile-counts > span::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    background: var(--text-muted);
+    border-radius: 50%;
+}
+
+.vc-mobile-counts > span[data-online]::before {
+    background: var(--status-online);
 }
 
 /* The inbox tabs don't fit next to each other */
@@ -785,12 +1096,21 @@ aside[class*="mobileNavigationOpen_"] [class*="fixedContent_"] {
 aside[class*="mobileNavigationOpen_"] [class*="fixedContent_"]::before {
     content: "Settings";
     position: absolute;
-    inset: 12px 0 auto;
+    inset: 12px 0 auto 40px;
     color: var(--text-strong);
     font-size: 18px;
     line-height: 32px;
     font-weight: 600;
-    text-align: center;
+}
+
+/* Part of the You screen */
+aside[class*="mobileNavigationOpen_"]
+    [class*="fixedContent_"]
+    > :has([data-settings-sidebar-item="profile_panel"]),
+aside[class*="mobileNavigationOpen_"]
+    [class*="fixedContent_"]
+    > [data-settings-sidebar-item="profile_panel"] {
+    display: none;
 }
 
 aside[class*="mobileNavigationOpen_"] [class*="mobileCloseButton_"] {

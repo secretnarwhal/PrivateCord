@@ -8,16 +8,14 @@ import { describeMessage } from "@plugins/dmBubbles.browser/describeMessage";
 import { debounce } from "@shared/debounce";
 import { openUserProfile } from "@utils/discord";
 import { Logger } from "@utils/Logger";
-import { Activity, Channel, Message, User } from "@vencord/discord-types";
+import { Activity, Channel, Message } from "@vencord/discord-types";
 import { ActivityType } from "@vencord/discord-types/enums";
-import { findByCodeLazy, findByPropsLazy, findComponentByCodeLazy } from "@webpack";
+import { findByPropsLazy } from "@webpack";
 import {
     Avatar,
     Constants,
     FluxDispatcher,
-    IconUtils,
     lodash,
-    NavigationRouter,
     PresenceStore,
     ReadStateStore,
     RelationshipStore,
@@ -30,21 +28,23 @@ import {
 } from "@webpack/common";
 import { ReactElement, ReactNode } from "react";
 
-import { cl, MagnifyingGlassIcon, PlusLargeIcon } from "./common";
+import { openSearch } from "./ChannelDetails";
+import {
+    cl,
+    formatAge,
+    getAvatar,
+    getName,
+    MagnifyingGlassIcon,
+    PlusLargeIcon,
+    UserPlusIcon,
+} from "./common";
+import { openAddFriends, openNewMessage } from "./Friends";
+import { Button, Icon } from "./ui";
 
 const MessagePreviewStore = findByPropsLazy("isLocalFetchNeeded", "isLatest");
-const openQuickSwitcher = findByCodeLazy('"KEYBIND"', '"QUICKSWITCHER_SHOW"') as () => void;
-const NewMessageButton = findComponentByCodeLazy<any>(
-    "subscribeToGlobalHotkey:",
-    'variant:"primary"',
-    "buttonRef:",
-);
 
 const MAX_CARDS = 12;
 const PREVIEWS_PER_REQUEST = 30;
-
-const getName = (user: User) =>
-    RelationshipStore.getNickname(user.id) ?? user.globalName ?? user.username;
 
 // ---- Previews ----
 
@@ -108,16 +108,6 @@ export function Preview({ channel, original }: { channel: Channel; original: Rea
     );
 }
 
-function formatAge(timestamp: number) {
-    const minutes = (Date.now() - timestamp) / 60_000;
-    if (minutes < 60) return `${Math.max(1, Math.floor(minutes))}m`;
-    if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}h`;
-    const days = Math.floor(minutes / 60 / 24);
-    if (days < 30) return `${days}d`;
-    if (days < 365) return `${Math.floor(days / 30)}mo`;
-    return `${Math.floor(days / 365)}y`;
-}
-
 export function LastActive({ channel }: { channel: Channel }) {
     const messageId = useStateFromStores([ReadStateStore], () =>
         ReadStateStore.lastMessageId(channel.id),
@@ -171,7 +161,7 @@ function FriendCard({ id, text }: { id: string; text: string }) {
     return (
         <button className={cl("card")} onClick={() => openUserProfile(id)}>
             <Avatar
-                src={IconUtils.getUserAvatarURL(user, false, 96)}
+                src={getAvatar(user)}
                 size="SIZE_48"
                 status={status}
                 aria-hidden
@@ -202,31 +192,19 @@ export function useRows(rows: ReactElement[]) {
 
 // ---- Header ----
 
-const UserPlusIcon = () => (
-    <svg viewBox="0 0 24 24" width={20} height={20} fill="currentColor">
-        <circle cx="10" cy="7" r="5" />
-        <path d="M10 14c-4.7 0-8 2.6-8 6.4 0 .9.7 1.6 1.6 1.6h9.2a6.5 6.5 0 0 1 .6-7.6 11 11 0 0 0-3.4-.4ZM18 14a1 1 0 0 1 1 1v2h2a1 1 0 1 1 0 2h-2v2a1 1 0 1 1-2 0v-2h-2a1 1 0 1 1 0-2h2v-2a1 1 0 0 1 1-1Z" />
-    </svg>
-);
-
-function addFriends() {
-    FluxDispatcher.dispatch({ type: "FRIENDS_SET_SECTION", section: "ADD_FRIEND" });
-    NavigationRouter.transitionTo("/channels/@me");
-    FluxDispatcher.dispatch({ type: "MOBILE_WEB_SIDEBAR_CLOSE" });
-}
-
 export const MessagesHeader = () => (
     <header className={cl("messages-header")}>
         <h1>Messages</h1>
         <div className={cl("actions")}>
-            <button className={cl("action")} aria-label="Search" onClick={() => openQuickSwitcher()}>
-                <MagnifyingGlassIcon width={20} height={20} size="custom" color="currentColor" />
-            </button>
-            <button className={cl("action", "action-wide")} onClick={addFriends}>
-                <UserPlusIcon />
+            <Button size="sm" onClick={() => openSearch()} aria-label="Search">
+                <Icon as={MagnifyingGlassIcon} size={16} />
+            </Button>
+            <Button size="sm" icon={UserPlusIcon} onClick={openAddFriends}>
                 Add Friends
-            </button>
-            <NewMessageButton text="" size="sm" icon={PlusLargeIcon} />
+            </Button>
+            <Button size="sm" variant="primary" onClick={openNewMessage} aria-label="New Message">
+                <Icon as={PlusLargeIcon} size={16} />
+            </Button>
         </div>
     </header>
 );

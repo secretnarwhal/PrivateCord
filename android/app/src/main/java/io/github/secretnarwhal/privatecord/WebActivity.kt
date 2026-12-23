@@ -21,12 +21,19 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.activity.result.contract.ActivityResultContracts.TakePicture
+import androidx.core.content.FileProvider
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.File
 
 /** Shows a [DiscordWebView] and gives it access to things that need an activity */
 abstract class WebActivity : ComponentActivity() {
@@ -40,8 +47,15 @@ abstract class WebActivity : ComponentActivity() {
             clip != null -> Array(clip.itemCount) { clip.getItemAt(it).uri }
             else -> FileChooserParams.parseResult(result.resultCode, result.data)
         }
-        fileCallback?.onReceiveValue(files)
-        fileCallback = null
+        finishChoosing(files)
+    }
+
+    private lateinit var photo: Uri
+    private val photoLauncher = registerForActivityResult(TakePicture()) { isTaken ->
+        finishChoosing(if (isTaken) arrayOf(photo) else null)
+    }
+    private val cameraLauncher = registerForActivityResult(RequestPermission()) { isGranted ->
+        if (isGranted) takePhoto() else finishChoosing(null)
     }
 
     private var mediaRequest: PermissionRequest? = null
@@ -115,12 +129,38 @@ abstract class WebActivity : ComponentActivity() {
         fileCallback = callback
 
         return try {
-            fileLauncher.launch(params.createIntent())
+            val isMedia = params.acceptTypes.run {
+                isNotEmpty() && all { it.startsWith("image/") || it.startsWith("video/") }
+            }
+            val isMultiple = params.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+            when {
+                params.isCaptureEnabled -> takePhoto()
+                isMedia && isMultiple ->
+                    fileLauncher.launch(PickMultipleVisualMedia().createIntent(this, PickVisualMediaRequest(ImageAndVideo)))
+                else -> fileLauncher.launch(params.createIntent())
+            }
             true
         } catch (_: ActivityNotFoundException) {
             fileCallback = null
             false
         }
+    }
+
+    private fun finishChoosing(files: Array<Uri>?) {
+        fileCallback?.onReceiveValue(files)
+        fileCallback = null
+    }
+
+    private fun takePhoto() {
+        // Since the app asks for the permission, Android wants it to be granted for this as well
+        if (!isGranted(Manifest.permission.CAMERA)) return cameraLauncher.launch(Manifest.permission.CAMERA)
+
+        val folder = File(cacheDir, "photos").apply { mkdirs() }
+        // Only needed until it is uploaded
+        folder.listFiles { it.lastModified() < System.currentTimeMillis() - DAY_MS }?.forEach(File::delete)
+        val file = File(folder, "photo-${System.currentTimeMillis()}.jpg")
+        photo = FileProvider.getUriForFile(this, "$packageName.photos", file)
+        photoLauncher.launch(photo)
     }
 
     fun requestMedia(request: PermissionRequest) {
@@ -140,6 +180,8 @@ abstract class WebActivity : ComponentActivity() {
     private fun isGranted(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     private companion object {
+        const val DAY_MS = 24 * 60 * 60 * 1000L
+
         val MEDIA_PERMISSIONS = mapOf(
             PermissionRequest.RESOURCE_AUDIO_CAPTURE to Manifest.permission.RECORD_AUDIO,
             PermissionRequest.RESOURCE_VIDEO_CAPTURE to Manifest.permission.CAMERA

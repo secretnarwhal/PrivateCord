@@ -11,23 +11,14 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import { FormSwitch } from "@components/FormSwitch";
 import { Paragraph } from "@components/Paragraph";
 import { Logger } from "@utils/Logger";
+import { ackChannels, ackGuild } from "@utils/readState";
 import definePlugin, { OptionType } from "@utils/types";
 import { Channel, Guild } from "@vencord/discord-types";
-import { ActiveJoinedThreadsStore, ChannelStore, FluxDispatcher, GuildChannelStore, GuildStore, Menu, ReadStateStore, UserStore } from "@webpack/common";
+import { ChannelStore, GuildStore, Menu, ReadStateStore, UserStore } from "@webpack/common";
 
 const logger = new Logger("SuppressAllNotifications");
 
-/** Ack context that makes Discord flush the ack to the server instead of only marking it read locally */
-const ACK_CONTEXT = "APP";
 const ACK_DEBOUNCE_MS = 1500;
-/** ReadStateType.CHANNEL */
-const READ_STATE_CHANNEL = 0;
-
-interface AckChannel {
-    channelId: string;
-    messageId: string | null;
-    readStateType: number;
-}
 
 const settings = definePluginSettings({
     markAsRead: {
@@ -62,7 +53,7 @@ function setSuppressed(guildId: string, value: boolean) {
     // replace the whole record so change listeners (settings.use) fire
     settings.store.suppressedGuilds = value ? { ...rest, [guildId]: true } : rest;
 
-    if (value && settings.store.markAsRead) ackGuild(guildId);
+    if (value && settings.store.markAsRead) markGuildAsRead(guildId);
 }
 
 function setSuppressedChannel(channelId: string, value: boolean) {
@@ -104,27 +95,16 @@ function getDMChannelInfo(channelId: string): { name: string; description: strin
 const pendingAcks = new Map<string, string | null>();
 let ackTimeout: ReturnType<typeof setTimeout> | null = null;
 
-function bulkAck(channels: AckChannel[]) {
-    if (channels.length === 0) return;
-
-    FluxDispatcher.dispatch({
-        type: "BULK_ACK",
-        context: ACK_CONTEXT,
-        channels
-    });
-}
-
 function flushAcks() {
     ackTimeout = null;
 
     const channels = Array.from(pendingAcks, ([channelId, messageId]) => ({
         channelId,
-        messageId,
-        readStateType: READ_STATE_CHANNEL
+        messageId
     }));
     pendingAcks.clear();
 
-    bulkAck(channels);
+    ackChannels(channels);
 }
 
 function queueAck(channelId: string, messageId: string | null) {
@@ -132,26 +112,9 @@ function queueAck(channelId: string, messageId: string | null) {
     ackTimeout ??= setTimeout(flushAcks, ACK_DEBOUNCE_MS);
 }
 
-/** Marks every unread channel & joined thread of a guild as read */
-function ackGuild(guildId: string) {
+function markGuildAsRead(guildId: string) {
     try {
-        // during startup the stores are still empty, in which case there is nothing to ack yet
-        const guildChannels = GuildChannelStore.getChannels(guildId);
-        if (guildChannels?.SELECTABLE == null) return;
-
-        const channels = [...guildChannels.SELECTABLE, ...(guildChannels.VOCAL ?? [])]
-            .concat(
-                Object.values(ActiveJoinedThreadsStore.getActiveJoinedThreadsForGuild(guildId) ?? {})
-                    .flatMap(threads => Object.values(threads))
-            )
-            .filter(({ channel }) => ReadStateStore.hasUnread(channel.id))
-            .map(({ channel }) => ({
-                channelId: channel.id,
-                messageId: ReadStateStore.lastMessageId(channel.id),
-                readStateType: READ_STATE_CHANNEL
-            }));
-
-        bulkAck(channels);
+        ackGuild(guildId);
     } catch (err) {
         logger.error(`Failed to mark guild ${guildId} as read`, err);
     }
@@ -159,7 +122,7 @@ function ackGuild(guildId: string) {
 
 function ackAllSuppressedGuilds() {
     for (const guildId of Object.keys(settings.store.suppressedGuilds)) {
-        if (isSuppressed(guildId)) ackGuild(guildId);
+        if (isSuppressed(guildId)) markGuildAsRead(guildId);
     }
 }
 
@@ -168,10 +131,9 @@ function ackChannel(channelId: string) {
     try {
         if (!ReadStateStore.hasUnread(channelId)) return;
 
-        bulkAck([{
+        ackChannels([{
             channelId,
-            messageId: ReadStateStore.lastMessageId(channelId),
-            readStateType: READ_STATE_CHANNEL
+            messageId: ReadStateStore.lastMessageId(channelId)
         }]);
     } catch (err) {
         logger.error(`Failed to mark channel ${channelId} as read`, err);

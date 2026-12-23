@@ -4,25 +4,31 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { addChatBarButton, removeChatBarButton } from "@api/ChatButtons";
+import { addGlobalContextMenuPatch, removeGlobalContextMenuPatch } from "@api/ContextMenu";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Microphone } from "@components/Icons";
 import { isAndroidApp, isAndroidBubble, sendToAndroidApp } from "@utils/androidApp";
-import definePlugin from "@utils/types";
-import { Channel } from "@vencord/discord-types";
+import definePlugin, { IconComponent } from "@utils/types";
+import { Channel, Guild, User } from "@vencord/discord-types";
 import { findStoreLazy } from "@webpack";
 import {
     FluxDispatcher,
-    GuildMemberCountStore,
     SelectedChannelStore,
     ThemeStore,
-    useStateFromStores,
 } from "@webpack/common";
-import { ReactElement, ReactNode } from "react";
+import { ReactNode } from "react";
 
-import { HeaderButtons, VoiceMessageButton } from "./ChatHeader";
-import { cl } from "./common";
+import { openChannelDetails } from "./ChannelDetails";
+import { GiftButton, HeaderButtons, VoiceMessageButton } from "./ChatHeader";
+import { closeHome, GiftIcon } from "./common";
 import { startGestures, stopGestures } from "./gestures";
+import { sortMenu } from "./menus";
 import { LastActive, MessagesHeader, Preview, useRows } from "./Messages";
+import { closeOverlays, handleBack, Overlays } from "./overlays";
+import { ProfileCards } from "./Profile";
+import { ServerHeader } from "./ServerHeader";
+import { sortSettings } from "./settingsLayout";
 import style from "./style.css?managed";
 import { Welcome } from "./Welcome";
 import { YouBar } from "./YouBar";
@@ -30,18 +36,6 @@ import { YouBar } from "./YouBar";
 const MobileWebSidebarStore = findStoreLazy("MobileWebSidebarStore");
 
 const isHomeOpen = () => !isAndroidBubble && MobileWebSidebarStore.getIsOpen();
-
-const MemberCount = ErrorBoundary.wrap(
-    ({ guildId }: { guildId: string }) => {
-        const count = useStateFromStores([GuildMemberCountStore], () =>
-            GuildMemberCountStore.getMemberCount(guildId),
-        );
-        return count ? (
-            <div className={cl("members")}>{count.toLocaleString()} Members</div>
-        ) : null;
-    },
-    { noop: true },
-);
 
 // The area behind the system bars belongs to the app, so it has to know our color
 function updateSystemBars() {
@@ -75,17 +69,23 @@ function onHomeToggled() {
         setTimeout(() => FluxDispatcher.dispatch({ type: "TRY_ACK", channelId }));
 }
 
-const closeHome = () => FluxDispatcher.dispatch({ type: "MOBILE_WEB_SIDEBAR_CLOSE" });
-
 // Discord closes the sidebar when the page changes, so it stays open when tapping what's already selected
 function onClick({ target }: MouseEvent) {
     const link = (target as Element).closest?.('[class*="sidebarList_"] a[href]');
     if (link?.getAttribute("href") === location.pathname) closeHome();
+}
 
-    const isServerTitle =
-        /^\/channels\/\d/.test(location.pathname) &&
-        (target as Element).closest?.('section[class*="title_"] [class*="titleWrapper_"]');
-    if (isServerTitle) FluxDispatcher.dispatch({ type: "CHANNEL_TOGGLE_MEMBERS_SECTION" });
+// Runs before Discord, which would open the profile or the list of members
+function onTitleClick(event: MouseEvent) {
+    const channelId = SelectedChannelStore.getChannelId();
+    const title = (event.target as Element).closest?.(
+        'section[class*="title_"][class*="themedMobile_"] :is([class*="titleWrapper_"], [class*="avatar_"], .vc-mobile-online)',
+    );
+    if (!title || !channelId || isAndroidBubble) return;
+
+    event.stopPropagation();
+    event.preventDefault();
+    openChannelDetails(channelId);
 }
 
 const onThemeChange = () => setTimeout(updateSystemBars, 300);
@@ -163,14 +163,50 @@ export default definePlugin({
             find: "mobileToolbar:",
             replacement: {
                 match: /(channelId:(\i),.+?return \i\.\i\?)(\i)(:\(.+?\?)(\(0,\i\.jsx\)\(\i,\{guildId:.+?\},.+?\))(?=:null\])/,
-                replace: "$1$self.renderHeaderButtons($2,$3,()=>$5)$4$5",
+                replace: "$1$self.renderHeaderButtons($2,$3)$4$5",
             },
         },
         {
             find: '"data-has-banner":',
             replacement: {
                 match: /guild:(\i),onClick:\i,onContextMenu:\i,ariaControls:.{0,60}?children:\i\}\)\}\),/,
-                replace: "$&$self.renderMemberCount($1),",
+                replace: "$&$self.renderServerHeader($1),",
+            },
+        },
+        {
+            // The calendar button in the header opens these instead
+            find: "`upcoming-events-${",
+            replacement: [
+                {
+                    match: /(?<=;)(function \i\(\i\)\{let\{guild:(\i),selected:\i\}=\i,\{hasUnread:.{0,900}?id:`upcoming-events-.{0,250}?onClick:)(async function\(\)\{.+?guildId:\i\.id\}\)\}\)\})(?=,onContextMenu)/,
+                    replace: "$self.openEvents=$2=>($3)();$1$3",
+                },
+                {
+                    match: /\i&&\i\.push\(\i\.\i\.GUILD_SCHEDULED_EVENTS\),/,
+                    replace: "",
+                },
+            ],
+        },
+        {
+            find: '"UserProfileModalV2Tabs"',
+            replacement: [
+                {
+                    match: /(?<=\.length>0;return)(?=\(\i\|\|\i\)&&(\i)\.push\(\{text:.{0,60}?section:\i\.\i\.WIDGETS)/,
+                    replace: ' $1.push({text:"Main",section:"vc-main"}),',
+                },
+                {
+                    // Between the note and everything above it, like on the You screen
+                    match: /!\i\.isNonUserBot\(\)&&\(0,\i\.jsx\)\(\i,\{userId:(\i)\.id\}\)(?=\]\}\),\(0,\i\.jsx\)\(\i,\{displayProfile:\i,profileEffectOverride:)/,
+                    replace: "$self.renderProfileCards($1),$&",
+                },
+            ],
+        },
+        {
+            find: ".buildLayout().map",
+            replacement: {
+                // Includes the sections that the Settings plugin adds
+                match: /Vencord\.Plugins\.plugins\["Settings"\]\.buildLayout\((\i)\)/,
+                replace: "$self.sortSettings($1,$&)",
             },
         },
         {
@@ -195,6 +231,8 @@ export default definePlugin({
         render: VoiceMessageButton,
     },
 
+    sortSettings,
+
     useRows,
 
     renderWelcome: (onRegister: () => void) => (
@@ -206,12 +244,19 @@ export default definePlugin({
     renderYouBar: () => (
         <ErrorBoundary noop key="vc-mobile-you">
             <YouBar />
+            <Overlays />
         </ErrorBoundary>
     ),
 
     renderMessagesHeader: () => (
         <ErrorBoundary noop key="vc-mobile-messages">
             <MessagesHeader />
+        </ErrorBoundary>
+    ),
+
+    renderProfileCards: (user: User) => (
+        <ErrorBoundary noop key="vc-mobile-profile">
+            <ProfileCards user={user} />
         </ErrorBoundary>
     ),
 
@@ -227,20 +272,25 @@ export default definePlugin({
         </ErrorBoundary>
     ),
 
-    renderMemberCount: (guild: { id: string }) => (
-        <MemberCount key="vc-mobile-members" guildId={guild.id} />
-    ),
+    // Replaced by the patch above
+    openEvents(guild: Guild) {},
+
+    renderServerHeader(guild: Guild) {
+        return (
+            <ErrorBoundary noop key="vc-mobile-server">
+                <ServerHeader guild={guild} openEvents={() => this.openEvents(guild)} />
+            </ErrorBoundary>
+        );
+    },
 
     renderHeaderButtons: (
         channelId: string | undefined,
         original: ReactNode,
-        renderSearch: () => ReactElement,
     ) => (
         <ErrorBoundary noop>
             <HeaderButtons
                 channelId={channelId}
                 original={original}
-                renderSearch={renderSearch}
             />
         </ErrorBoundary>
     ),
@@ -257,6 +307,10 @@ export default definePlugin({
         MobileWebSidebarStore.addChangeListener(onHomeToggled);
         ThemeStore.addChangeListener(onThemeChange);
         document.addEventListener("click", onClick);
+        document.addEventListener("click", onTitleClick, true);
+        addGlobalContextMenuPatch(sortMenu);
+        addChatBarButton("MobileLayoutGift", GiftButton, GiftIcon as IconComponent);
+        if (window.__privatecord) window.__privatecord.closeOverlay = handleBack;
         startGestures(isHomeOpen, closeHome);
 
         if (!isAndroidBubble && location.pathname === "/channels/@me")
@@ -269,6 +323,10 @@ export default definePlugin({
         MobileWebSidebarStore.removeChangeListener(onHomeToggled);
         ThemeStore.removeChangeListener(onThemeChange);
         document.removeEventListener("click", onClick);
+        document.removeEventListener("click", onTitleClick, true);
+        removeGlobalContextMenuPatch(sortMenu);
+        removeChatBarButton("MobileLayoutGift");
+        closeOverlays();
         stopGestures();
     },
 });

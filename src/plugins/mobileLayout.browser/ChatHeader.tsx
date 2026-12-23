@@ -8,20 +8,19 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { Microphone } from "@components/Icons";
 import { canSendVoiceMessages, openVoiceMessageModal } from "@plugins/voiceMessages";
 import { isAndroidBubble, openInFullApp } from "@utils/androidApp";
-import { Channel } from "@vencord/discord-types";
-import { findByPropsLazy } from "@webpack";
+import { Channel, User } from "@vencord/discord-types";
+import { findByPropsLazy, findModuleId, proxyLazyWebpack, wreq } from "@webpack";
 import {
     ChannelStore,
-    ComponentDispatch,
     GuildMemberCountStore,
-    useEffect,
-    useRef,
-    useState,
+    UserStore,
     useStateFromStores,
 } from "@webpack/common";
-import { FormEvent, ReactNode } from "react";
+import { ReactNode } from "react";
 
-import { cl, MagnifyingGlassIcon, MaximizeIcon, PhoneCallIcon, VideoIcon, XLargeIcon } from "./common";
+import { openChannelDetails } from "./ChannelDetails";
+import { cl, GiftIcon, MagnifyingGlassIcon, MaximizeIcon, PhoneCallIcon, VideoIcon } from "./common";
+import { Icon } from "./ui";
 
 const CallActions = findByPropsLazy("call", "ring") as {
     call(channelId: string, video: boolean, ring: boolean, recipientId: string | null): void;
@@ -37,74 +36,14 @@ function OnlineCount({ guildId }: { guildId: string }) {
     return count ? <div className={cl("online")}>{count.toLocaleString()} Online</div> : null;
 }
 
-// Letters end up in the wrong order when typing into Discord's search bar with a phone keyboard,
-// so it is hidden and only told what to search for
-function SearchBar({
-    isOpen,
-    close,
-    original,
-}: {
-    isOpen: boolean;
-    close(): void;
-    original: ReactNode;
-}) {
-    const [query, setQuery] = useState("");
-    const inputRef = useRef<HTMLInputElement>(null);
-    const originalRef = useRef<HTMLDivElement>(null);
-    useEffect(() => {
-        if (isOpen) inputRef.current?.focus();
-    }, [isOpen]);
-
-    function search(e: FormEvent) {
-        e.preventDefault();
-        if (!query.trim()) return;
-        ComponentDispatch.dispatch("SET_SEARCH_QUERY", { query, replace: true, performSearch: true });
-        inputRef.current?.blur();
-    }
-
-    function onClose() {
-        // The X in Discord's search bar, which also closes the results
-        originalRef.current?.querySelector<HTMLElement>('[class*="iconLayout_"]')?.click();
-        setQuery("");
-        close();
-    }
-
-    return (
-        <form className={cl("search", { "search-open": isOpen })} onSubmit={search}>
-            <input
-                ref={inputRef}
-                placeholder="Search"
-                enterKeyHint="search"
-                value={query}
-                onChange={e => setQuery(e.currentTarget.value)}
-            />
-            <button
-                type="button"
-                className={cl("header-button")}
-                aria-label="Close search"
-                onClick={onClose}
-            >
-                <XLargeIcon width={20} height={20} size="custom" color="currentColor" />
-            </button>
-            <div hidden ref={originalRef}>
-                {original}
-            </div>
-        </form>
-    );
-}
-
 export function HeaderButtons({
     channelId,
     original,
-    renderSearch,
 }: {
     channelId?: string;
     original: ReactNode;
-    renderSearch(): ReactNode;
 }) {
-    const [isSearching, setSearching] = useState(false);
     const channel = useStateFromStores([ChannelStore], () => ChannelStore.getChannel(channelId!));
-    useEffect(() => setSearching(false), [channelId]);
     if (!channel) return original;
 
     if (isAndroidBubble) {
@@ -144,19 +83,35 @@ export function HeaderButtons({
             <button
                 className={cl("header-button")}
                 aria-label="Search"
-                onClick={() => setSearching(true)}
+                onClick={() => openChannelDetails(channel.id, true)}
             >
                 <MagnifyingGlassIcon width={22} height={22} size="custom" color="currentColor" />
             </button>
-            <SearchBar
-                key={channelId}
-                isOpen={isSearching}
-                close={() => setSearching(false)}
-                original={renderSearch()}
-            />
         </>
     );
 }
+
+// Opens the choice of what to give
+const openGift = proxyLazyWebpack(() => {
+    const id = findModuleId('"gift-selection-modal"');
+    return id && Object.values(wreq(id)).find(value => typeof value === "function");
+}) as (options: { giftRecipient?: User; analyticsLocations: string[] }) => void;
+
+export const GiftButton: ChatBarButtonFactory = ({ channel, isAnyChat }) =>
+    isAnyChat && !isAndroidBubble ? (
+        <ChatBarButton
+            tooltip="Send a gift"
+            onClick={() =>
+                openGift({
+                    giftRecipient: channel.isDM() ? UserStore.getUser(channel.recipients[0]) : undefined,
+                    analyticsLocations: [],
+                })
+            }
+            buttonProps={{ className: cl("gift") }}
+        >
+            <Icon as={GiftIcon} size={22} />
+        </ChatBarButton>
+    ) : null;
 
 export const VoiceMessageButton: ChatBarButtonFactory = ({ channel, isAnyChat }) =>
     isAnyChat && canSendVoiceMessages(channel) ? (

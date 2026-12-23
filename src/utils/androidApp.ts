@@ -8,7 +8,12 @@
 declare global {
     interface Window {
         PrivateCordAndroid?: { postMessage(data: string): void };
-        __privatecord?: { bubble: string | null; isPopoutOpen(): boolean; closePopout(): void };
+        __privatecord?: {
+            bubble: string | null;
+            isPopoutOpen(): boolean;
+            closePopout(): void;
+            closeOverlay?(): boolean;
+        };
     }
 }
 

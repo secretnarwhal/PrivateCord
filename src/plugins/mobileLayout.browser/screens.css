@@ -1,0 +1,748 @@
+/* ---- Screens & sheets ---- */
+
+.vc-mobile-screen-overlay,
+.vc-mobile-sheet-overlay {
+    position: fixed;
+    inset: 0;
+    /* Discord's own menus and dialogs are still above */
+    z-index: 1000;
+}
+
+.vc-mobile-sheet-overlay {
+    z-index: 1003;
+}
+
+.vc-mobile-screen {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--background-base-lower);
+    color: var(--text-default);
+    font-size: 16px;
+    animation: vc-mobile-screen 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-closing] > .vc-mobile-screen {
+    transform: translateX(100%);
+    transition: transform 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes vc-mobile-screen {
+    from {
+        transform: translateX(100%);
+    }
+}
+
+.vc-mobile-screen button,
+.vc-mobile-sheet button {
+    padding: 0;
+    background: none;
+    color: inherit;
+    font-size: inherit;
+}
+
+.vc-mobile-screen-header {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 56px;
+    padding: 0 16px;
+}
+
+.vc-mobile-screen-header > h1 {
+    flex: 1;
+    min-width: 0;
+    color: var(--text-strong);
+    font-size: 18px;
+    line-height: 24px;
+    font-weight: 600;
+}
+
+.vc-mobile-screen-header small {
+    display: block;
+    color: var(--text-subtle);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 400;
+}
+
+.vc-mobile-screen .vc-mobile-back {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    margin: 0 -8px;
+    color: var(--interactive-icon-default, var(--text-default));
+}
+
+.vc-mobile-screen-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    min-height: 0;
+    padding: 16px 16px 32px;
+    overflow-y: auto;
+}
+
+.vc-mobile-screen-footer {
+    padding: 12px 16px 16px;
+}
+
+.vc-mobile-screen-search {
+    padding: 0 16px 8px;
+}
+
+.vc-mobile-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / 50%);
+    animation: vc-mobile-fade 200ms;
+}
+
+@keyframes vc-mobile-fade {
+    from {
+        opacity: 0;
+    }
+}
+
+.vc-mobile-sheet {
+    position: absolute;
+    inset: auto 0 0;
+    display: flex;
+    flex-direction: column;
+    max-height: 90%;
+    background: var(--background-base-low);
+    border-radius: 16px 16px 0 0;
+    color: var(--text-default);
+    font-size: 16px;
+    animation: vc-mobile-sheet-in 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes vc-mobile-sheet-in {
+    from {
+        transform: translateY(100%);
+    }
+}
+
+[data-closing] > .vc-mobile-sheet {
+    transform: translateY(100%);
+    transition: transform 200ms;
+}
+
+[data-closing] > .vc-mobile-backdrop {
+    opacity: 0;
+    transition: opacity 200ms;
+}
+
+.vc-mobile-handle {
+    flex: 0 0 auto;
+    width: 32px;
+    height: 4px;
+    margin: 8px auto;
+    background: var(--text-muted);
+    border-radius: 2px;
+    opacity: 0.6;
+}
+
+.vc-mobile-sheet-title {
+    margin: 4px 16px 0;
+    color: var(--text-strong);
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 600;
+    text-align: center;
+}
+
+.vc-mobile-sheet-body {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    padding: 16px 16px 24px;
+    overflow-y: auto;
+}
+
+/* ---- Rows ---- */
+
+.vc-mobile-group {
+    flex: 0 0 auto;
+}
+
+.vc-mobile-group > h3 {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    color: var(--text-subtle);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+}
+
+.vc-mobile-group > h3 > button {
+    color: var(--text-link);
+}
+
+.vc-mobile-card-list {
+    background: var(--background-mod-subtle);
+    border-radius: 16px;
+    overflow: hidden;
+}
+
+.vc-mobile-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 60px;
+    box-sizing: border-box;
+    padding: 8px 12px;
+    color: var(--text-strong);
+}
+
+.vc-mobile-row:active {
+    background: var(--background-mod-normal);
+}
+
+.vc-mobile-row + .vc-mobile-row::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 12px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.vc-mobile-row:has(> .vc-mobile-row-icon)::before {
+    inset-inline-start: 56px;
+}
+
+.vc-mobile-row-icon {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    font-size: 22px;
+}
+
+.vc-mobile-row-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.vc-mobile-row-label {
+    overflow: hidden;
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-mobile-row-sublabel {
+    overflow: hidden;
+    color: var(--text-subtle);
+    font-size: 14px;
+    line-height: 18px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-mobile-row > svg {
+    flex: 0 0 auto;
+    color: var(--text-muted);
+}
+
+.vc-mobile-row-danger {
+    color: var(--text-feedback-critical, #f57976);
+}
+
+.vc-mobile-row-buttons {
+    display: flex;
+    gap: 8px;
+}
+
+.vc-mobile-radio {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    box-sizing: border-box;
+    border: 2px solid var(--text-muted);
+    border-radius: 50%;
+}
+
+[aria-checked="true"] > .vc-mobile-radio {
+    background: radial-gradient(white 0 4px, var(--control-primary-background-default) 5px);
+    border: 0;
+}
+
+.vc-mobile-switch {
+    flex: 0 0 auto;
+    width: 44px;
+    height: 28px;
+    box-sizing: border-box;
+    padding: 4px;
+    background: var(--background-mod-strong);
+    border-radius: 14px;
+    transition: background 150ms;
+}
+
+.vc-mobile-switch::before {
+    content: "";
+    display: block;
+    width: 20px;
+    height: 20px;
+    background: white;
+    border-radius: 50%;
+    transition: translate 150ms;
+}
+
+[aria-checked="true"] > .vc-mobile-switch {
+    background: var(--control-primary-background-default);
+}
+
+[aria-checked="true"] > .vc-mobile-switch::before {
+    translate: 16px;
+}
+
+/* ---- Controls ---- */
+
+.vc-mobile-button.vc-mobile-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    box-sizing: border-box;
+    border-radius: 12px;
+    color: var(--text-strong);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.vc-mobile-button.vc-mobile-button-secondary {
+    background: var(--background-mod-subtle);
+}
+
+.vc-mobile-button.vc-mobile-button-primary {
+    background: var(--control-primary-background-default);
+    color: white;
+}
+
+.vc-mobile-button:disabled {
+    opacity: 0.5;
+}
+
+.vc-mobile-button.vc-mobile-button-sm {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
+    font-size: 14px;
+}
+
+.vc-mobile-button.vc-mobile-button-md {
+    height: 40px;
+    padding: 0 20px;
+    font-size: 14px;
+}
+
+.vc-mobile-button.vc-mobile-button-lg {
+    width: 100%;
+    height: 48px;
+    padding: 0 24px;
+    font-size: 16px;
+}
+
+.vc-mobile-icon-button {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    color: var(--interactive-icon-default, var(--text-default));
+}
+
+.vc-mobile-labelled-buttons {
+    display: flex;
+    gap: 8px;
+}
+
+.vc-mobile-labelled-button {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 0;
+    background: none;
+    color: var(--text-default);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+}
+
+.vc-mobile-labelled-button > span {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 48px;
+    background: var(--background-mod-subtle);
+    border-radius: 16px;
+    color: var(--text-strong);
+}
+
+.vc-mobile-search-input {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    height: 40px;
+    box-sizing: border-box;
+    padding: 0 12px;
+    background: var(--input-background-default);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    color: var(--text-muted);
+}
+
+.vc-mobile-search-input > svg {
+    flex: 0 0 auto;
+}
+
+.vc-mobile-screen input,
+.vc-mobile-sheet input {
+    flex: 1;
+    min-width: 0;
+    background: none;
+    border: 0;
+    outline: 0;
+    color: var(--text-strong);
+    font: inherit;
+    font-size: 16px;
+}
+
+.vc-mobile-tabs,
+.vc-mobile-segments {
+    flex: 0 0 auto;
+    display: flex;
+}
+
+.vc-mobile-tabs {
+    gap: 24px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    overflow-x: auto;
+}
+
+.vc-mobile-tabs > button {
+    height: 44px;
+    border-bottom: 2px solid transparent;
+    color: var(--text-subtle);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.vc-mobile-tabs > button[aria-selected="true"] {
+    border-color: currentColor;
+    color: var(--text-brand);
+}
+
+.vc-mobile-segments {
+    margin: 8px 16px;
+    padding: 4px;
+    background: var(--background-mod-subtle);
+    border-radius: 20px;
+}
+
+.vc-mobile-segments > button {
+    flex: 1;
+    height: 32px;
+    border-radius: 16px;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.vc-mobile-segments > button[aria-selected="true"] {
+    background: var(--background-mod-strong);
+    color: var(--text-strong);
+}
+
+.vc-mobile-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 60%;
+    padding: 0 24px;
+    text-align: center;
+}
+
+.vc-mobile-empty > h2 {
+    color: var(--text-strong);
+    font-size: 18px;
+    line-height: 24px;
+    font-weight: 600;
+}
+
+.vc-mobile-empty > button {
+    margin-top: 16px;
+}
+
+.vc-mobile-spinner {
+    width: 32px;
+    height: 32px;
+    margin: 64px auto;
+    border: 3px solid var(--background-mod-strong);
+    border-top-color: var(--text-default);
+    border-radius: 50%;
+    animation: vc-mobile-spin 800ms linear infinite;
+}
+
+@keyframes vc-mobile-spin {
+    to {
+        rotate: 1turn;
+    }
+}
+
+.vc-mobile-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    color: var(--text-subtle);
+    font-size: 14px;
+    line-height: 18px;
+}
+
+.vc-mobile-form input {
+    flex: none;
+    display: block;
+    width: 100%;
+    height: 48px;
+    box-sizing: border-box;
+    padding: 0 16px;
+    background: var(--input-background-default);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+}
+
+.vc-mobile-form label > input {
+    margin-top: 8px;
+}
+
+/* ---- Account ---- */
+
+.vc-mobile-status-dot {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+}
+
+.vc-mobile-status-online {
+    background: var(--status-online);
+}
+
+.vc-mobile-status-idle {
+    background: radial-gradient(
+        circle at 25% 25%,
+        transparent 0 6px,
+        var(--status-idle, #ca9654) 6.5px
+    );
+}
+
+.vc-mobile-status-dnd {
+    background: linear-gradient(white, white) center / 10px 4px no-repeat var(--status-dnd, #d83a41);
+}
+
+.vc-mobile-status-invisible {
+    box-sizing: border-box;
+    border: 4px solid var(--status-offline, #84858d);
+}
+
+.vc-mobile-clear {
+    display: grid;
+    color: var(--text-muted) !important;
+}
+
+/* ---- New message ---- */
+
+.vc-mobile-recipients {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    margin: 0 16px;
+    padding: 4px 12px;
+    background: var(--input-background-default);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    color: var(--text-muted);
+}
+
+.vc-mobile-recipients > button {
+    height: 28px;
+    padding: 0 10px;
+    background: var(--background-mod-strong);
+    border-radius: 8px;
+    color: var(--text-strong);
+    font-size: 14px;
+}
+
+/* ---- Notifications ---- */
+
+.vc-mobile-notification {
+    position: relative;
+    display: flex;
+    gap: 12px;
+    margin: -20px -8px 0;
+    padding: 8px 12px;
+    border-radius: 16px;
+}
+
+.vc-mobile-notification:first-child {
+    margin-top: 0;
+}
+
+.vc-mobile-notification:active {
+    background: var(--background-mod-subtle);
+}
+
+.vc-mobile-notification[data-unread]::before {
+    content: "";
+    position: absolute;
+    top: 24px;
+    inset-inline-start: 0;
+    width: 8px;
+    height: 8px;
+    background: var(--control-primary-background-default);
+    border-radius: 50%;
+}
+
+.vc-mobile-notification-text {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    line-height: 18px;
+}
+
+.vc-mobile-notification b {
+    color: var(--text-strong);
+    font-weight: 600;
+}
+
+.vc-mobile-notification blockquote {
+    display: -webkit-box;
+    margin-top: 4px;
+    padding-inline-start: 8px;
+    border-inline-start: 4px solid var(--background-mod-strong);
+    color: var(--text-subtle);
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.vc-mobile-notification-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.vc-mobile-notification > time {
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 18px;
+}
+
+/* ---- Channel details ---- */
+
+.vc-mobile-details-header {
+    gap: 4px;
+}
+
+.vc-mobile-details-header > span {
+    flex: 1;
+}
+
+.vc-mobile-details {
+    padding: 8px 16px 12px;
+}
+
+.vc-mobile-details > h1 {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--text-strong);
+    font-size: 20px;
+    line-height: 24px;
+    font-weight: 700;
+}
+
+.vc-mobile-details > p {
+    display: -webkit-box;
+    margin-top: 12px;
+    color: var(--text-subtle);
+    font-size: 14px;
+    line-height: 18px;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+}
+
+.vc-mobile-details-expanded > p {
+    -webkit-line-clamp: none;
+}
+
+.vc-mobile-group-icon {
+    width: 100%;
+    max-width: 48px;
+    aspect-ratio: 1;
+    border-radius: 50%;
+}
+
+.vc-mobile-media {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+}
+
+.vc-mobile-media > * {
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 8px;
+    object-fit: cover;
+}
+
+.vc-mobile-message {
+    display: flex;
+    gap: 12px;
+}
+
+.vc-mobile-message > div:last-child {
+    flex: 1;
+    min-width: 0;
+}
+
+.vc-mobile-message b {
+    color: var(--text-strong);
+    font-weight: 600;
+}
+
+.vc-mobile-message time {
+    margin-inline-start: 8px;
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.vc-mobile-message p {
+    line-height: 20px;
+    overflow-wrap: anywhere;
+}
+
+.vc-mobile-message img:not([class]) {
+    max-width: 100%;
+    max-height: 200px;
+    margin-top: 8px;
+    border-radius: 8px;
+}
