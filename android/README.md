@@ -25,4 +25,5 @@ Increase `versionCode` in `app/build.gradle.kts` for each release.
 - `app.js` and `dist/browser.js` run before any of Discord's own code.
 - `Session` holds the main Discord client. `ConnectionService` keeps it connected in the background.
 - The `DMBubbles` plugin (`src/plugins/dmBubbles.browser`) reports new direct messages to `Bridge`, and `Bubbles` posts them as conversation notifications with a bubble attached.
+- The `MobileLayout` plugin (`src/plugins/mobileLayout.browser`) turns the website into a phone layout: bottom tabs, swiping, long press menus and sheets. It also tells `Bridge` which color to use behind the system bars.
 - `BubbleActivity` is the chat inside of a bubble. Each one is its own Discord client.

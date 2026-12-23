@@ -11,6 +11,7 @@ import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -22,7 +23,9 @@ import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 
 /** Shows a [DiscordWebView] and gives it access to things that need an activity */
@@ -69,6 +72,19 @@ abstract class WebActivity : ComponentActivity() {
     }
 
     abstract fun onUnhandledBack()
+
+    fun setBarColor(color: Int) {
+        root.setBackgroundColor(color)
+        val isLight = ColorUtils.calculateLuminance(color) > 0.5
+        WindowCompat.getInsetsController(window, root).run {
+            isAppearanceLightStatusBars = isLight
+            isAppearanceLightNavigationBars = isLight
+        }
+    }
+
+    fun vibrateForLongPress() {
+        root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
 
     protected fun attach(view: DiscordWebView) {
         detach()

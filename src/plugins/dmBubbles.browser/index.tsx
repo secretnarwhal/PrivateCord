@@ -8,22 +8,17 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
+import { isAndroidApp, isAndroidBubble, sendToAndroidApp } from "@utils/androidApp";
 import definePlugin, { IconComponent, OptionType } from "@utils/types";
 import { Channel, MessageJSON, User } from "@vencord/discord-types";
 import { ChannelType, MessageType } from "@vencord/discord-types/enums";
+import { findStoreLazy } from "@webpack";
 import { ChannelStore, IconUtils, Menu, RelationshipStore, SelectedChannelStore, SelfPresenceStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
-// Both only exist inside the Android app, see /android
-declare global {
-    interface Window {
-        PrivateCordAndroid?: { postMessage(data: string): void; };
-        __privatecord?: { bubble: string | null; };
-    }
-}
-
-const isAndroidApp = !!window.PrivateCordAndroid;
 // Every open bubble runs its own Discord client. Only the main one should report messages
-const isMainClient = isAndroidApp && !window.__privatecord?.bubble;
+const isMainClient = isAndroidApp && !isAndroidBubble;
+
+const MobileWebSidebarStore = findStoreLazy("MobileWebSidebarStore");
 
 const settings = definePluginSettings({
     bubbleByDefault: {
@@ -33,15 +28,11 @@ const settings = definePluginSettings({
     },
     systemSettings: {
         type: OptionType.COMPONENT,
-        component: () => <Button onClick={() => send({ type: "settings" })}>Open Android bubble settings</Button>
+        component: () => <Button onClick={() => sendToAndroidApp({ type: "settings" })}>Open Android bubble settings</Button>
     }
 }).withPrivateSettings<{ perUser?: Record<string, boolean>; }>();
 
 type NewMessage = MessageJSON & { sticker_items?: unknown[]; };
-
-function send(data: { type: string; [key: string]: unknown; }) {
-    window.PrivateCordAndroid?.postMessage(JSON.stringify(data));
-}
 
 const shouldBubble = (userId: string) => settings.store.perUser?.[userId] ?? settings.store.bubbleByDefault;
 
@@ -55,7 +46,7 @@ function describeConversation(channelId: string, user: User) {
 
 function popOut(channel: Channel) {
     const user = UserStore.getUser(channel.recipients[0]);
-    if (user) send({ type: "pop", ...describeConversation(channel.id, user) });
+    if (user) sendToAndroidApp({ type: "pop", ...describeConversation(channel.id, user) });
 }
 
 function describeMessage(message: NewMessage) {
@@ -137,16 +128,16 @@ export default definePlugin({
     },
 
     start() {
-        if (isMainClient && UserStore.getCurrentUser()) send({ type: "ready" });
+        if (isMainClient && UserStore.getCurrentUser()) sendToAndroidApp({ type: "ready" });
     },
 
     flux: {
         CONNECTION_OPEN() {
-            if (isMainClient) send({ type: "ready" });
+            if (isMainClient) sendToAndroidApp({ type: "ready" });
         },
 
         MESSAGE_ACK({ channelId }: { channelId: string; }) {
-            if (isMainClient && ChannelStore.getChannel(channelId)?.type === ChannelType.DM) send({ type: "read", channelId });
+            if (isMainClient && ChannelStore.getChannel(channelId)?.type === ChannelType.DM) sendToAndroidApp({ type: "read", channelId });
         },
 
         MESSAGE_CREATE({ channelId, message, optimistic }: { channelId: string; message: NewMessage; optimistic: boolean; }) {
@@ -160,13 +151,13 @@ export default definePlugin({
             const user = UserStore.getUser(userId);
             if (!user) return;
 
-            send({
+            sendToAndroidApp({
                 type: "message",
                 ...describeConversation(channelId, user),
                 text: describeMessage(message),
                 timestamp: Date.parse(message.timestamp),
                 bubble: shouldBubble(userId),
-                isSelected: SelectedChannelStore.getChannelId() === channelId
+                isSelected: SelectedChannelStore.getChannelId() === channelId && !MobileWebSidebarStore.getIsOpen()
             });
         }
     }

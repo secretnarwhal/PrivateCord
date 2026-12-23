@@ -9,25 +9,31 @@
 window.Vencord = Vencord;
 
 (() => {
-    const { onceReady, Common, findLazy } = Vencord.Webpack;
+    const { onceReady, Common, findLazy, findStoreLazy } = Vencord.Webpack;
     const app = window.__privatecord;
 
     const escapeHandler = findLazy(m => m.binds?.length === 1 && m.binds[0] === "esc");
-    let sidebarOpen = false;
+    const sidebar = findStoreLazy("MobileWebSidebarStore");
 
-    onceReady.then(() => {
-        Common.FluxDispatcher.subscribe("MOBILE_WEB_SIDEBAR_OPEN", () => { sidebarOpen = true; });
-        Common.FluxDispatcher.subscribe("MOBILE_WEB_SIDEBAR_CLOSE", () => { sidebarOpen = false; });
-    });
+    app.isPopoutOpen = () => !!document.querySelector('[class*="layer_"] [role="menu"], [class*="clickTrapContainer_"] > [class*="layer_"] [role="dialog"]');
+
+    // Menus and popouts listen for the key by themselves
+    app.closePopout = () => (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true })
+    );
 
     app.openChannel = id => onceReady.then(() => Common.NavigationRouter.transitionTo(`/channels/@me/${id}`));
 
     // Returns whether the press was used up. If not, the app handles it
     app.onBack = () => {
         try {
+            if (app.isPopoutOpen()) {
+                app.closePopout();
+                return true;
+            }
             // false means that a modal was closed
             if (escapeHandler.action() === false) return true;
-            if (sidebarOpen || app.bubble || !location.pathname.startsWith("/channels/")) return false;
+            if (app.bubble || sidebar.getIsOpen() || !location.pathname.startsWith("/channels/")) return false;
 
             Common.FluxDispatcher.dispatch({ type: "MOBILE_WEB_SIDEBAR_OPEN" });
             return true;

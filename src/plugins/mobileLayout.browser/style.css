@@ -1,0 +1,243 @@
+:root {
+    --vc-mobile-tabs-height: 56px;
+    --vc-mobile-surface: var(--background-base-lower);
+}
+
+body {
+    --custom-app-top-bar-height: 0px !important;
+    --custom-guild-sidebar-width: 100vw !important;
+
+    -webkit-tap-highlight-color: transparent;
+}
+
+*::-webkit-scrollbar {
+    display: none;
+}
+
+/* Long pressing opens a menu instead */
+body *:not(input, textarea, [contenteditable="true"], [contenteditable="true"] *) {
+    user-select: none;
+}
+
+/* Tooltips stay stuck on touchscreens */
+[class*="layer_"]:has(> [class*="tooltip_"]) {
+    display: none;
+}
+
+/* ---- Main screens: the page slides over the home screen ---- */
+
+[class*="base_"] > [class*="bar_"] {
+    display: none;
+}
+
+[class*="base_"] > [class*="content_"]:has(> [class*="page_"]) {
+    grid-template: auto minmax(0, 1fr) / 100%;
+    overflow: hidden;
+}
+
+[class*="base_"] > [class*="content_"] > :is([class*="sidebar_"], [class*="page_"]) {
+    grid-area: 2 / 1;
+}
+
+[class*="base_"] > [class*="content_"] > [class*="sidebar_"] {
+    display: flex;
+    flex-direction: row;
+    width: 100%;
+    background: var(--background-base-lowest);
+}
+
+[class*="sidebar_"] > :is([class*="guilds_"], [class*="sidebarList_"]) {
+    margin-bottom: var(--vc-mobile-tabs-height);
+}
+
+[class*="sidebar_"] > [class*="sidebarList_"] {
+    flex: 1;
+    width: auto;
+    border-start-start-radius: 16px;
+}
+
+[class*="sidebar_"] > [class*="guilds_"] {
+    padding-top: 8px;
+}
+
+/* Used to be the space for the scrollbar */
+[class*="sidebarList_"] [class*="scrollbarGutterStable_"] {
+    padding-inline-end: 8px;
+}
+
+[class*="sidebar_"] > [class*="sidebarResizeHandle_"],
+[class*="base_"] > [class*="content_"] > [class*="sidebar_"]::after {
+    display: none;
+}
+
+[class*="base_"] > [class*="content_"] > [class*="page_"] {
+    z-index: 2;
+    background: var(--vc-mobile-surface);
+    transition:
+        transform 220ms cubic-bezier(0.2, 0, 0, 1),
+        visibility 0s;
+}
+
+[data-vc-mobile="home"] [class*="base_"] > [class*="content_"] > [class*="page_"] {
+    transform: translateX(100%);
+    visibility: hidden;
+    transition-delay: 0s, 220ms;
+}
+
+/* The tabs replace the user panel, which is only needed for its call controls */
+[class*="sidebar_"] > [class*="panels_"] {
+    bottom: calc(var(--vc-mobile-tabs-height) + 8px);
+}
+
+[class*="sidebar_"] > [class*="panels_"]:not(:has([class*="rtcConnectionStatus"])) {
+    display: none;
+}
+
+.vc-mobile-tabs {
+    position: absolute;
+    inset: auto 0 0;
+    display: flex;
+    height: var(--vc-mobile-tabs-height);
+    background: var(--background-base-lowest);
+    border-top: 1px solid var(--border-subtle);
+}
+
+.vc-mobile-tab {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    background: none;
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.vc-mobile-tab-selected {
+    color: var(--text-default);
+}
+
+.vc-mobile-avatar {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+}
+
+/* ---- Header ---- */
+
+button[class*="btnHamburger_"] {
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    margin: 0 4px 0 -12px;
+    padding: 0;
+    transform: none;
+}
+
+button[class*="btnHamburger_"] > span {
+    display: none;
+}
+
+button[class*="btnHamburger_"]::before {
+    content: "";
+    display: block;
+    height: 100%;
+    background: var(--interactive-icon-default, var(--text-default));
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2Z'/%3E%3C/svg%3E")
+        center / 24px no-repeat;
+}
+
+[data-vc-mobile="bubble"] button[class*="btnHamburger_"] {
+    display: none;
+}
+
+/* The tabs already say enough, and don't fit next to the title */
+[class*="children_"]:has(> [class*="tabBar_"])
+    > :is([class*="iconWrapper_"], [class*="titleWrapper_"], [class*="dot_"]) {
+    display: none;
+}
+
+/* ---- Chat ---- */
+
+/* These only appear on hover. Long pressing shows the same actions, some of which need this to exist */
+[class*="messageListItem_"] [class*="buttonContainer_"] {
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* Make room for the text while typing */
+[class*="channelTextArea_"] [class*="separator_"],
+[class*="channelTextArea_"]:has(textarea:not(:placeholder-shown))
+    :is([class*="buttons_"] > [class*="buttonContainer_"]:not(:has([class*="emojiButton_"]))) {
+    display: none;
+}
+
+/* ---- Sheets: menus & popouts slide up from the bottom ---- */
+
+[class*="layer_"]:has(> [role="menu"], > * > [role="menu"]),
+[class*="clickTrapContainer_"] > [class*="layer_"]:has([role="dialog"]) {
+    position: fixed !important;
+    inset: auto 0 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    transform: none !important;
+    visibility: visible !important;
+    background: var(--background-surface-high);
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 50%);
+    overflow: hidden;
+    animation: vc-mobile-sheet 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes vc-mobile-sheet {
+    from {
+        translate: 0 40%;
+        opacity: 0;
+    }
+}
+
+[class*="clickTrapContainer_"] > [class*="layer_"] :is([role="dialog"], .user-profile-popout),
+[class*="clickTrapContainer_"]
+    > [class*="layer_"]
+    [role="dialog"]
+    > :is([class*="container_"], [class*="drawerSizingWrapper_"], [class*="emojiPicker_"]) {
+    left: 0;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    margin-inline: 0;
+    border: 0;
+    box-sizing: border-box;
+}
+
+[class*="layer_"] [role="menu"] {
+    width: 100%;
+    max-width: none;
+    max-height: 70vh;
+    box-sizing: border-box;
+    padding-bottom: 8px;
+    border: 0;
+    border-radius: 0;
+}
+
+[class*="layer_"] [role="menu"] [class*="item_"][class*="labelContainer_"] {
+    min-height: 48px;
+    padding-inline: 16px;
+    font-size: 16px;
+}
+
+/* The inbox tabs don't fit next to each other */
+[role="dialog"] [class*="headerTabs_"] [role="tablist"] {
+    gap: 20px;
+    padding-inline: 16px;
+    overflow-x: auto;
+}
+
+[role="dialog"] [class*="headerTabs_"] [role="tab"] {
+    flex: 0 0 auto;
+    width: auto;
+    max-width: none;
+    padding-inline: 0;
+}

@@ -41,12 +41,22 @@ class DiscordWebView(context: Context, bubbleChannelId: String? = null) : WebVie
         set(value) {
             field = value
             (context as MutableContextWrapper).baseContext = value ?: context.applicationContext
+            value?.setBarColor(barColor)
+        }
+
+    /** Color behind the status & navigation bar */
+    var barColor = context.getColor(R.color.background)
+        set(value) {
+            field = value
+            host?.setBarColor(value)
         }
 
     var onRendererGone: () -> Unit = {}
 
     init {
-        setBackgroundColor(context.getColor(R.color.background))
+        setBackgroundColor(barColor)
+        // The MobileLayout plugin handles long presses
+        isHapticFeedbackEnabled = false
 
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true

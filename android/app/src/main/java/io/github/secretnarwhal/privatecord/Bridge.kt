@@ -6,9 +6,10 @@
 
 package io.github.secretnarwhal.privatecord
 
+import android.graphics.Color
 import org.json.JSONObject
 
-/** Receives what the DMBubbles plugin sends */
+/** Receives what the DMBubbles and MobileLayout plugins send */
 object Bridge {
     private val channelIdRegex = Regex("\\d{15,21}")
 
@@ -16,6 +17,8 @@ object Bridge {
         when (data.getString("type")) {
             "ready" -> MainActivity.current?.onLoggedIn()
             "settings" -> MainActivity.current?.openBubbleSettings()
+            "haptic" -> view.host?.vibrateForLongPress()
+            "background" -> view.barColor = Color.rgb(data.getInt("red"), data.getInt("green"), data.getInt("blue"))
             "read" -> Bubbles.markRead(view.context, channelId(data) ?: return)
             "pop" -> {
                 val context = view.host ?: return
