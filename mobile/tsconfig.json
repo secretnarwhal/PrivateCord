@@ -6,6 +6,7 @@
         "moduleResolution": "Bundler",
         "jsx": "react",
         "jsxFactory": "valenced.react.React.createElement",
+        "jsxFragmentFactory": "valenced.react.React.Fragment",
         "strict": true,
         "skipLibCheck": true,
         "noEmit": true,

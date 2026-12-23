@@ -6,6 +6,7 @@ PrivateCord's plugins for the real Discord app, on top of [Valenced](https://val
 | ------------- | -------------------------------------------------------------------------------------------------------------- |
 | EncryptDMs    | Encrypts what you send, with the same format and keys as on desktop. `/encrypt` in a chat sets its key          |
 | GhostMessages | `/ghost`, a prefix or a mode for messages that delete themselves right after they arrive                       |
+| GifVault      | Folders, names, tags, search and sorting for your favorite GIFs. Hold a GIF or a folder in the GIF picker      |
 
 Valenced already has a silent typing plugin and a message logger.
 
@@ -17,6 +18,14 @@ Valenced already has a silent typing plugin and a message logger.
 4. Install the plugins from the plugin browser
 
 The ZIP files in [`repo`](repo) can also be installed one by one.
+
+## Your GifVault from desktop
+
+1. On desktop, open GifVault's settings, press Copy vault and send it to yourself. Discord makes a long vault a file
+2. On your phone, copy that message, or the link to its file
+3. Open GifVault's settings and press Paste vault
+
+Later changes aren't synced. Copy it again to add them.
 
 ## What EncryptDMs can't do yet
 

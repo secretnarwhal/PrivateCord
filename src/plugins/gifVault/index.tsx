@@ -6,9 +6,11 @@
 
 import "./styles.css";
 
+import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
+import { copyWithToast } from "@utils/discord";
 import { Margins } from "@utils/margins";
 import definePlugin from "@utils/types";
 import { createRoot } from "@webpack/common";
@@ -50,6 +52,18 @@ export default definePlugin({
                 The ↗ toolbar button opens a resizable, movable popout window that works anywhere
                 — even with the picker closed.
             </Paragraph>
+            <Heading className={Margins.top16}>GifVault on your phone</Heading>
+            <Paragraph className={Margins.bottom8}>
+                To take your folders, names and tags with you, copy your vault and send it to yourself.
+                On your phone, copy that message, or the link to its file, and press Paste vault in GifVault's settings.
+            </Paragraph>
+            <Button
+                size="small"
+                disabled={!settings.store.syncedVaultData}
+                onClick={() => copyWithToast(settings.store.syncedVaultData!, "Vault copied!")}
+            >
+                Copy vault
+            </Button>
         </>
     ),
 

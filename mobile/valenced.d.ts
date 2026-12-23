@@ -10,7 +10,8 @@ interface JsonStorage<T> {
     /** Undefined until it is loaded */
     cache?: T;
     get(): Promise<T>;
-    set(value: Partial<T>): Promise<void>;
+    /** Merges the value into what is saved, or replaces that */
+    set(value: Partial<T>, replace?: boolean): Promise<void>;
     use(): T | undefined;
 }
 
@@ -31,17 +32,37 @@ type Component = React.ComponentType<any>;
 declare function plugin<T>(options: PluginOptions<T>): PluginOptions<T>;
 
 declare const valenced: {
-    components: { Page: Component; };
+    assets: { getAssetIdByName(name: string): number | undefined; };
+    components: Record<"Page" | "TableRowAssetIcon", Component>;
     discord: {
-        actions: { ToastActionCreators: { open(key: string, options: { text: string; }): void; }; };
+        actions: {
+            ActionSheetActionCreators: {
+                openLazy(sheet: Promise<{ default: Component; }>, key: string, props: object): void;
+                hideAllActionSheets(): void;
+            };
+            AlertActionCreators: { openAlert(key: string, alert: React.ReactElement): void; };
+            ToastActionCreators: { open(key: string, options: { text: string; }): void; };
+        };
         common: { flux: { Dispatcher: any; }; };
-        design: { Design: Record<"Stack" | "TableRowGroup" | "TableSwitchRow" | "TextInput", Component>; };
+        design: { Design: Record<string, Component>; };
         flux: { Stores: { MessageStore: any; }; };
         utils: { modules: { finders: { getModuleWithImportedPath(path: string, callback: (exports: any) => void): Unpatch; }; }; };
     };
+    externals: { ReactNativeClipboard: { Clipboard: { getString(): Promise<string>; setString(text: string): void; }; }; };
     modules: { native: { callNativeMethodSync(name: string, args: unknown[]): any; }; };
     patcher: {
         instead(object: any, name: string, hook: (this: any, args: any[], original: (...args: any[]) => any) => any): Unpatch;
     };
-    react: { React: typeof React; };
+    react: { React: typeof React; ReactNative: Record<"Image" | "TouchableOpacity" | "View", Component>; };
 };
+
+declare namespace valenced {
+    // The types of JSX that is made with valenced.react.React.createElement
+    namespace JSX {
+        type Element = React.JSX.Element;
+        type ElementType = React.JSX.ElementType;
+        interface ElementAttributesProperty extends React.JSX.ElementAttributesProperty { }
+        interface ElementChildrenAttribute extends React.JSX.ElementChildrenAttribute { }
+        interface IntrinsicAttributes extends React.JSX.IntrinsicAttributes { }
+    }
+}
