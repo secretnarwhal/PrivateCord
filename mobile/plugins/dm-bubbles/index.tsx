@@ -27,17 +27,29 @@ const MODULES = {
     ChannelHeader: "modules/main_tabs_v2/native/channel/header/ChannelHeader.tsx",
     ChatView: "modules/chat/native/ChatView.tsx",
     ContextMenuContainer: "design/components/ContextMenu/native/ContextMenuContainer.native.tsx",
+    KeyboardHeight: "modules/action_sheet/native/useKeyboardActionSheetHeight.tsx",
+    KeyboardSpace: "modules/main_tabs_v2/native/channel/useChannelSafeAreaHeightSharedValue.android.tsx",
     MessageManager: "modules/messages/MessageManager.tsx",
     PortalKeyboardRenderer: "modules/keyboard/native/PortalKeyboardRenderer.tsx",
-    ReadStateActionCreators: "actions/ReadStateActionCreators.tsx"
+    PortalKeyboardUIStore: "modules/keyboard/native/PortalKeyboardUIStore.native.tsx",
+    ReadStateActionCreators: "actions/ReadStateActionCreators.tsx",
+    WindowDimensions: "modules/screen/useWindowDimensions.native.tsx"
 };
-type Modules = Record<keyof typeof MODULES, any>;
+type Modules = Record<keyof typeof MODULES | "Reanimated", any>;
 
 const defaultSettings: Settings = { moduleIds: {} };
 
 /** The DM whose bubble is in use, null when that's the main window or none */
 let activeChannel: string | null = null;
-const activeListeners = new Set<() => void>();
+/** How much of that bubble the system keyboard covers */
+let systemKeyboardHeight = 0;
+const windowListeners = new Set<() => void>();
+const windowStore = {
+    addChangeListener: (listener: () => void) => windowListeners.add(listener),
+    removeChangeListener: (listener: () => void) => windowListeners.delete(listener)
+};
+/** The space below the chat of a bubble, an animated value */
+let KeyboardSpace: React.Context<unknown>;
 let useStyles: (() => { header: object; chat: object; }) | undefined;
 
 const callNative = (name: string, ...args: unknown[]) =>
@@ -47,16 +59,13 @@ const openChat = (channelId: string) => openApp(`/channels/${DM_GUILD}/${channel
 
 function setActiveChannel(channelId: string | null) {
     activeChannel = channelId;
-    activeListeners.forEach(listener => listener());
+    windowListeners.forEach(listener => listener());
 }
 
-const useIsActive = (channelId: string) => valenced.react.React.useSyncExternalStore(
-    listener => {
-        activeListeners.add(listener);
-        return () => activeListeners.delete(listener);
-    },
-    () => activeChannel === channelId
-);
+function setSystemKeyboardHeight(height: number) {
+    systemKeyboardHeight = height;
+    windowListeners.forEach(listener => listener());
+}
 
 const useStore = <T extends string | number | boolean>(store: any, getValue: () => T) => valenced.react.React.useSyncExternalStore(
     listener => {
@@ -65,6 +74,8 @@ const useStore = <T extends string | number | boolean>(store: any, getValue: () 
     },
     getValue
 );
+
+const useIsActive = (channelId: string) => useStore(windowStore, () => activeChannel === channelId);
 
 function loadModules(ids: Settings["moduleIds"]): Modules | undefined {
     const { lookupModuleWithImportedPath } = valenced.discord.utils.modules.finders;
@@ -81,7 +92,10 @@ function loadModules(ids: Settings["moduleIds"]): Modules | undefined {
         if (!exports) return;
         modules[name as keyof Modules] = exports;
     }
-    return modules as Modules;
+
+    const { filters, lookupModule } = valenced.modules.finders;
+    [modules.Reanimated] = lookupModule(filters.withProps("makeMutable", "useSharedValue"));
+    return modules.Reanimated && modules as Modules;
 }
 
 function IconButton({ icon, label, onPress }: { icon: string; label: string; onPress(): void; }) {
@@ -115,6 +129,24 @@ function getStyles() {
     return useStyles!();
 }
 
+/** Discord only knows how far the keyboard reaches into its main window */
+function useKeyboardSpace(modules: Modules, isActive: boolean, bubbleHeight: number) {
+    const restingSpace = modules.KeyboardSpace.useChannelSafeAreaRestingHeight();
+    const systemKeyboard = useStore(windowStore, () => systemKeyboardHeight);
+    const isPanelOpen = modules.PortalKeyboardUIStore.PortalKeyboardUIStore.useField("keyboard") != null;
+    // Discord places its own keyboards, like the one for photos, from the top
+    const panelTop = modules.WindowDimensions.default({ ignoreKeyboard: true }).height - modules.KeyboardHeight.default().minimum;
+
+    let space = restingSpace;
+    if (isActive) space = Math.max(space, isPanelOpen ? bubbleHeight - panelTop : systemKeyboard);
+
+    const animatedSpace = modules.Reanimated.useSharedValue(space);
+    valenced.react.React.useEffect(() => {
+        animatedSpace.set(space);
+    }, [space]);
+    return animatedSpace;
+}
+
 function Chat({ channelId, isActive, modules }: { channelId: string; isActive: boolean; modules: Modules; }) {
     const { React, ReactNative: { BackHandler, View } } = valenced.react;
     const { ChannelStore, GatewayConnectionStore, ReadStateStore } = valenced.discord.flux.Stores;
@@ -128,6 +160,8 @@ function Chat({ channelId, isActive, modules }: { channelId: string; isActive: b
     const isKnown = useStore(ChannelStore, () => ChannelStore.getChannel(channelId) != null);
     const isConnected = useStore(GatewayConnectionStore, () => GatewayConnectionStore.isConnected());
     const isUnread = useStore(ReadStateStore, () => ReadStateStore.hasUnread(channelId));
+    const [height, setHeight] = React.useState(0);
+    const keyboardSpace = useKeyboardSpace(modules, isActive, height);
 
     // Discord does both of these for the chat that is open in its main window
     React.useEffect(() => {
@@ -149,19 +183,21 @@ function Chat({ channelId, isActive, modules }: { channelId: string; isActive: b
     if (!isKnown) return null;
     const screenIndex = `privatecord-bubble-${channelId}`;
     return (
-        <View style={styles.chat}>
+        <View style={styles.chat} onLayout={(event: any) => setHeight(event.nativeEvent.layout.height)}>
             <View style={styles.header}>
                 <ChannelHeader channelId={channelId} isNavigationScreen={false} screenIndex={screenIndex} />
                 <IconButton icon="WindowLaunchIcon" label="Open in Discord" onPress={() => openChat(channelId)} />
             </View>
             <View style={styles.chat}>
-                <ChatView
-                    channelId={channelId}
-                    guildId={DM_GUILD}
-                    chatInputRef={chatInputRef}
-                    screenIndex={screenIndex}
-                    HACK_fixModalInteraction
-                />
+                <KeyboardSpace.Provider value={keyboardSpace}>
+                    <ChatView
+                        channelId={channelId}
+                        guildId={DM_GUILD}
+                        chatInputRef={chatInputRef}
+                        screenIndex={screenIndex}
+                        HACK_fixModalInteraction
+                    />
+                </KeyboardSpace.Provider>
             </View>
             {/* There is one keyboard and menu for all windows, the last of these shows it */}
             {isActive && <PortalKeyboardRenderer portal={false} />}
@@ -215,9 +251,11 @@ export default plugin<Settings>({
         if (!callNative("is-supported")) return;
 
         const { onFluxEventDispatched } = valenced.discord.flux;
+        const { registerJSMethod } = valenced.modules.native;
         const { instead } = valenced.patcher;
 
-        valenced.modules.native.registerJSMethod("privatecord.dm-bubbles.active-changed", setActiveChannel);
+        registerJSMethod("privatecord.dm-bubbles.active-changed", setActiveChannel);
+        registerJSMethod("privatecord.dm-bubbles.keyboard-changed", setSystemKeyboardHeight);
         setActiveChannel(callNative("get-active"));
 
         for (const path of Object.values(MODULES)) {
@@ -237,6 +275,14 @@ export default plugin<Settings>({
                 if (text !== BUBBLE_TEXT || !targetChannelId) return screen;
                 const { cloneElement } = valenced.react.React;
                 return cloneElement(screen, {}, cloneElement(screen.props.children, {}, <BubbleContent channelId={targetChannelId} />));
+            }));
+        }));
+
+        KeyboardSpace = valenced.react.React.createContext<unknown>(null);
+        cleanup(onModule(MODULES.KeyboardSpace, exports => {
+            cleanup(instead(exports, "default", (args, original) => {
+                const space = original(...args);
+                return valenced.react.React.useContext(KeyboardSpace) ?? space;
             }));
         }));
 

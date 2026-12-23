@@ -64,6 +64,11 @@ declare const valenced: {
     };
     externals: { ReactNativeClipboard: { Clipboard: { getString(): Promise<string>; setString(text: string): void; }; }; };
     modules: {
+        finders: {
+            filters: { withProps(...names: string[]): unknown; };
+            /** Only finds modules that are loaded already with this kind of filter */
+            lookupModule(filter: unknown): [exports?: any, id?: number];
+        };
         native: {
             callNativeMethod(name: string, args: unknown[]): Promise<any>;
             callNativeMethodSync(name: string, args: unknown[]): any;

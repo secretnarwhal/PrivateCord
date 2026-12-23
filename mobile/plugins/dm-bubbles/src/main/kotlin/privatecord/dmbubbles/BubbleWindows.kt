@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowInsets
 import de.robv.android.xposed.XposedHelpers
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
@@ -48,6 +49,7 @@ internal class BubbleWindows(
     /** Holds Discord's windows in static fields */
     private val windowRegistry: Class<*>?,
     private val onActiveChange: (channelId: String?) -> Unit,
+    private val onKeyboardChange: (height: Double) -> Unit,
 ) : Application.ActivityLifecycleCallbacks {
     /** The DM whose bubble is in use, null when that's Discord's main window or none */
     @Volatile
@@ -58,7 +60,20 @@ internal class BubbleWindows(
             onActiveChange(value)
         }
 
+    /** How much of the active bubble the keyboard covers, in dp */
+    private var keyboardHeight = 0.0
+        set(value) {
+            if (field == value) return
+            field = value
+            onKeyboardChange(value)
+        }
+
     private var activeBubble: Activity? = null
+        set(value) {
+            field = value
+            updateKeyboardHeight()
+        }
+
     private var resumedMain: Activity? = null
 
     /** Discord measures "the" share window, which is the one that was created last */
@@ -104,6 +119,12 @@ internal class BubbleWindows(
         activeChannel = channelId
     }
 
+    private fun updateKeyboardHeight() {
+        val view = activeBubble?.window?.decorView
+        val pixels = view?.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0
+        keyboardHeight = if (view == null) 0.0 else pixels / view.resources.displayMetrics.density.toDouble()
+    }
+
     override fun onActivityPostCreated(activity: Activity, state: Bundle?) {
         if (activity.bubbleChannel != null && shareWindow == null) {
             shareWindow = windowRegistry?.declaredFields
@@ -112,8 +133,13 @@ internal class BubbleWindows(
                 ?.find { (it.get(null) as WeakReference<*>?)?.get() === activity }
         }
         // The main window can stay resumed below a bubble, so resuming doesn't say enough
-        activity.window.decorView.viewTreeObserver.addOnWindowFocusChangeListener { hasFocus ->
+        val observer = activity.window.decorView.viewTreeObserver
+        observer.addOnWindowFocusChangeListener { hasFocus ->
             if (hasFocus) setActive(activity)
+        }
+        // Bubbles keep their size when the keyboard opens, only their insets change. That causes a layout too
+        observer.addOnGlobalLayoutListener {
+            if (activity === activeBubble) updateKeyboardHeight()
         }
     }
 

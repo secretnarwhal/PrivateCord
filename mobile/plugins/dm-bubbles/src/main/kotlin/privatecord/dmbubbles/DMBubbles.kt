@@ -37,11 +37,17 @@ val dmBubbles = plugin {
         }?.declaringClass
 
         var isJSReady = false
+        fun callJS(name: String, value: Any?) {
+            if (isJSReady) suspend { callJSMethod("privatecord.dm-bubbles.$name", listOf(value)) }
+                .startCoroutine(Continuation(EmptyCoroutineContext) {})
+        }
         withAppContext { context: Context ->
-            val windows = BubbleWindows(context as Application, windowRegistry) { channelId ->
-                if (isJSReady) suspend { callJSMethod("privatecord.dm-bubbles.active-changed", listOf(channelId)) }
-                    .startCoroutine(Continuation(EmptyCoroutineContext) {})
-            }
+            val windows = BubbleWindows(
+                context as Application,
+                windowRegistry,
+                onActiveChange = { callJS("active-changed", it) },
+                onKeyboardChange = { callJS("keyboard-changed", it) },
+            )
             val notifications = BubbleNotifications(context)
             stop = {
                 notifications.stop()
