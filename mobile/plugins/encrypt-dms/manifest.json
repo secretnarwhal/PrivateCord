@@ -5,7 +5,7 @@
     "description": "Encrypts your messages, works together with PrivateCord on desktop. Use /encrypt in a chat to set its key.",
     "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
     "icon": "LockIcon",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "dependencies": {
         "valenced.api": { "version": ">=1 <2" },
         "discord": { "version": "*" }

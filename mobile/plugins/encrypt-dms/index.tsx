@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { addCommand, Message, onModule, showToast } from "../../shared/discord";
+import { addCommand, Message, onModule, showContent, showToast } from "../../shared/discord";
 
 interface Settings {
     sharedKey: string;
@@ -74,13 +74,7 @@ export default plugin<Settings>({
                 return;
             }
             decrypted.set(id, text);
-            // Only changes what is shown. This isn't dispatched, because Discord would save the text to its database
-            const { MessageStore } = valenced.discord.flux.Stores;
-            const type = "MESSAGE_UPDATE";
-            valenced.discord.common.flux.Dispatcher._actionHandlers.getOrderedActionHandlers({ type })
-                .find((handler: any) => handler.name === "MessageStore")
-                .actionHandler({ type, message: { id, channel_id, content: text } });
-            MessageStore.emitChange();
+            showContent(channel_id, id, text);
         };
 
         // Rejects if anything goes wrong, so a message is never sent unencrypted by accident.

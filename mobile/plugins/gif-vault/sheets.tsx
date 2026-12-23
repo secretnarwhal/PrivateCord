@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { onModule } from "../../shared/discord";
+import { openAlert } from "../../shared/alert";
 import {
     createFolder, deleteFolder, Folder, FolderId, getGifFolder, getGifName, getPath, getSubtree, Gif,
     moveFolder, Sort, SORT_LABELS, updateFolder, updateGif, Vault
@@ -20,7 +20,6 @@ export interface Store {
 }
 
 const SHEET = "PRIVATECORD_GIF_VAULT";
-const ALERT = "PRIVATECORD_GIF_VAULT_ALERT";
 
 const FOLDER_COLORS = {
     Default: null,
@@ -52,29 +51,6 @@ function openSheet(title: string, children: React.ReactNode) {
 }
 
 const closeSheets = () => valenced.discord.actions.ActionSheetActionCreators.hideAllActionSheets();
-
-function openAlert(title: string, content: React.ReactNode, confirmText: string, isDestructive: boolean, onConfirm: () => void) {
-    const { AlertActionButton, AlertModal } = valenced.discord.design.Design;
-    closeSheets();
-    // The picker covers alerts, because it takes the place of the keyboard
-    onModule("utils/native/KeyboardManagerUtils.tsx", ({ dismissGlobalKeyboard }) => dismissGlobalKeyboard());
-    valenced.discord.actions.AlertActionCreators.openAlert(ALERT, (
-        <AlertModal
-            title={title}
-            extraContent={content}
-            actions={
-                <>
-                    <AlertActionButton
-                        text={confirmText}
-                        variant={isDestructive ? "destructive" : "primary"}
-                        onPress={onConfirm}
-                    />
-                    <AlertActionButton text="Cancel" variant="secondary" />
-                </>
-            }
-        />
-    ));
-}
 
 function openForm(title: string, fields: Field[], onSave: (values: string[]) => void) {
     const { Stack, TextInput } = valenced.discord.design.Design;

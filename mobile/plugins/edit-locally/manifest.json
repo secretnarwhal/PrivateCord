@@ -1,0 +1,14 @@
+{
+    "format": 1,
+    "id": "privatecord.edit-locally",
+    "name": "Edit Locally",
+    "description": "Hold any message to change its text, only for you. The other person never sees it.",
+    "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+    "icon": "PencilIcon",
+    "version": "1.0.0",
+    "dependencies": {
+        "valenced.api": { "version": ">=1 <2" },
+        "discord": { "version": "*" }
+    },
+    "dist": { "script": "index.js" }
+}

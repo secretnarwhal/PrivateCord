@@ -7,6 +7,7 @@ PrivateCord's plugins for the real Discord app, on top of [Valenced](https://val
 | EncryptDMs    | Encrypts what you send, with the same format and keys as on desktop. `/encrypt` in a chat sets its key          |
 | GhostMessages | `/ghost`, a prefix or a mode for messages that delete themselves right after they arrive                       |
 | GifVault      | Folders, names, tags, search and sorting for your favorite GIFs. Hold a GIF or a folder in the GIF picker      |
+| Edit Locally  | Hold any message to change its text, only for you. MessageEditor on desktop                                    |
 
 Valenced already has a silent typing plugin and a message logger.
 

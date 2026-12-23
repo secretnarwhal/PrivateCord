@@ -29,6 +29,15 @@ export const onModule = (path: string, callback: (exports: any) => void) =>
 
 export const showToast = (text: string) => valenced.discord.actions.ToastActionCreators.open("PRIVATECORD", { text });
 
+/** Changes the text that is shown. This isn't dispatched, because Discord would save it to its database */
+export function showContent(channelId: string, id: string, content: string) {
+    const type = "MESSAGE_UPDATE";
+    valenced.discord.common.flux.Dispatcher._actionHandlers.getOrderedActionHandlers({ type })
+        .find((handler: any) => handler.name === "MessageStore")
+        .actionHandler({ type, message: { id, channel_id: channelId, content } });
+    valenced.discord.flux.Stores.MessageStore.emitChange();
+}
+
 /** The id has to be unique, Discord's own commands have small negative ones */
 export function addCommand(id: string, { name, description, option, execute }: Command) {
     const command = {

@@ -44,7 +44,7 @@ declare const valenced: {
             ToastActionCreators: { open(key: string, options: { text: string; }): void; };
         };
         common: { flux: { Dispatcher: any; }; };
-        design: { Design: Record<string, Component>; };
+        design: { Design: Record<string, any>; };
         flux: { Stores: { MessageStore: any; }; };
         utils: { modules: { finders: { getModuleWithImportedPath(path: string, callback: (exports: any) => void): Unpatch; }; }; };
     };
