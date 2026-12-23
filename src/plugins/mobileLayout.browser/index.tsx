@@ -21,7 +21,7 @@ import { ReactNode } from "react";
 
 import { openChannelDetails } from "./ChannelDetails";
 import { GiftButton, HeaderButtons, VoiceMessageButton } from "./ChatHeader";
-import { closeHome, GiftIcon } from "./common";
+import { closeHome, GiftIcon, isWithoutPage } from "./common";
 import { startGestures, stopGestures } from "./gestures";
 import { sortMenu } from "./menus";
 import { LastActive, MessagesHeader, Preview, useRows } from "./Messages";
@@ -35,7 +35,8 @@ import { YouBar } from "./YouBar";
 
 const MobileWebSidebarStore = findStoreLazy("MobileWebSidebarStore");
 
-const isHomeOpen = () => !isAndroidBubble && MobileWebSidebarStore.getIsOpen();
+const isHomeOpen = () =>
+    !isAndroidBubble && (MobileWebSidebarStore.getIsOpen() || isWithoutPage());
 
 // The area behind the system bars belongs to the app, so it has to know our color
 function updateSystemBars() {
@@ -55,6 +56,12 @@ function updateSystemBars() {
 }
 
 function onHomeToggled() {
+    // Not possible during the dispatch that this can be called from
+    if (isHomeOpen() && !MobileWebSidebarStore.getIsOpen())
+        setTimeout(() => {
+            if (isWithoutPage()) FluxDispatcher.dispatch({ type: "MOBILE_WEB_SIDEBAR_OPEN" });
+        });
+
     // Discord overwrites the class list
     document.documentElement.dataset.vcMobile = isAndroidBubble
         ? "bubble"
@@ -226,6 +233,10 @@ export default definePlugin({
         },
     ],
 
+    flux: {
+        ROUTE_CHANGED: onHomeToggled,
+    },
+
     chatBarButton: {
         icon: Microphone,
         render: VoiceMessageButton,
@@ -276,6 +287,8 @@ export default definePlugin({
     openEvents(guild: Guild) {},
 
     renderServerHeader(guild: Guild) {
+        // Discord's fake server for the favorites
+        if (guild.id === "373") return null;
         return (
             <ErrorBoundary noop key="vc-mobile-server">
                 <ServerHeader guild={guild} openEvents={() => this.openEvents(guild)} />
@@ -313,8 +326,6 @@ export default definePlugin({
         if (window.__privatecord) window.__privatecord.closeOverlay = handleBack;
         startGestures(isHomeOpen, closeHome);
 
-        if (!isAndroidBubble && location.pathname === "/channels/@me")
-            FluxDispatcher.dispatch({ type: "MOBILE_WEB_SIDEBAR_OPEN" });
         onHomeToggled();
     },
 

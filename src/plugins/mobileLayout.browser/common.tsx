@@ -76,6 +76,9 @@ export const getName = (user: User) =>
 
 export const getAvatar = (user: User) => IconUtils.getUserAvatarURL(user, false, 96);
 
+// The website shows its friends page or nothing at all here. The app only has the list
+export const isWithoutPage = () => /^\/channels\/@(me|favorites)$/.test(location.pathname);
+
 export const closeHome = () => FluxDispatcher.dispatch({ type: "MOBILE_WEB_SIDEBAR_CLOSE" });
 
 export function goTo(path: string) {

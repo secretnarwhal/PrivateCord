@@ -7,6 +7,8 @@
 import { isAndroidBubble, sendToAndroidApp } from "@utils/androidApp";
 import { FluxDispatcher } from "@webpack/common";
 
+import { isWithoutPage } from "./common";
+
 const LONG_PRESS_MS = 400;
 const MOVE_TOLERANCE = 10;
 const EDITABLE = "input, textarea, [contenteditable=true]";
@@ -78,6 +80,8 @@ function canSwipe(target: Element, deltaX: number) {
     )
         return null;
     if (deltaX > 0 === isHomeOpen() || canScrollSideways(target, deltaX)) return null;
+    // No chat has been opened yet
+    if (deltaX < 0 && isWithoutPage()) return null;
     return page;
 }
 
