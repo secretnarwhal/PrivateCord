@@ -18,6 +18,17 @@ export const isAndroidApp = !!window.PrivateCordAndroid;
 /** Whether this is one of the chat bubbles of the Android app, which each run their own Discord client */
 export const isAndroidBubble = isAndroidApp && !!window.__privatecord?.bubble;
 
+interface FullAppTarget {
+    path?: string;
+    profileId?: string;
+    settings?: boolean;
+}
+
+/** Collapse the bubble this is running in and continue in the full app */
+export function openInFullApp(target: FullAppTarget) {
+    sendToAndroidApp({ type: "expand", target });
+}
+
 /** Send a message to the Android app. Does nothing outside of it */
 export function sendToAndroidApp(data: { type: string; [key: string]: unknown }) {
     window.PrivateCordAndroid?.postMessage(JSON.stringify(data));

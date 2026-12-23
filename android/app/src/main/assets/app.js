@@ -9,10 +9,9 @@
 window.Vencord = Vencord;
 
 (() => {
-    const { onceReady, Common, findLazy, findStoreLazy } = Vencord.Webpack;
+    const { onceReady, Common, findStoreLazy } = Vencord.Webpack;
     const app = window.__privatecord;
 
-    const escapeHandler = findLazy(m => m.binds?.length === 1 && m.binds[0] === "esc");
     const sidebar = findStoreLazy("MobileWebSidebarStore");
 
     app.isPopoutOpen = () => !!document.querySelector('[class*="layer_"] [role="menu"], [class*="clickTrapContainer_"] > [class*="layer_"] [role="dialog"]');
@@ -22,7 +21,21 @@ window.Vencord = Vencord;
         new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true })
     );
 
-    app.openChannel = id => onceReady.then(() => Common.NavigationRouter.transitionTo(`/channels/@me/${id}`));
+    app.open = target => onceReady.then(() => {
+        if (target.path) {
+            Common.NavigationRouter.transitionTo(target.path);
+            // Discord does not do this by itself if the page was already open
+            if (/^\/channels\/[^/]+\/./.test(target.path)) Common.FluxDispatcher.dispatch({ type: "MOBILE_WEB_SIDEBAR_CLOSE" });
+        }
+        if (target.profileId) Vencord.Util.openUserProfile(target.profileId);
+        if (target.settings) Common.SettingsRouter.openUserSettings();
+    });
+
+    function click(selector) {
+        const button = document.querySelector(selector);
+        button?.click();
+        return !!button;
+    }
 
     // Returns whether the press was used up. If not, the app handles it
     app.onBack = () => {
@@ -31,8 +44,14 @@ window.Vencord = Vencord;
                 app.closePopout();
                 return true;
             }
-            // false means that a modal was closed
-            if (escapeHandler.action() === false) return true;
+            // Inside of a settings page. Go back to the list first
+            if (click('[class*="mobile_"]:not([class*="mobileNavigationOpen_"]) > [class*="contentHeader_"] button[class*="icon-only_"]')) return true;
+            // Everything that covers the page also closes with the key, like popouts
+            if (document.querySelector('[class*="layerContainer_"] [role="dialog"], [class*="layers_"] > [class*="layer_"] ~ [class*="layer_"]')) {
+                app.closePopout();
+                return true;
+            }
+            if (click(".vc-mobile-search-open button")) return true;
             if (app.bubble || sidebar.getIsOpen() || !location.pathname.startsWith("/channels/")) return false;
 
             Common.FluxDispatcher.dispatch({ type: "MOBILE_WEB_SIDEBAR_OPEN" });

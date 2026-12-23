@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { sendToAndroidApp } from "@utils/androidApp";
+import { isAndroidBubble, sendToAndroidApp } from "@utils/androidApp";
 import { FluxDispatcher } from "@webpack/common";
 
 const LONG_PRESS_MS = 400;
@@ -66,6 +66,9 @@ function canScrollSideways(element: Element | null, deltaX: number) {
 }
 
 function canSwipe(target: Element, deltaX: number) {
+    // A bubble has nothing to go back to
+    if (isAndroidBubble) return null;
+
     const page = getPage();
     // Only the main screen itself, not something on top of it
     if (

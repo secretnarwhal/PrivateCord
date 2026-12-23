@@ -19,6 +19,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import org.json.JSONObject
 
 class MainActivity : WebActivity() {
     private val notificationLauncher = registerForActivityResult(RequestPermission()) { askForBubbles() }
@@ -44,10 +45,16 @@ class MainActivity : WebActivity() {
 
     private fun show(intent: Intent) {
         val channelId = intent.getStringExtra(EXTRA_CHANNEL)
-        val existing = Session.view
-        val view = existing ?: Session.start(this, channelId)
+        val view = Session.view ?: Session.start(this, channelId)
         if (webView !== view) attach(view)
-        if (existing != null && channelId != null) view.switchToChannel(channelId)
+
+        val target = intent.getStringExtra(EXTRA_TARGET)?.let(::JSONObject)
+            ?: channelId?.let { JSONObject().put("path", "/channels/@me/$it") }
+        if (target != null) view.open(target)
+
+        // Don't go there again if the activity gets recreated
+        intent.removeExtra(EXTRA_CHANNEL)
+        intent.removeExtra(EXTRA_TARGET)
     }
 
     override fun onResume() {
@@ -112,6 +119,7 @@ class MainActivity : WebActivity() {
 
     companion object {
         const val EXTRA_CHANNEL = "channel"
+        const val EXTRA_TARGET = "target"
 
         @SuppressLint("StaticFieldLeak") // cleared in onDestroy
         var current: MainActivity? = null

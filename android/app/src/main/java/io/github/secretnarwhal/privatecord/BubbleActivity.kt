@@ -6,7 +6,9 @@
 
 package io.github.secretnarwhal.privatecord
 
+import android.content.Intent
 import android.os.Bundle
+import org.json.JSONObject
 
 /** The chat that opens when a bubble is tapped */
 class BubbleActivity : WebActivity() {
@@ -48,6 +50,17 @@ class BubbleActivity : WebActivity() {
         detach()
         view?.destroy()
         super.onDestroy()
+    }
+
+    fun openInFullApp(target: JSONObject) {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(MainActivity.EXTRA_CHANNEL, channelId)
+                .putExtra(MainActivity.EXTRA_TARGET, target.toString())
+        )
+        // Collapses the bubble
+        moveTaskToBack(true)
     }
 
     override fun onUnhandledBack() {

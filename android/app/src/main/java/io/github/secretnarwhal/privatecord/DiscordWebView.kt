@@ -53,6 +53,9 @@ class DiscordWebView(context: Context, bubbleChannelId: String? = null) : WebVie
 
     var onRendererGone: () -> Unit = {}
 
+    private var isReady = false
+    private var pendingTarget: JSONObject? = null
+
     init {
         setBackgroundColor(barColor)
         // The MobileLayout plugin handles long presses
@@ -79,7 +82,17 @@ class DiscordWebView(context: Context, bubbleChannelId: String? = null) : WebVie
 
     fun openChannel(channelId: String) = loadUrl("$ORIGIN/channels/@me/$channelId")
 
-    fun switchToChannel(channelId: String) = evaluateJavascript("__privatecord.openChannel(${JSONObject.quote(channelId)})", null)
+    /** Goes somewhere without reloading. See app.js for what [target] can contain */
+    fun open(target: JSONObject) {
+        if (isReady) evaluateJavascript("__privatecord.open($target)", null)
+        else pendingTarget = target
+    }
+
+    fun onReady() {
+        isReady = true
+        pendingTarget?.let(::open)
+        pendingTarget = null
+    }
 
     fun handleBack(onUnhandled: () -> Unit) = evaluateJavascript("window.__privatecord?.onBack?.() ?? false") {
         if (it != "true") onUnhandled()

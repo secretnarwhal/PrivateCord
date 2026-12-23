@@ -15,10 +15,14 @@ object Bridge {
 
     fun onMessage(view: DiscordWebView, data: JSONObject) {
         when (data.getString("type")) {
-            "ready" -> MainActivity.current?.onLoggedIn()
+            "ready" -> {
+                view.onReady()
+                MainActivity.current?.onLoggedIn()
+            }
             "settings" -> MainActivity.current?.openBubbleSettings()
             "haptic" -> view.host?.vibrateForLongPress()
             "background" -> view.barColor = Color.rgb(data.getInt("red"), data.getInt("green"), data.getInt("blue"))
+            "expand" -> (view.host as? BubbleActivity)?.openInFullApp(data.getJSONObject("target"))
             "read" -> Bubbles.markRead(view.context, channelId(data) ?: return)
             "pop" -> {
                 val context = view.host ?: return

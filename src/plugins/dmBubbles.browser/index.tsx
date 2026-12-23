@@ -4,21 +4,37 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
-import { isAndroidApp, isAndroidBubble, sendToAndroidApp } from "@utils/androidApp";
+import { isAndroidApp, isAndroidBubble, openInFullApp, sendToAndroidApp } from "@utils/androidApp";
 import definePlugin, { IconComponent, OptionType } from "@utils/types";
-import { Channel, MessageJSON, User } from "@vencord/discord-types";
-import { ChannelType, MessageType } from "@vencord/discord-types/enums";
+import { Channel, User } from "@vencord/discord-types";
+import { ChannelType } from "@vencord/discord-types/enums";
 import { findStoreLazy } from "@webpack";
-import { ChannelStore, IconUtils, Menu, RelationshipStore, SelectedChannelStore, SelfPresenceStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
+import { ChannelStore, FluxDispatcher, IconUtils, Menu, RelationshipStore, SelectedChannelStore, SelfPresenceStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
+
+import { describeMessage, NewMessage } from "./describeMessage";
 
 // Every open bubble runs its own Discord client. Only the main one should report messages
 const isMainClient = isAndroidApp && !isAndroidBubble;
 
 const MobileWebSidebarStore = findStoreLazy("MobileWebSidebarStore");
+
+const bubblePath = `/channels/@me/${window.__privatecord?.bubble}`;
+
+// Returns whether to drop the event
+function interceptInBubble(event: { type: string; userId?: string; }) {
+    switch (event.type) {
+        case "MOBILE_WEB_SIDEBAR_OPEN":
+            return true;
+        case "USER_PROFILE_MODAL_OPEN":
+            openInFullApp({ profileId: event.userId });
+            return true;
+        default:
+            return false;
+    }
+}
 
 const settings = definePluginSettings({
     bubbleByDefault: {
@@ -31,8 +47,6 @@ const settings = definePluginSettings({
         component: () => <Button onClick={() => sendToAndroidApp({ type: "settings" })}>Open Android bubble settings</Button>
     }
 }).withPrivateSettings<{ perUser?: Record<string, boolean>; }>();
-
-type NewMessage = MessageJSON & { sticker_items?: unknown[]; };
 
 const shouldBubble = (userId: string) => settings.store.perUser?.[userId] ?? settings.store.bubbleByDefault;
 
@@ -49,26 +63,6 @@ function popOut(channel: Channel) {
     if (user) sendToAndroidApp({ type: "pop", ...describeConversation(channel.id, user) });
 }
 
-function describeMessage(message: NewMessage) {
-    if (message.type === MessageType.CALL) return "📞 Started a call";
-
-    const { content } = message;
-    // EncryptDMs messages are nothing but base64
-    if (/^[A-Za-z\d+/]{38,}={0,2}$/.test(content)) return "🔒 Encrypted message";
-    if (content) {
-        return content
-            .replace(/<a?(:\w+:)\d+>/g, "$1")
-            .replace(/<@!?(\d+)>/g, (mention, id) => {
-                const user = UserStore.getUser(id);
-                return user ? `@${user.globalName ?? user.username}` : mention;
-            });
-    }
-
-    if (message.attachments?.length) return "📎 Sent an attachment";
-    if (message.sticker_items?.length) return "Sent a sticker";
-    return "Sent a message";
-}
-
 const BubbleIcon: IconComponent = ({ height = 20, width = 20, className }) => (
     <svg viewBox="0 0 24 24" height={height} width={width} className={className}>
         <path fill="currentColor" d="M10 3a8 8 0 0 0-6.9 12L2 19.6a.6.6 0 0 0 .7.7L7.5 19A8 8 0 1 0 10 3Z" />
@@ -76,13 +70,17 @@ const BubbleIcon: IconComponent = ({ height = 20, width = 20, className }) => (
     </svg>
 );
 
-const PopOutButton: ChatBarButtonFactory = ({ channel, isMainChat }) => {
-    if (!isMainClient || !isMainChat || channel.type !== ChannelType.DM) return null;
+const attachContextPatch: NavContextMenuPatchCallback = (children, { channel }: { channel: Channel; }) => {
+    if (!isMainClient || channel.type !== ChannelType.DM) return;
 
-    return (
-        <ChatBarButton tooltip="Open in a bubble" onClick={() => popOut(channel)}>
-            <BubbleIcon />
-        </ChatBarButton>
+    children.push(
+        <Menu.MenuItem
+            id="vc-dm-bubbles-pop"
+            label="Open in a Bubble"
+            iconLeft={BubbleIcon}
+            leadingAccessory={{ type: "icon", icon: BubbleIcon }}
+            action={() => popOut(channel)}
+        />
     );
 };
 
@@ -118,16 +116,51 @@ export default definePlugin({
     hidden: !isAndroidApp,
     settings,
 
-    chatBarButton: {
-        icon: BubbleIcon,
-        render: PopOutButton
+    contextMenus: {
+        "user-context": userContextPatch,
+        "channel-attach": attachContextPatch
     },
 
-    contextMenus: {
-        "user-context": userContextPatch
+    // Bubbles only ever show their own chat. Anything else continues in the full app
+    patches: [
+        {
+            find: '"Routing/Utils"',
+            replacement: {
+                match: /\.block\(\((\i),(\i)\)=>\{/,
+                replace: "$&if($self.shouldLeaveBubble($1.pathname,$2))return!1;"
+            },
+            predicate: () => isAndroidBubble
+        },
+        {
+            find: 'type:"USER_SETTINGS_MODAL_OPEN"}',
+            replacement: {
+                match: /(?<=\.isAuthenticated\(\)\)\{)(?=if\(null!=\i&&\i===\i\.\i\.SUBSCRIPTIONS_ROLE_SUBSCRIPTIONS)/,
+                replace: "return $self.openSettingsInFullApp();"
+            },
+            predicate: () => isAndroidBubble
+        },
+        {
+            find: '"Not Friend",source:"Call"',
+            replacement: {
+                match: /(?<=\{)call\((?:\i,?)+\)\{/,
+                replace: "$&return $self.openChatInFullApp();"
+            },
+            predicate: () => isAndroidBubble
+        }
+    ],
+
+    shouldLeaveBubble(path: string, action: string) {
+        if (path.startsWith(bubblePath)) return false;
+        // Anything else is Discord redirecting by itself, not something that was tapped
+        if (action === "PUSH") openInFullApp({ path });
+        return true;
     },
+
+    openSettingsInFullApp: () => openInFullApp({ settings: true }),
+    openChatInFullApp: () => openInFullApp({ path: bubblePath }),
 
     start() {
+        if (isAndroidBubble) FluxDispatcher.addInterceptor(interceptInBubble);
         if (isMainClient && UserStore.getCurrentUser()) sendToAndroidApp({ type: "ready" });
     },
 

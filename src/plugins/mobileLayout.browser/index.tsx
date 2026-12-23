@@ -5,91 +5,40 @@
  */
 
 import ErrorBoundary from "@components/ErrorBoundary";
+import { Microphone } from "@components/Icons";
 import { isAndroidApp, isAndroidBubble, sendToAndroidApp } from "@utils/androidApp";
-import { classNameFactory } from "@utils/css";
-import { classes } from "@utils/misc";
 import definePlugin from "@utils/types";
+import { Channel } from "@vencord/discord-types";
 import { findStoreLazy } from "@webpack";
 import {
-    ComponentDispatch,
     FluxDispatcher,
-    IconUtils,
+    GuildMemberCountStore,
     SelectedChannelStore,
-    SettingsRouter,
     ThemeStore,
-    UserStore,
     useStateFromStores,
 } from "@webpack/common";
-import { ReactNode } from "react";
+import { ReactElement, ReactNode } from "react";
 
+import { HeaderButtons, VoiceMessageButton } from "./ChatHeader";
+import { cl } from "./common";
 import { startGestures, stopGestures } from "./gestures";
+import { LastActive, MessagesHeader, Preview, useRows } from "./Messages";
 import style from "./style.css?managed";
-
-const cl = classNameFactory("vc-mobile-");
+import { Welcome } from "./Welcome";
+import { YouBar } from "./YouBar";
 
 const MobileWebSidebarStore = findStoreLazy("MobileWebSidebarStore");
 
 const isHomeOpen = () => !isAndroidBubble && MobileWebSidebarStore.getIsOpen();
 
-function openAccountSheet() {
-    document
-        .querySelector<HTMLElement>(
-            '[class*="panels_"] [class*="accountPopoutButtonWrapper_"], [class*="panels_"] [class*="avatarWrapper_"]',
-        )
-        ?.click();
-}
-
-function Tab({
-    label,
-    selected,
-    onClick,
-    children,
-}: {
-    label: string;
-    selected?: boolean;
-    onClick?(): void;
-    children: ReactNode;
-}) {
-    return (
-        <button className={classes(cl("tab"), selected && cl("tab-selected"))} onClick={onClick}>
-            {children}
-            {label}
-        </button>
-    );
-}
-
-const Icon = ({ path }: { path: string }) => (
-    <svg viewBox="0 0 24 24" width={24} height={24}>
-        <path fill="currentColor" fillRule="evenodd" d={path} />
-    </svg>
-);
-
-const Tabs = ErrorBoundary.wrap(
-    () => {
-        const user = useStateFromStores([UserStore], () => UserStore.getCurrentUser());
-
-        return (
-            <nav className={cl("tabs")}>
-                <Tab label="Home" selected>
-                    <Icon path="M11.3 2.6a1 1 0 0 1 1.4 0l8.5 7.7c.5.5.8 1.1.8 1.8V20a2 2 0 0 1-2 2h-4a1 1 0 0 1-1-1v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5a1 1 0 0 1-1 1H4a2 2 0 0 1-2-2v-7.9c0-.7.3-1.3.8-1.8l8.5-7.7Z" />
-                </Tab>
-                <Tab label="Inbox" onClick={() => ComponentDispatch.dispatch("TOGGLE_INBOX")}>
-                    <Icon path="M5 2a3 3 0 0 0-3 3v14a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V5a3 3 0 0 0-3-3H5ZM4 5.5C4 4.7 4.7 4 5.5 4h13c.8 0 1.5.7 1.5 1.5v6c0 .8-.7 1.5-1.5 1.5h-2.7a1 1 0 0 0-1 .8 3 3 0 0 1-5.6 0 1 1 0 0 0-1-.8H5.5A1.5 1.5 0 0 1 4 11.5v-6Z" />
-                </Tab>
-                <Tab label="You" onClick={openAccountSheet}>
-                    {user && (
-                        <img
-                            className={cl("avatar")}
-                            src={IconUtils.getUserAvatarURL(user, false, 64)}
-                            alt=""
-                        />
-                    )}
-                </Tab>
-                <Tab label="Settings" onClick={() => SettingsRouter.openUserSettings()}>
-                    <Icon path="M10.6 2a1 1 0 0 0-1 .8l-.4 2-.9.4-1.7-1.1a1 1 0 0 0-1.3.1l-2 2a1 1 0 0 0-.1 1.3l1.1 1.7-.4 1-2 .4a1 1 0 0 0-.8 1v2.8a1 1 0 0 0 .8 1l2 .4.4.9-1.1 1.7a1 1 0 0 0 .1 1.3l2 2a1 1 0 0 0 1.3.1l1.7-1.1.9.4.4 2a1 1 0 0 0 1 .8h2.8a1 1 0 0 0 1-.8l.4-2 .9-.4 1.7 1.1a1 1 0 0 0 1.3-.1l2-2a1 1 0 0 0 .1-1.3l-1.1-1.7.4-1 2-.4a1 1 0 0 0 .8-1v-2.8a1 1 0 0 0-.8-1l-2-.4-.4-.9 1.1-1.7a1 1 0 0 0-.1-1.3l-2-2a1 1 0 0 0-1.3-.1l-1.7 1.1-.9-.4-.4-2a1 1 0 0 0-1-.8h-2.8ZM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z" />
-                </Tab>
-            </nav>
+const MemberCount = ErrorBoundary.wrap(
+    ({ guildId }: { guildId: string }) => {
+        const count = useStateFromStores([GuildMemberCountStore], () =>
+            GuildMemberCountStore.getMemberCount(guildId),
         );
+        return count ? (
+            <div className={cl("members")}>{count.toLocaleString()} Members</div>
+        ) : null;
     },
     { noop: true },
 );
@@ -132,6 +81,11 @@ const closeHome = () => FluxDispatcher.dispatch({ type: "MOBILE_WEB_SIDEBAR_CLOS
 function onClick({ target }: MouseEvent) {
     const link = (target as Element).closest?.('[class*="sidebarList_"] a[href]');
     if (link?.getAttribute("href") === location.pathname) closeHome();
+
+    const isServerTitle =
+        /^\/channels\/\d/.test(location.pathname) &&
+        (target as Element).closest?.('section[class*="title_"] [class*="titleWrapper_"]');
+    if (isServerTitle) FluxDispatcher.dispatch({ type: "CHANNEL_TOGGLE_MEMBERS_SECTION" });
 }
 
 const onThemeChange = () => setTimeout(updateSystemBars, 300);
@@ -139,7 +93,7 @@ const onThemeChange = () => setTimeout(updateSystemBars, 300);
 export default definePlugin({
     name: "MobileLayout",
     description:
-        "Turns Discord's website into a proper phone layout: bottom tabs, swiping between screens, and menus that slide up from the bottom",
+        "Makes Discord's website look and work like the Discord app for phones",
     authors: [{ name: "Ryan", id: 0n }],
     tags: ["Appearance"],
     enabledByDefault: isAndroidApp,
@@ -157,9 +111,74 @@ export default definePlugin({
                 },
                 {
                     match: /"data-collapsed":\i,className:.{0,100}?children:\[/,
-                    replace: "$&$self.renderTabs(),",
+                    replace: "$&$self.renderYouBar(),",
                 },
             ],
+        },
+        {
+            find: '"dm-quick-launcher"===',
+            replacement: [
+                {
+                    match: /"dm-quick-launcher"===(\i)\.key/,
+                    replace: '"vc-mobile-cards"===$1.key?111:$&',
+                },
+                {
+                    match: /"compact"===\i\?40:"default"===\i\?44:50/,
+                    replace: "53",
+                },
+                {
+                    // Pinned DMs have their own headers, but the only one of a normal list is redundant
+                    match: /24\*\(0!==\i\)/,
+                    replace: '(Vencord.Plugins.isPluginEnabled("PinDMs")?$&:0)',
+                },
+            ],
+        },
+        {
+            find: '.FRIENDS},"friends"',
+            replacement: [
+                {
+                    match: /"nav",\{className:\i\.\i,"aria-label":.{0,60}?,children:\[(?=.{0,80}"direct-messages")/,
+                    replace: "$&$self.renderMessagesHeader(),",
+                },
+                {
+                    match: /(?<=listScrollerRef:\i,children:)\[.+?"section-divider-top"\)\]/,
+                    replace: "$self.useRows($&)",
+                },
+            ],
+        },
+        {
+            find: "PrivateChannel.renderAvatar: Invalid prop configuration",
+            replacement: [
+                {
+                    match: /subText:((\i)\.isSystemDM\(\)\?.+?:null)(?=,name:)/,
+                    replace: "subText:$self.renderPreview($2,$1)",
+                },
+                {
+                    match: /decorators:((\i)\.isSystemDM\(\)\?.+?:null)(?=,withDisplayNameStyles:)/,
+                    replace: "decorators:[$1,$self.renderLastActive($2)]",
+                },
+            ],
+        },
+        {
+            find: "mobileToolbar:",
+            replacement: {
+                match: /(channelId:(\i),.+?return \i\.\i\?)(\i)(:\(.+?\?)(\(0,\i\.jsx\)\(\i,\{guildId:.+?\},.+?\))(?=:null\])/,
+                replace: "$1$self.renderHeaderButtons($2,$3,()=>$5)$4$5",
+            },
+        },
+        {
+            find: '"data-has-banner":',
+            replacement: {
+                match: /guild:(\i),onClick:\i,onContextMenu:\i,ariaControls:.{0,60}?children:\i\}\)\}\),/,
+                replace: "$&$self.renderMemberCount($1),",
+            },
+        },
+        {
+            find: '"username webauthn"',
+            replacement: {
+                match: /handleGotoRegister:(\i),.+?"div",\{className:\i\.\i,children:\[(?=\i&&\i&&)/,
+                replace: "$&$self.renderWelcome($1),",
+            },
         },
         {
             // Don't mark messages as read while the chat is covered
@@ -171,7 +190,60 @@ export default definePlugin({
         },
     ],
 
-    renderTabs: () => <Tabs key="vc-mobile-tabs" />,
+    chatBarButton: {
+        icon: Microphone,
+        render: VoiceMessageButton,
+    },
+
+    useRows,
+
+    renderWelcome: (onRegister: () => void) => (
+        <ErrorBoundary noop key="vc-mobile-welcome">
+            <Welcome onRegister={onRegister} />
+        </ErrorBoundary>
+    ),
+
+    renderYouBar: () => (
+        <ErrorBoundary noop key="vc-mobile-you">
+            <YouBar />
+        </ErrorBoundary>
+    ),
+
+    renderMessagesHeader: () => (
+        <ErrorBoundary noop key="vc-mobile-messages">
+            <MessagesHeader />
+        </ErrorBoundary>
+    ),
+
+    renderPreview: (channel: Channel, original: ReactNode) => (
+        <ErrorBoundary noop>
+            <Preview channel={channel} original={original} />
+        </ErrorBoundary>
+    ),
+
+    renderLastActive: (channel: Channel) => (
+        <ErrorBoundary noop key="vc-mobile-time">
+            <LastActive channel={channel} />
+        </ErrorBoundary>
+    ),
+
+    renderMemberCount: (guild: { id: string }) => (
+        <MemberCount key="vc-mobile-members" guildId={guild.id} />
+    ),
+
+    renderHeaderButtons: (
+        channelId: string | undefined,
+        original: ReactNode,
+        renderSearch: () => ReactElement,
+    ) => (
+        <ErrorBoundary noop>
+            <HeaderButtons
+                channelId={channelId}
+                original={original}
+                renderSearch={renderSearch}
+            />
+        </ErrorBoundary>
+    ),
 
     isHomeOpen() {
         try {
