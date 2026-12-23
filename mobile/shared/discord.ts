@@ -27,7 +27,7 @@ const STRING_OPTION = 3;
 const BUILT_IN_TEXT = 1;
 const BUILT_IN_SECTION = "-1";
 
-export const onModule = (path: string, callback: (exports: any) => void) =>
+export const onModule = (path: string, callback: (exports: any, id: number) => void) =>
     valenced.discord.utils.modules.finders.getModuleWithImportedPath(path, callback);
 
 export const showToast = (text: string) => valenced.discord.actions.ToastActionCreators.open("PRIVATECORD", { text });

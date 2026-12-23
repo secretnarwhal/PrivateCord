@@ -10,6 +10,7 @@ PrivateCord's plugins for the real Discord app, on top of [Valenced](https://val
 | Edit Locally  | Hold any message to change its text, only for you. MessageEditor on desktop                                    |
 | Chat Tray     | A tray in the chat bar with GIFs, stickers, gifts and the switches of the other plugins. Buttons can be pinned |
 | Translate     | Translates a message, or everything that you send or get, with Google Translate                                |
+| DM Bubbles    | Floating chat bubbles for direct messages, one per person. Needs Android 12 or newer                           |
 
 Valenced already has a silent typing plugin and a message logger.
 
@@ -21,6 +22,13 @@ Valenced already has a silent typing plugin and a message logger.
 4. Install the plugins from the plugin browser
 
 The ZIP files in [`repo`](repo) can also be installed one by one.
+
+## Chat bubbles
+
+1. In DM Bubbles' settings, open Android's bubble settings and choose "All conversations can bubble"
+2. Every new direct message then comes with a bubble. To open one yourself, press the bubble button at the top of a direct message
+
+A bubble only has its own chat. Whatever leaves that chat opens in the full app, and so does the button at the top of the bubble.
 
 ## Your GifVault from desktop
 

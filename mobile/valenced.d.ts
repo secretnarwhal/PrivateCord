@@ -31,6 +31,9 @@ type Component = React.ComponentType<any>;
 
 declare function plugin<T>(options: PluginOptions<T>): PluginOptions<T>;
 
+/** Discord's require */
+declare function __r(id: number): any;
+
 declare const valenced: {
     assets: { getAssetIdByName(name: string): number | undefined; };
     components: Record<"Page" | "TableRowAssetIcon", Component>;
@@ -43,17 +46,34 @@ declare const valenced: {
             AlertActionCreators: { openAlert(key: string, alert: React.ReactElement): void; };
             ToastActionCreators: { open(key: string, options: { text: string; }): void; };
         };
-        common: { flux: { Dispatcher: any; }; };
+        common: { flux: { Dispatcher: any; }; tokens: { Tokens: any; }; };
         design: { Design: Record<string, any>; };
-        flux: { Stores: { MessageStore: any; UserStore: any; }; };
-        utils: { modules: { finders: { getModuleWithImportedPath(path: string, callback: (exports: any) => void): Unpatch; }; }; };
+        flux: {
+            Stores: Record<"ChannelStore" | "GatewayConnectionStore" | "MessageStore" | "ReadStateStore" | "UserStore", any>;
+            onFluxEventDispatched(type: string, patch: (payload: any) => object | undefined): Unpatch;
+        };
+        utils: {
+            modules: {
+                finders: {
+                    getModuleWithImportedPath(path: string, callback: (exports: any, id: number) => void): Unpatch;
+                    /** Only finds modules that are loaded already */
+                    lookupModuleWithImportedPath(path: string): [exports?: any, id?: number];
+                };
+            };
+        };
     };
     externals: { ReactNativeClipboard: { Clipboard: { getString(): Promise<string>; setString(text: string): void; }; }; };
-    modules: { native: { callNativeMethodSync(name: string, args: unknown[]): any; }; };
+    modules: {
+        native: {
+            callNativeMethod(name: string, args: unknown[]): Promise<any>;
+            callNativeMethodSync(name: string, args: unknown[]): any;
+            registerJSMethod(name: string, method: (...args: any[]) => unknown): void;
+        };
+    };
     patcher: {
         instead(object: any, name: string, hook: (this: any, args: any[], original: (...args: any[]) => any) => any): Unpatch;
     };
-    react: { React: typeof React; ReactNative: Record<"Image" | "TouchableOpacity" | "View", Component>; };
+    react: { React: typeof React; ReactNative: Record<"Image" | "TouchableOpacity" | "View", Component> & { BackHandler: any; }; };
 };
 
 declare namespace valenced {

@@ -23,5 +23,6 @@ subprojects {
     dependencies {
         // Valenced has this at runtime
         add("compileOnly", "app.valenced:api:1.1.0")
+        add("compileOnly", "de.robv.android.xposed:api:82")
     }
 }

@@ -27,6 +27,30 @@
                 }
             }
         },
+        "privatecord.dm-bubbles": {
+            "name": "DM Bubbles",
+            "description": "Floating chat bubbles for direct messages, one per person. Needs Android 12 or newer.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "ChatIcon",
+            "channels": {
+                "latest": "1.0.0"
+            },
+            "versions": {
+                "1.0.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.dm-bubbles@1.0.0.zip",
+                    "sha256": "a92a55fc6277756f96f0fd20db346847f14b26fa4d6b8d29e5036f1bbdb5cd77",
+                    "size": 21528,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
+        },
         "privatecord.edit-locally": {
             "name": "Edit Locally",
             "description": "Hold any message to change its text, only for you. The other person never sees it.",
