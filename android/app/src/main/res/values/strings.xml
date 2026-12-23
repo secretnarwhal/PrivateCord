@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PrivateCord</string>
+    <string name="channel_dms">Direct messages</string>
+    <string name="channel_connection">Background connection</string>
+    <string name="connection_title">Connected for new messages</string>
+    <string name="quit">Quit</string>
+    <string name="you">You</string>
+    <string name="bubble_opened">Chat opened in a bubble</string>
+    <string name="setup_title">Turn on chat bubbles</string>
+    <string name="setup_message">On the next screen, choose \"All conversations can bubble\". Each person who messages you will then get their own floating bubble.</string>
+    <string name="setup_open">Open settings</string>
+    <string name="setup_later">Not now</string>
+    <string name="webview_outdated">Update Android System WebView from the Play Store, then reopen PrivateCord.</string>
+</resources>
