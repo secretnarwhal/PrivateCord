@@ -5,12 +5,31 @@
  */
 
 import { isAndroidBubble, sendToAndroidApp } from "@utils/androidApp";
-import { FluxDispatcher } from "@webpack/common";
+import { Message } from "@vencord/discord-types";
+import { findByCodeLazy } from "@webpack";
+import {
+    ChannelStore,
+    FluxDispatcher,
+    MessageStore,
+    MessageTypeSets,
+    PermissionsBits,
+    PermissionStore,
+    SelectedChannelStore,
+    UserStore,
+} from "@webpack/common";
 
+import { openChannelDetails } from "./ChannelDetails";
 import { isWithoutPage } from "./common";
+import { getReaction } from "./settings/app";
+import { DoubleTapEmoji, SwipeMode, SwipeRightToLeft } from "./settings/stored";
+
+const addReaction = findByCodeLazy("userHasReactedWithEmoji(", '"Message Shortcut"===');
+const removeReaction = findByCodeLazy("location:", ".isRetry;", '"MESSAGE_REACTION_REMOVE"', "userId:");
 
 const LONG_PRESS_MS = 400;
 const MOVE_TOLERANCE = 10;
+const DOUBLE_TAP_MS = 300;
+const REPLY_DISTANCE = 64;
 const EDITABLE = "input, textarea, [contenteditable=true]";
 
 let isHomeOpen: () => boolean;
@@ -22,6 +41,9 @@ let longPressTimer: ReturnType<typeof setTimeout> | undefined;
 let wasLongPress = false;
 let isOutsidePopout = false;
 let swipedPage: HTMLElement | null = null;
+let swipedMessage: HTMLElement | null = null;
+let isSwipingToDetails = false;
+let lastTap: { id: string; time: number } | undefined;
 
 const getPage = () =>
     document.querySelector<HTMLElement>(
@@ -85,6 +107,71 @@ function canSwipe(target: Element, deltaX: number) {
     return page;
 }
 
+const getMessageElement = (target: Element) =>
+    target.closest<HTMLElement>('li[id^="chat-messages-"]');
+
+function getMessage(element: Element): Message | undefined {
+    const [, channelId, messageId] = /^chat-messages-(\d+)-(\d+)$/.exec(element.id) ?? [];
+    return MessageStore.getMessage(channelId, messageId);
+}
+
+function canReply(message: Message | undefined) {
+    if (!message || (message.state as string) !== "SENT" || !MessageTypeSets.REPLYABLE.has(message.type))
+        return false;
+    const channel = ChannelStore.getChannel(message.channel_id);
+    return channel.isPrivate() || PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel);
+}
+
+function startSwipingLeft(target: Element) {
+    if (
+        isHomeOpen() ||
+        !getPage()?.contains(target) ||
+        target.closest("input[type=range], [role=slider], video") ||
+        canScrollSideways(target, -1)
+    )
+        return;
+
+    if (SwipeRightToLeft.getSetting() === SwipeMode.DETAILS) {
+        isSwipingToDetails = !isAndroidBubble && !isWithoutPage();
+        return;
+    }
+    const element = getMessageElement(target);
+    if (element && canReply(getMessage(element))) swipedMessage = element;
+}
+
+function reply(message: Message) {
+    const channel = ChannelStore.getChannel(message.channel_id);
+    const isOwn = message.author.id === UserStore.getCurrentUser().id;
+    FluxDispatcher.dispatch({
+        type: "CREATE_PENDING_REPLY",
+        channel,
+        message,
+        shouldMention: !isOwn,
+        showMentionToggle: !channel.isPrivate() && !isOwn,
+    });
+}
+
+function onTap(event: TouchEvent, target: Element) {
+    const element = getMessageElement(target);
+    const isControl = target.closest('a, button, [role="button"], img, video, ' + EDITABLE);
+    if (!element || isControl || DoubleTapEmoji.getSetting().disableDoubleTap?.value) return;
+
+    const isDouble =
+        lastTap?.id === element.id && event.timeStamp - lastTap.time < DOUBLE_TAP_MS;
+    lastTap = isDouble ? undefined : { id: element.id, time: event.timeStamp };
+    const message = getMessage(element);
+    if (!isDouble || !message) return;
+
+    // Would select the word otherwise
+    event.preventDefault();
+    const emoji = getReaction();
+    sendToAndroidApp({ type: "haptic" });
+    const { channel_id: channelId, id: messageId } = message;
+    if ((message as any).userHasReactedWithEmoji(emoji, false))
+        removeReaction({ channelId, messageId, emoji });
+    else addReaction(channelId, messageId, emoji);
+}
+
 // Tapping next to a menu should only close it, not also press what's there.
 // Discord would close it on pointerdown, and the rest of the touch would then go to whatever is behind it
 function onPointerDown(event: PointerEvent) {
@@ -118,18 +205,30 @@ function onTouchMove(event: TouchEvent) {
     const deltaX = event.touches[0].clientX - start.x;
     const deltaY = event.touches[0].clientY - start.y;
 
-    if (!swipedPage) {
+    if (!swipedPage && !swipedMessage && !isSwipingToDetails) {
         if (Math.hypot(deltaX, deltaY) < MOVE_TOLERANCE) return;
         clearTimeout(longPressTimer);
 
-        if (Math.abs(deltaX) > Math.abs(deltaY) * 1.5) swipedPage = canSwipe(start.target, deltaX);
-        if (!swipedPage) {
+        if (Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
+            swipedPage = canSwipe(start.target, deltaX);
+            if (!swipedPage && deltaX < 0) startSwipingLeft(start.target);
+        }
+        if (!swipedPage && !swipedMessage && !isSwipingToDetails) {
             start = undefined;
             return;
         }
     }
 
     event.preventDefault();
+    if (swipedMessage) {
+        const isReady = -deltaX >= REPLY_DISTANCE;
+        if (isReady && !swipedMessage.dataset.vcMobileReply) sendToAndroidApp({ type: "haptic" });
+        swipedMessage.dataset.vcMobileReply = isReady ? "ready" : "";
+        swipedMessage.style.translate = `${Math.min(Math.max(deltaX, -REPLY_DISTANCE * 1.25), 0)}px`;
+        return;
+    }
+    if (!swipedPage) return;
+
     const origin = isHomeOpen() ? innerWidth : 0;
     swipedPage.style.visibility = "visible";
     swipedPage.style.transition = "none";
@@ -140,14 +239,37 @@ function onTouchEnd(event: TouchEvent) {
     clearTimeout(longPressTimer);
     // Lifting the finger must not click what's below it
     if (wasLongPress) event.preventDefault();
-    if (!swipedPage || !start) return;
+    if (!start) return;
+
+    const isFinished = event.type === "touchend";
+    if (swipedMessage) {
+        const message = getMessage(swipedMessage);
+        if (isFinished && swipedMessage.dataset.vcMobileReply && message) reply(message);
+        delete swipedMessage.dataset.vcMobileReply;
+        swipedMessage.style.translate = "";
+        swipedMessage = null;
+        start = undefined;
+        return;
+    }
 
     const deltaX = event.changedTouches[0].clientX - start.x;
     const speed = deltaX / (event.timeStamp - start.time);
     const isFarEnough =
         Math.abs(deltaX) > innerWidth / 3 || (Math.abs(speed) > 0.4 && Math.abs(deltaX) > 40);
 
-    if (event.type === "touchend" && isFarEnough) {
+    if (isSwipingToDetails) {
+        isSwipingToDetails = false;
+        start = undefined;
+        if (isFinished && isFarEnough && deltaX < 0)
+            openChannelDetails(SelectedChannelStore.getChannelId());
+        return;
+    }
+    if (!swipedPage) {
+        if (isFinished && !wasLongPress) onTap(event, start.target);
+        return;
+    }
+
+    if (isFinished && isFarEnough) {
         if (deltaX > 0 && !isHomeOpen())
             FluxDispatcher.dispatch({ type: "MOBILE_WEB_SIDEBAR_OPEN" });
         if (deltaX < 0) closeHome();

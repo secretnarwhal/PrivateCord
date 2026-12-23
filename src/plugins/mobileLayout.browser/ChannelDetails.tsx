@@ -39,10 +39,12 @@ import {
     LinkIcon,
     MagnifyingGlassIcon,
     SettingsIcon,
+    text,
     TextIcon,
     ThreadIcon,
 } from "./common";
-import { closeOverlay, closeOverlays, openScreen, openSheet } from "./overlays";
+import { openMute, unmute } from "./mute";
+import { closeOverlays, openScreen } from "./overlays";
 import {
     BackButton,
     Empty,
@@ -52,7 +54,6 @@ import {
     Row,
     Screen,
     SearchInput,
-    Sheet,
     Tabs,
     UserAvatar,
 } from "./ui";
@@ -63,9 +64,6 @@ const PrivateChannelSortStore = findStoreLazy("PrivateChannelSortStore");
 const ChannelMemberStore = findStoreLazy("ChannelMemberStore");
 const PinActions = findByPropsLazy("fetchPins", "ackPins") as {
     fetchPins(channelId: string): void;
-};
-const NotificationSettings = findByPropsLazy("updateChannelOverrideSettings") as {
-    updateChannelOverrideSettings(options: object): void;
 };
 
 type Tab = "people" | "messages" | "members" | "media" | "pins" | "threads" | "links" | "files";
@@ -97,6 +95,14 @@ const URL_PATTERN = /https?:\/\/[^\s>)]+/;
 
 export const openChannelDetails = (channelId: string, isSearching = false) =>
     openScreen(<ChannelDetails channelId={channelId} startsSearching={isSearching} />);
+
+export const openChannelPins = (channelId: string, host?: Element | null) =>
+    openScreen(
+        <Screen title={text("mp1N/2")}>
+            <Pins channelId={channelId} />
+        </Screen>,
+        host,
+    );
 
 // Searches all DMs when there's no server
 export const openSearch = (guildId?: string) => openScreen(<Search guildId={guildId} />);
@@ -370,55 +376,6 @@ function Members({ channel }: { channel: Channel }) {
     );
 }
 
-// ---- Mute ----
-
-const MINUTE = 60;
-const MUTE_DURATIONS = [
-    { label: "For 15 Minutes", seconds: 15 * MINUTE },
-    { label: "For 1 Hour", seconds: 60 * MINUTE },
-    { label: "For 3 Hours", seconds: 3 * 60 * MINUTE },
-    { label: "For 8 Hours", seconds: 8 * 60 * MINUTE },
-    { label: "For 24 Hours", seconds: 24 * 60 * MINUTE },
-    { label: "Until I turn it back on", seconds: -1 },
-];
-
-function setMuted(channel: Channel, seconds?: number) {
-    NotificationSettings.updateChannelOverrideSettings({
-        guildId: channel.guild_id ?? null,
-        channelId: channel.id,
-        settings: seconds
-            ? {
-                  muted: true,
-                  mute_config: {
-                      selected_time_window: seconds,
-                      end_time:
-                          seconds > 0 ? new Date(Date.now() + seconds * 1000).toISOString() : null,
-                  },
-              }
-            : { muted: false },
-        label: { object: "Channel Details" },
-    });
-}
-
-function openMute(channel: Channel) {
-    openSheet(
-        <Sheet title={`Mute ${getTitle(channel)}`}>
-            <Group>
-                {MUTE_DURATIONS.map(({ label, seconds }) => (
-                    <Row
-                        key={seconds}
-                        label={label}
-                        onClick={() => {
-                            setMuted(channel, seconds);
-                            closeOverlay();
-                        }}
-                    />
-                ))}
-            </Group>
-        </Sheet>,
-    );
-}
-
 // ---- Screens ----
 
 function getTitle(channel: Channel) {
@@ -569,7 +526,7 @@ function ChannelDetails({
                     icon={isMuted ? BellSlashIcon : BellIcon}
                     size={24}
                     label={isMuted ? "Unmute" : "Mute"}
-                    onClick={() => (isMuted ? setMuted(channel) : openMute(channel))}
+                    onClick={() => (isMuted ? unmute(channel) : openMute(channel, getTitle(channel)))}
                 />
                 <IconButton
                     icon={SettingsIcon}

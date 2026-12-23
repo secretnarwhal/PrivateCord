@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.MutableContextWrapper
 import android.net.Uri
+import android.os.Bundle
 import android.util.Log
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -30,6 +31,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.roundToInt
 
 private const val TAG = "PrivateCord"
 private const val ORIGIN = "https://discord.com"
@@ -50,6 +52,8 @@ class DiscordWebView(context: Context, bubbleChannelId: String? = null) : WebVie
             field = value
             host?.setBarColor(value)
         }
+
+    var usesInAppBrowser = true
 
     var onRendererGone: () -> Unit = {}
 
@@ -76,6 +80,11 @@ class DiscordWebView(context: Context, bubbleChannelId: String? = null) : WebVie
             if (isMainFrame) message.data?.let { Bridge.onMessage(this, JSONObject(it)) }
         }
         WebViewCompat.addDocumentStartJavaScript(this, buildScript(bubbleChannelId), origins)
+    }
+
+    /** On top of the text size that is set for all of Android */
+    fun setZoom(percent: Int) {
+        settings.textZoom = (percent.coerceIn(50, 200) * resources.configuration.fontScale).roundToInt()
     }
 
     fun openHome() = loadUrl("$ORIGIN/channels/@me")
@@ -175,8 +184,16 @@ class DiscordWebView(context: Context, bubbleChannelId: String? = null) : WebVie
     }
 
     private fun openExternally(url: Uri) {
+        val intent = Intent(Intent.ACTION_VIEW, url)
+        // Browsers open as a part of this app if this is there, see https://developer.chrome.com/docs/android/custom-tabs
+        if (usesInAppBrowser && host != null) {
+            intent.putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+        } else {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
         try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
         }
     }

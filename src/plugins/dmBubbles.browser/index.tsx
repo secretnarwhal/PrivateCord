@@ -5,16 +5,15 @@
  */
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
-import { definePluginSettings } from "@api/Settings";
-import { Button } from "@components/Button";
 import { isAndroidApp, isAndroidBubble, openInFullApp, sendToAndroidApp } from "@utils/androidApp";
-import definePlugin, { IconComponent, OptionType } from "@utils/types";
+import definePlugin, { IconComponent } from "@utils/types";
 import { Channel, User } from "@vencord/discord-types";
 import { ChannelType } from "@vencord/discord-types/enums";
 import { findStoreLazy } from "@webpack";
 import { ChannelStore, FluxDispatcher, IconUtils, Menu, RelationshipStore, SelectedChannelStore, SelfPresenceStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
 import { describeMessage, NewMessage } from "./describeMessage";
+import { settings, shouldBubble } from "./settings";
 
 // Every open bubble runs its own Discord client. Only the main one should report messages
 const isMainClient = isAndroidApp && !isAndroidBubble;
@@ -35,20 +34,6 @@ function interceptInBubble(event: { type: string; userId?: string; }) {
             return false;
     }
 }
-
-const settings = definePluginSettings({
-    bubbleByDefault: {
-        type: OptionType.BOOLEAN,
-        description: "Show a bubble when anyone messages you. Change it for one person by long pressing them in your DM list",
-        default: true
-    },
-    systemSettings: {
-        type: OptionType.COMPONENT,
-        component: () => <Button onClick={() => sendToAndroidApp({ type: "settings" })}>Open Android bubble settings</Button>
-    }
-}).withPrivateSettings<{ perUser?: Record<string, boolean>; }>();
-
-const shouldBubble = (userId: string) => settings.store.perUser?.[userId] ?? settings.store.bubbleByDefault;
 
 function describeConversation(channelId: string, user: User) {
     return {

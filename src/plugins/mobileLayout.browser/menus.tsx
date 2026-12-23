@@ -37,6 +37,7 @@ import {
     SettingsIcon,
     UserPlusIcon,
 } from "./common";
+import { openChannelNotifications, openServerNotifications } from "./server/Notifications";
 import { Icon, LabelledButton } from "./ui";
 
 // Discord's menus already become sheets with css. This sorts what's inside of them like the real app does.
@@ -209,6 +210,24 @@ function toRow(item: Item, hasIcons: boolean): Item {
     );
 }
 
+// Items that lead to one of our screens instead
+const ACTIONS: Record<string, (props: any) => void> = {
+    "guild-notifications": ({ guild }) => openServerNotifications(guild.id),
+    "channel-notifications": ({ channel }) => openChannelNotifications(channel.id),
+};
+
+const withAction = (item: Item, props: any): Item =>
+    item.props.id in ACTIONS ? (
+        <Menu.MenuItem
+            key={item.key}
+            id={item.props.id}
+            label={item.props.label}
+            action={() => ACTIONS[item.props.id](props)}
+        />
+    ) : (
+        item
+    );
+
 // Something other than an item. Discord passes a function that closes the menu
 const renderCustom = (id: string, render: (close: () => void) => ReactElement) => (
     <Menu.MenuControlItem
@@ -285,7 +304,12 @@ function ServerHeader({
     const buttons = [
         { id: "premium-subscribe", label: "Boost", icon: BoostGemIcon },
         { id: "invite-people", label: "Invite", icon: UserPlusIcon },
-        { id: "notifications", label: "Notifications", icon: BellIcon },
+        {
+            id: "notifications",
+            label: "Notifications",
+            icon: BellIcon,
+            action: () => openServerNotifications(guild.id),
+        },
         { id: "settings", label: "Settings", icon: SettingsIcon },
     ];
 
@@ -301,7 +325,7 @@ function ServerHeader({
             {guild.description && <p>{guild.description}</p>}
             <Counts guildId={guild.id} />
             <div className={cl("labelled-buttons")}>
-                {buttons.map(({ id, label, icon }) => {
+                {buttons.map(({ id, label, icon, action }) => {
                     const item = items.find(({ props }) => props.id === id);
                     return (
                         item && (
@@ -310,7 +334,7 @@ function ServerHeader({
                                 icon={icon}
                                 label={label}
                                 onClick={() => {
-                                    item.props.action();
+                                    (action ?? item.props.action)();
                                     close();
                                 }}
                             />
@@ -370,7 +394,9 @@ export const sortMenu: GlobalContextMenuPatchCallback = (navId, children, props)
     }
 
     const headerCount = groups.length;
-    const shown = items.filter(({ props: { id } }) => !HIDDEN.has(id) && !HIDDEN.has(`${navId}/${id}`));
+    const shown = items
+        .filter(({ props: { id } }) => !HIDDEN.has(id) && !HIDDEN.has(`${navId}/${id}`))
+        .map(item => withAction(item, props));
     const known = new Set(layout.flat());
     for (const ids of layout)
         groups.push(

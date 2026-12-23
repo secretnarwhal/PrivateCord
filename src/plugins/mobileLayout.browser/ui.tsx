@@ -113,10 +113,12 @@ export function Sheet({ title, children }: { title?: ReactNode; children: ReactN
 export const Group = ({
     title,
     trailing,
+    note,
     children,
 }: {
     title?: ReactNode;
     trailing?: ReactNode;
+    note?: ReactNode;
     children: ReactNode;
 }) => (
     <section className={cl("group")}>
@@ -127,6 +129,7 @@ export const Group = ({
             </h3>
         )}
         <div className={cl("card-list")}>{children}</div>
+        {note && <p className={cl("note")}>{note}</p>}
     </section>
 );
 
@@ -139,6 +142,7 @@ export function Row({
     isSelected,
     isOn,
     isDanger,
+    isDisabled,
     onClick,
 }: {
     icon?: ReactNode;
@@ -151,6 +155,7 @@ export function Row({
     // Turns the row into a switch
     isOn?: boolean;
     isDanger?: boolean;
+    isDisabled?: boolean;
     onClick?(): void;
 }) {
     return (
@@ -158,7 +163,8 @@ export function Row({
             className={cl("row", { "row-danger": isDanger })}
             role={isSelected !== undefined ? "radio" : isOn !== undefined ? "switch" : "button"}
             aria-checked={isSelected ?? isOn}
-            onClick={onClick}
+            aria-disabled={isDisabled}
+            onClick={isDisabled ? undefined : onClick}
         >
             {icon && <div className={cl("row-icon")}>{icon}</div>}
             <div className={cl("row-text")}>
@@ -182,7 +188,7 @@ export function Button({
 }: {
     icon?: IconType;
     size?: "sm" | "md" | "lg";
-    variant?: "primary" | "secondary";
+    variant?: "primary" | "secondary" | "danger";
     children: ReactNode;
     disabled?: boolean;
     "aria-label"?: string;
@@ -268,6 +274,41 @@ export function SearchInput({
                 </button>
             )}
         </form>
+    );
+}
+
+export function TextField({
+    label,
+    value,
+    onChange,
+    description,
+    error,
+    isMultiline,
+    ...props
+}: {
+    label: string;
+    value: string;
+    onChange(value: string): void;
+    description?: ReactNode;
+    error?: ReactNode;
+    isMultiline?: boolean;
+    placeholder?: string;
+    maxLength?: number;
+    disabled?: boolean;
+}) {
+    const Input: any = isMultiline ? "textarea" : "input";
+    return (
+        <label className={cl("text-field")}>
+            <span>{label}</span>
+            {description && <p>{description}</p>}
+            <Input
+                value={value}
+                rows={isMultiline ? 4 : undefined}
+                onChange={e => onChange(e.currentTarget.value)}
+                {...props}
+            />
+            {error && <p className={cl("text-field-error")}>{error}</p>}
+        </label>
     );
 }
 

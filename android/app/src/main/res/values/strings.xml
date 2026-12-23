@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">PrivateCord</string>
     <string name="channel_dms">Direct messages</string>
+    <string name="channel_messages">Servers and group chats</string>
     <string name="channel_connection">Background connection</string>
     <string name="connection_title">Connected for new messages</string>
     <string name="quit">Quit</string>

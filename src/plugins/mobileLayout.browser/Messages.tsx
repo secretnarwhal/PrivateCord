@@ -39,6 +39,7 @@ import {
     UserPlusIcon,
 } from "./common";
 import { openAddFriends, openNewMessage } from "./Friends";
+import { ActivityCardsDisabled, MessagePreviews } from "./settings/stored";
 import { Button, Icon } from "./ui";
 
 const MessagePreviewStore = findByPropsLazy("isLocalFetchNeeded", "isLatest");
@@ -94,7 +95,11 @@ export function Preview({ channel, original }: { channel: Channel; original: Rea
         fetchPreviews();
     }, [isLatest]);
 
+    const mode = MessagePreviews.useSetting();
+    const isUnread = useStateFromStores([ReadStateStore], () => ReadStateStore.hasUnread(channel.id));
+
     if (isTyping) return <div className={cl("preview")}>Typing…</div>;
+    if (mode === "none" || (mode === "unreads" && !isUnread)) return original;
     if (!message) return original;
 
     const author =
@@ -177,8 +182,9 @@ function FriendCard({ id, text }: { id: string; text: string }) {
 // Everything above the DMs. The rest of the links live on the You screen
 export function useRows(rows: ReactElement[]) {
     const friends = useActiveFriends();
+    const isDisabled = ActivityCardsDisabled.useSetting();
     const kept = rows.filter(row => row?.key === "message-requests");
-    if (!friends.length) return kept;
+    if (!friends.length || isDisabled) return kept;
 
     return [
         <li key="vc-mobile-cards" className={cl("cards")}>

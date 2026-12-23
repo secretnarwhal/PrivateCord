@@ -25,6 +25,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.util.LruCache
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -35,6 +36,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.net.toUri
+import org.json.JSONObject
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.Executors
@@ -48,6 +50,7 @@ data class Conversation(val channelId: String, val name: String, val avatar: Str
  */
 object Bubbles {
     private const val CHANNEL = "dms"
+    private const val OTHER_CHANNEL = "messages"
     private const val MAX_MESSAGES = 8
     private const val ICON_SIZE = 216
     private val avatarHosts = setOf("discord.com", "cdn.discordapp.com", "media.discordapp.net")
@@ -84,6 +87,40 @@ object Bubbles {
         post(context, conversation, icon, listOf(placeholder), bubble = true, expand = true)
     }
 
+    /** For servers and group chats, which don't get bubbles */
+    fun notify(context: Context, conversation: Conversation, guildId: String, text: String) = withIcon(conversation) { icon ->
+        if (!canNotify(context)) return@withIcon
+        createChannel(context, OTHER_CHANNEL, R.string.channel_messages)
+
+        val target = JSONObject().put("path", "/channels/$guildId/${conversation.channelId}")
+        val openApp = Intent(context, MainActivity::class.java)
+            .setAction(Intent.ACTION_VIEW)
+            .putExtra(MainActivity.EXTRA_TARGET, target.toString())
+        val notification = NotificationCompat.Builder(context, OTHER_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setLargeIcon(icon.toIcon(context))
+            .setColor(context.getColor(R.color.accent))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setContentTitle(conversation.name)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context,
+                    conversation.channelId.hashCode(),
+                    openApp,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+            .build()
+        @SuppressLint("MissingPermission") // checked at the top
+        NotificationManagerCompat.from(context).notify(conversation.channelId, 0, notification)
+    }
+
+    private fun canNotify(context: Context) = Build.VERSION.SDK_INT < 33
+        || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
     fun markRead(context: Context, channelId: String) {
         unread.remove(channelId)
 
@@ -102,11 +139,8 @@ object Bubbles {
         bubble: Boolean,
         expand: Boolean
     ) {
-        val canNotify = Build.VERSION.SDK_INT < 33
-            || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (!canNotify) return
-
-        createChannel(context)
+        if (!canNotify(context)) return
+        createChannel(context, CHANNEL, R.string.channel_dms)
 
         val channelId = conversation.channelId
         val requestCode = channelId.hashCode()
@@ -167,9 +201,9 @@ object Bubbles {
         NotificationManagerCompat.from(context).notify(channelId, 0, notification.build())
     }
 
-    private fun createChannel(context: Context) {
-        val channel = NotificationChannel(CHANNEL, context.getString(R.string.channel_dms), NotificationManager.IMPORTANCE_HIGH)
-        channel.setAllowBubbles(true)
+    private fun createChannel(context: Context, id: String, @StringRes name: Int) {
+        val channel = NotificationChannel(id, context.getString(name), NotificationManager.IMPORTANCE_HIGH)
+        channel.setAllowBubbles(id == CHANNEL)
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 

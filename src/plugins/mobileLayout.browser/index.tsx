@@ -6,6 +6,7 @@
 
 import { addChatBarButton, removeChatBarButton } from "@api/ChatButtons";
 import { addGlobalContextMenuPatch, removeGlobalContextMenuPatch } from "@api/ContextMenu";
+import { SettingsStore } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Microphone } from "@components/Icons";
 import { isAndroidApp, isAndroidBubble, sendToAndroidApp } from "@utils/androidApp";
@@ -19,6 +20,7 @@ import {
 } from "@webpack/common";
 import { ReactNode } from "react";
 
+import { Banner, hideBanner, onNotification, onRead } from "./Banner";
 import { openChannelDetails } from "./ChannelDetails";
 import { GiftButton, HeaderButtons, VoiceMessageButton } from "./ChatHeader";
 import { closeHome, GiftIcon, isWithoutPage } from "./common";
@@ -27,8 +29,14 @@ import { sortMenu } from "./menus";
 import { LastActive, MessagesHeader, Preview, useRows } from "./Messages";
 import { closeOverlays, handleBack, Overlays } from "./overlays";
 import { ProfileCards } from "./Profile";
+import { CreateChannelDialog, CreateChannelProps } from "./server/CreateChannel";
+import { InviteDialog, InviteProps, isServerInvite } from "./server/InviteSheet";
+import { renderSectionHeader, renderSectionList } from "./server/SettingsView";
 import { ServerHeader } from "./ServerHeader";
-import { sortSettings } from "./settingsLayout";
+import { sortSettings } from "./settings/layout";
+import { SettingNode } from "./settings/nodes";
+import { Settings } from "./settings/SettingsPage";
+import { settings } from "./settings/stored";
 import style from "./style.css?managed";
 import { Welcome } from "./Welcome";
 import { YouBar } from "./YouBar";
@@ -96,6 +104,11 @@ function onTitleClick(event: MouseEvent) {
 }
 
 const onThemeChange = () => setTimeout(updateSystemBars, 300);
+
+const sendSettings = () => {
+    const { zoom, usesInAppBrowser } = settings.store;
+    sendToAndroidApp({ type: "preferences", zoom, usesInAppBrowser });
+};
 
 export default definePlugin({
     name: "MobileLayout",
@@ -217,10 +230,47 @@ export default definePlugin({
             },
         },
         {
+            // The rows of a settings page. Everything around them stays Discord's
+            find: '"Panels must have a list of categories"',
+            replacement: {
+                match: /(?<=\{node:(\i),renderSetting:.{0,300}?children:)\(0,\i\.jsx\)\(\i,\{layout:\i,decoration:\i\.decoration,renderSetting:\i\}\)/,
+                replace: "$self.renderSettings($1,$&)",
+            },
+        },
+        {
             find: '"username webauthn"',
             replacement: {
                 match: /handleGotoRegister:(\i),.+?"div",\{className:\i\.\i,children:\[(?=\i&&\i&&)/,
                 replace: "$&$self.renderWelcome($1),",
+            },
+        },
+        {
+            // The settings of servers and channels start with a list, like in the real app
+            find: "handleNoticeStoreUpdate",
+            replacement: {
+                match: /renderSidebar\(\i\)\{/,
+                replace: "$&return $self.renderSectionList(this);",
+            },
+        },
+        {
+            find: '"notice-transition-group"',
+            replacement: {
+                match: /(?<=section:(\i),closeAction:.+?let \i=null!=\i&&null!=\i&&\i,\i=\i\.\i&&)\(0,\i\.jsxs\)/,
+                replace: "$self.renderSectionHeader($1)||$&",
+            },
+        },
+        {
+            find: "InstantInviteModal: user cannot be undefined",
+            replacement: {
+                match: /function \i\((\i)\)\{(?=let \i,\i,\{channel:\i,guild:\i,source:\i,guildScheduledEvent:)/,
+                replace: "$&if($self.isServerInvite($1))return $self.renderInvite($1);",
+            },
+        },
+        {
+            find: "CreateChannel: user cannot be undefined",
+            replacement: {
+                match: /function \i\((\i)\)\{(?=let\{ref:\i,\.\.\.\i\}=\1,\{channelType:)/,
+                replace: "$&return $self.renderCreateChannel($1);",
             },
         },
         {
@@ -235,6 +285,8 @@ export default definePlugin({
 
     flux: {
         ROUTE_CHANGED: onHomeToggled,
+        RPC_NOTIFICATION_CREATE: onNotification,
+        MESSAGE_ACK: onRead,
     },
 
     chatBarButton: {
@@ -242,7 +294,23 @@ export default definePlugin({
         render: VoiceMessageButton,
     },
 
+    settings,
     sortSettings,
+
+    renderSettings: ({ isMobilePage, layout }: SettingNode, original: ReactNode) =>
+        isMobilePage ? <Settings categories={layout!} /> : original,
+
+    renderSectionList,
+    renderSectionHeader,
+
+    isServerInvite,
+    renderInvite: (props: InviteProps) => <InviteDialog {...props} />,
+
+    renderCreateChannel: (props: CreateChannelProps) => (
+        <ErrorBoundary>
+            <CreateChannelDialog {...props} />
+        </ErrorBoundary>
+    ),
 
     useRows,
 
@@ -256,6 +324,7 @@ export default definePlugin({
         <ErrorBoundary noop key="vc-mobile-you">
             <YouBar />
             <Overlays />
+            <Banner />
         </ErrorBoundary>
     ),
 
@@ -325,6 +394,8 @@ export default definePlugin({
         addChatBarButton("MobileLayoutGift", GiftButton, GiftIcon as IconComponent);
         if (window.__privatecord) window.__privatecord.closeOverlay = handleBack;
         startGestures(isHomeOpen, closeHome);
+        SettingsStore.addPrefixChangeListener("plugins.MobileLayout", sendSettings);
+        sendSettings();
 
         onHomeToggled();
     },
@@ -337,7 +408,9 @@ export default definePlugin({
         document.removeEventListener("click", onTitleClick, true);
         removeGlobalContextMenuPatch(sortMenu);
         removeChatBarButton("MobileLayoutGift");
+        SettingsStore.removePrefixChangeListener("plugins.MobileLayout", sendSettings);
         closeOverlays();
+        hideBanner();
         stopGestures();
     },
 });

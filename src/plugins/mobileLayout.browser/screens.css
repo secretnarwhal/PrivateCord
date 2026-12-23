@@ -6,6 +6,7 @@
     inset: 0;
     /* Discord's own menus and dialogs are still above */
     z-index: 1000;
+    pointer-events: auto;
 }
 
 .vc-mobile-sheet-overlay {
@@ -406,6 +407,10 @@
     color: var(--text-muted);
 }
 
+.vc-mobile-screen-body > .vc-mobile-search-input {
+    flex: 0 0 auto;
+}
+
 .vc-mobile-search-input > svg {
     flex: 0 0 auto;
 }
@@ -745,4 +750,85 @@
     max-height: 200px;
     margin-top: 8px;
     border-radius: 8px;
+}
+
+/* ---- In-app notifications ---- */
+
+.vc-mobile-banner {
+    position: fixed;
+    inset: 8px 8px auto;
+    z-index: 1010;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    background: var(--background-surface-high);
+    border: 1px solid var(--border-subtle);
+    border-radius: 16px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+    color: var(--text-default);
+    font-size: 14px;
+    line-height: 18px;
+    text-align: start;
+    animation: vc-mobile-banner 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes vc-mobile-banner {
+    from {
+        transform: translateY(-120%);
+    }
+}
+
+.vc-mobile-banner > img {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+}
+
+.vc-mobile-banner > span {
+    flex: 1;
+    min-width: 0;
+}
+
+.vc-mobile-banner :is(b, span > span) {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.vc-mobile-banner b {
+    color: var(--text-strong);
+    font-weight: 600;
+    -webkit-line-clamp: 1;
+}
+
+/* ---- Swiping a message to reply ---- */
+
+li[id^="chat-messages-"] {
+    transition: translate 150ms;
+}
+
+li[data-vc-mobile-reply] {
+    transition: none;
+}
+
+li[data-vc-mobile-reply]::after {
+    content: "";
+    position: absolute;
+    top: calc(50% - 12px);
+    inset-inline-start: calc(100% + 16px);
+    width: 24px;
+    height: 24px;
+    background: var(--text-muted);
+    mask: var(--vc-mobile-reply) center / contain no-repeat;
+}
+
+li[data-vc-mobile-reply="ready"]::after {
+    background: var(--text-strong);
+}
+
+/* Invisible, but it would still react to taps */
+li[id^="chat-messages-"] [class*="buttonContainer_"] * {
+    pointer-events: none;
 }

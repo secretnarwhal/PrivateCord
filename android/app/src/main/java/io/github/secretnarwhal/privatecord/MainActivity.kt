@@ -110,6 +110,10 @@ class MainActivity : WebActivity() {
         )
     }
 
+    fun openNotificationSettings() {
+        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+    }
+
     // Without this, Android cuts the connection shortly after the screen turns off
     @SuppressLint("BatteryLife")
     private fun askForBackground() {

@@ -45,8 +45,10 @@ window.Vencord = Vencord;
                 return true;
             }
             if (app.closeOverlay?.()) return true;
-            // Inside of a settings page. Go back to the list first
-            if (click('[class*="mobile_"]:not([class*="mobileNavigationOpen_"]) > [class*="contentHeader_"] button[class*="icon-only_"]')) return true;
+            // Inside of a settings page without anything on top of it. Go back to the list first
+            const topDialog = [...document.querySelectorAll('[class*="layerContainer_"] [role="dialog"]')].at(-1);
+            const isSettings = !topDialog || topDialog.querySelector('[class*="contentHeader_"]');
+            if (isSettings && click('[class*="mobile_"]:not([class*="mobileNavigationOpen_"]) > [class*="contentHeader_"] [class*="contentHeaderLeft_"] button')) return true;
             // Everything that covers the page also closes with the key, like popouts
             if (document.querySelector('[class*="layerContainer_"] [role="dialog"], [class*="layers_"] > [class*="layer_"] ~ [class*="layer_"]')) {
                 app.closePopout();

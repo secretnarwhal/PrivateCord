@@ -1,5 +1,7 @@
 :root {
     --vc-mobile-you-height: 56px;
+    --vc-mobile-back: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10.7 4.3a1 1 0 0 1 0 1.4L5.4 11H21a1 1 0 1 1 0 2H5.4l5.3 5.3a1 1 0 0 1-1.4 1.4l-7-7a1 1 0 0 1 0-1.4l7-7a1 1 0 0 1 1.4 0Z'/%3E%3C/svg%3E");
+    --vc-mobile-reply: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.7 5.3a1 1 0 0 1 0 1.4L5.4 11H13a8 8 0 0 1 8 8 1 1 0 1 1-2 0 6 6 0 0 0-6-6H5.4l4.3 4.3a1 1 0 0 1-1.4 1.4l-6-6a1 1 0 0 1 0-1.4l6-6a1 1 0 0 1 1.4 0Z'/%3E%3C/svg%3E");
     --vc-mobile-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.3 5.3a1 1 0 0 0 0 1.4l5.29 5.3-5.3 5.3a1 1 0 1 0 1.42 1.4l6-6a1 1 0 0 0 0-1.4l-6-6a1 1 0 0 0-1.42 0Z'/%3E%3C/svg%3E");
     --vc-mobile-surface: var(--background-base-lower);
 }
@@ -1093,8 +1095,9 @@ aside[class*="mobileNavigationOpen_"] nav {
 }
 
 aside[class*="mobileNavigationOpen_"] [class*="navScroller_"] {
+    margin: 0;
     padding-block: 0 24px;
-    scrollbar-gutter: auto;
+    scrollbar-width: none;
 }
 
 aside[class*="mobileNavigationOpen_"] [class*="fixedContent_"] {
@@ -1314,4 +1317,326 @@ form[class*="authBox_"] [class*="mobilePasskeyButton_"] span {
 .vc-mobile-welcome > button:last-child {
     background: rgb(20 25 70 / 85%);
     color: white;
+}
+
+/* ---- Dialogs with multiple steps, like the one to add a server ---- */
+
+[class*="focusLock_"]:has([class*="slideWrapper_"]),
+[class*="focusLock_"]:has([class*="slideWrapper_"]) > [class*="modal_"],
+[class*="modal_"] > div:has(> [class*="slideWrapper_"]),
+[class*="modal_"] [class*="slideWrapper_"] {
+    width: 100vw !important;
+    height: 100% !important;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+}
+
+[class*="focusLock_"]:has([class*="slideWrapper_"]) {
+    position: fixed;
+    inset: 0;
+}
+
+[class*="modal_"] [class*="slideWrapper_"] {
+    flex-direction: column;
+    background: var(--background-base-lower);
+}
+
+[class*="slideWrapper_"] > [class*="header_"] {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 76px 16px 20px;
+    text-align: center;
+}
+
+[class*="slideWrapper_"] > [class*="header_"] h1 {
+    font-size: 20px;
+    line-height: 24px;
+}
+
+[class*="slideWrapper_"] > [class*="header_"] [class*="subtitle_"] {
+    color: var(--text-default);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+}
+
+[class*="slideWrapper_"] > [class*="header_"] [class*="closeButton_"] {
+    inset: 12px auto auto 12px;
+}
+
+[class*="slideWrapper_"] > [class*="content_"] {
+    flex: 1 1 0;
+    box-sizing: border-box;
+    width: 100%;
+    max-height: none;
+    padding: 0 16px 16px;
+}
+
+[class*="slideWrapper_"] > [class*="footer_"] {
+    position: static;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 16px;
+    background: var(--background-base-low);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+/* Lists of buttons are rows here */
+[class*="slideWrapper_"] > [class*="content_"] > button[class*="container_"] {
+    width: 100%;
+    min-height: 60px;
+    margin: 0;
+    padding: 8px 12px;
+    background: var(--background-mod-subtle);
+    border: 0;
+    border-radius: 16px;
+}
+
+[class*="slideWrapper_"] button[class*="container_"] + button[class*="container_"] {
+    border-top: 1px solid var(--border-subtle);
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+}
+
+[class*="slideWrapper_"] button[class*="container_"]:has(+ button[class*="container_"]) {
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+}
+
+[class*="slideWrapper_"] [class*="optionHeader_"] {
+    margin: 24px 0 8px;
+    color: var(--text-subtle);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+    text-transform: none;
+}
+
+/* The back button is at the top */
+[class*="slideWrapper_"] > [class*="footer_"] button[class*="textButton_"] {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    width: 40px;
+    height: 40px;
+    color: transparent;
+}
+
+[class*="slideWrapper_"] > [class*="footer_"] button[class*="textButton_"] > span {
+    display: none;
+}
+
+[class*="slideWrapper_"] > [class*="footer_"] button[class*="textButton_"]::before {
+    content: "";
+    width: 12px;
+    height: 12px;
+    margin: auto;
+    border: solid var(--interactive-icon-default, var(--text-default));
+    border-width: 0 0 2px 2px;
+    rotate: 45deg;
+}
+
+[class*="slideWrapper_"]:has(> [class*="footer_"] button[class*="textButton_"])
+    [class*="closeButton_"] {
+    display: none;
+}
+
+[class*="slideWrapper_"] > [class*="footer_"] button[class*="button_"],
+[class*="slideWrapper_"] > [class*="footer_"] [class*="stack_"] {
+    flex: 1;
+}
+
+[class*="slideWrapper_"] > [class*="footer_"]:not(:has(button[class*="button_"])) {
+    height: 0;
+    min-height: 0;
+    padding: 0;
+}
+
+[class*="footerTitle_"] + * > button {
+    background: var(--control-primary-background-default);
+    border: 0;
+    color: white;
+}
+
+[class*="slideWrapper_"] [class*="footerTitle_"] {
+    font-size: 18px;
+    line-height: 24px;
+}
+
+/* ---- Edit profile ---- */
+
+/* Advertisements */
+[class*="settingsPage_"] :is([class*="tryItOutSection_"], [class*="floatingNitroUpsell_"]),
+[class*="settingsPage_"] [class*="container_"]:has(> button[class*="overlay-primary_"]) {
+    display: none;
+}
+
+/* The preview is the start of the page instead of something next to it */
+[class*="profileCustomizationSection_"] > [class*="baseLayout_"] {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+[class*="profileCustomizationSection_"] [class*="previewsContainer_"] {
+    position: static;
+    order: -1;
+    width: 100%;
+}
+
+[class*="profileCustomizationSection_"] [class*="previewTitle_"],
+[class*="profileCustomizationSection_"] [class*="previewsContainer_"] > div:not(:first-child) {
+    display: none;
+}
+
+[class*="profileCustomizationSection_"]
+    :is(
+        [class*="formContent_"],
+        [class*="previewsContainer_"],
+        [class*="previewsContainer_"] > div,
+        [class*="previewContainer_"],
+        .user-profile-popout
+    ) {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+}
+
+[class*="previewsContainer_"] .user-profile-popout button[class*="fullWidth_"] {
+    display: none;
+}
+
+[class*="profileCustomizationSection_"] [class*="sectionsContainer_"] {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+[class*="sectionsContainer_"] > [class*="customizationSection_"] {
+    order: 3;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+[class*="sectionsContainer_"] > [class*="customizationSection_"]:has(input[type="text"]) {
+    order: 1;
+}
+
+[class*="sectionsContainer_"] > [class*="customizationSection_"]:has([role="textbox"], textarea) {
+    order: 2;
+}
+
+[class*="customizationSection_"] > h3 {
+    margin-bottom: 8px;
+    color: var(--text-subtle);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+}
+
+[class*="customizationSection_"] [class*="channelTextArea_"] {
+    background: var(--background-mod-subtle);
+    border-radius: 12px;
+}
+
+[class*="customizationSection_"] input[type="text"] {
+    min-height: 48px;
+    padding: 12px 16px;
+    background: var(--background-mod-subtle);
+    border-radius: 12px;
+}
+
+[class*="customizationSectionBorder_"],
+[class*="customizationSectionBackground_"] {
+    padding: 0;
+    background: none !important;
+    border: 0;
+}
+
+[class*="customizationSectionBorder_"] {
+    margin: 0;
+}
+
+[class*="customizationSection_"][class*="showBorder_"]::before,
+[class*="customizationSection_"][class*="showBorder_"]::after {
+    display: none;
+}
+
+[class*="customizationSection_"] :has(> input[type="text"]) {
+    height: auto;
+    background: none;
+    border-radius: 12px;
+}
+
+[class*="customizationSection_"] [class*="buttonsContainer_"] {
+    display: flex;
+    gap: 8px;
+}
+
+[class*="customizationSection_"]
+    button:is([class*="colorBrand_"], [class*="primary_"][class*="sm_"]) {
+    flex: 1;
+    width: 100%;
+    min-height: 40px;
+    background: var(--background-mod-subtle);
+    border-radius: 12px;
+    color: var(--text-strong);
+}
+
+/* ---- Alerts ---- */
+
+[class*="fullScreenOnMobile_"]:has(> [class*="size-sm_"] [class*="actionBarTrailingFullWidth_"]) {
+    align-items: center;
+    justify-content: center;
+}
+
+[class*="fullScreenOnMobile_"]
+    > [class*="size-sm_"][class*="container_"]:has([class*="actionBarTrailingFullWidth_"]) {
+    width: calc(100% - 32px);
+    max-width: 400px;
+    height: auto;
+    min-height: 0;
+    max-height: calc(100% - 32px);
+    border-radius: 24px;
+
+    [class*="section_"] {
+        padding: 0 24px;
+    }
+
+    header[class*="section_"] {
+        padding-top: 24px;
+        text-align: center;
+    }
+
+    footer[class*="section_"] {
+        padding-block: 24px;
+    }
+
+    [class*="headerTrailing_"] {
+        display: none;
+    }
+
+    [class*="headerMain_"],
+    [class*="headerSubtitle_"] {
+        flex: 1;
+        text-align: center;
+    }
+
+    [class*="actionBarTrailingFullWidth_"] > [class*="stack_"] {
+        flex-direction: column-reverse;
+
+        > button {
+            width: 100%;
+            min-height: 48px;
+            border-radius: 24px;
+        }
+    }
 }

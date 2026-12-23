@@ -9,6 +9,7 @@ import { ActivityType } from "@vencord/discord-types/enums";
 import { findComponentByCodeLazy } from "@webpack";
 import {
     Avatar,
+    IconUtils,
     openUserProfileModal,
     PresenceStore,
     ReactDOM,
@@ -32,6 +33,7 @@ import {
     ShopIcon,
 } from "./common";
 import { openNotifications } from "./Notifications";
+import { settings } from "./settings/stored";
 
 const Nameplate = findComponentByCodeLazy<any>("nameplate:", ".maskImage},animate:");
 
@@ -60,7 +62,19 @@ export function YouBar() {
                 ?.state,
         [user?.id],
     );
+    const { animatesNameplate, animatesDecoration } = settings.use([
+        "animatesNameplate",
+        "animatesDecoration",
+    ]);
     if (!user) return null;
+
+    const decoration =
+        user.avatarDecoration &&
+        IconUtils.getAvatarDecorationURL({
+            avatarDecoration: user.avatarDecoration,
+            size: 48,
+            canAnimate: animatesDecoration,
+        });
 
     function openProfile() {
         setProfileOpen(true);
@@ -69,11 +83,12 @@ export function YouBar() {
 
     return (
         <div className={cl("you")} onClick={openProfile}>
-            <Nameplate nameplate={(user as any).nameplate} selected placement="account" />
+            <Nameplate nameplate={(user as any).nameplate} selected={animatesNameplate} placement="account" />
             <div className={cl("you-avatar")}>
                 <Avatar
                     src={getAvatar(user)}
                     size="SIZE_48"
+                    {...({ avatarDecoration: decoration } as any)}
                     status={status}
                     aria-label="Your profile"
                 />
