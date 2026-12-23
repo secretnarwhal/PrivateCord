@@ -1,0 +1,27 @@
+import com.android.build.api.dsl.LibraryExtension
+
+plugins {
+    id("com.android.library") version "9.1.1" apply false
+    // The Kotlin version that the API was made with
+    id("org.jetbrains.kotlin.android") version "2.4.10" apply false
+}
+
+subprojects {
+    if (!file("src/main").isDirectory) return@subprojects
+    apply(plugin = "com.android.library")
+
+    extensions.configure<LibraryExtension> {
+        namespace = "privatecord." + name.replace("-", "")
+        compileSdk = 36
+        defaultConfig { minSdk = 24 }
+        compileOptions {
+            sourceCompatibility = JavaVersion.VERSION_17
+            targetCompatibility = JavaVersion.VERSION_17
+        }
+    }
+
+    dependencies {
+        // Valenced has this at runtime
+        add("compileOnly", "app.valenced:api:1.1.0")
+    }
+}

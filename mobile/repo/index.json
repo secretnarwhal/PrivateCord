@@ -1,0 +1,55 @@
+{
+    "format": 1,
+    "name": "PrivateCord",
+    "description": "PrivateCord's plugins for Android",
+    "plugins": {
+        "privatecord.encrypt-dms": {
+            "name": "EncryptDMs",
+            "description": "Encrypts your messages, works together with PrivateCord on desktop. Use /encrypt in a chat to set its key.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "LockIcon",
+            "channels": {
+                "latest": "1.0.0"
+            },
+            "versions": {
+                "1.0.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.encrypt-dms@1.0.0.zip",
+                    "sha256": "b0bcc77c60b4c6fa153f8c373ce907e929f55a478378e41f77e48238131d1058",
+                    "size": 7596,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
+        },
+        "privatecord.ghost-messages": {
+            "name": "GhostMessages",
+            "description": "Send messages that delete themselves right after they arrive, with /ghost, a prefix or for everything you send.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "EyeSlashIcon",
+            "channels": {
+                "latest": "1.0.0"
+            },
+            "versions": {
+                "1.0.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.ghost-messages@1.0.0.zip",
+                    "sha256": "99a156f6d69273d712fb4fb0d11e9e339c7c85f22fb52d8e3d75f12dfe05bb88",
+                    "size": 2222,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

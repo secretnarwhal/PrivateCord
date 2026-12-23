@@ -1,0 +1,15 @@
+{
+    "compilerOptions": {
+        "target": "ESNext",
+        "lib": ["ESNext", "DOM"],
+        "module": "ESNext",
+        "moduleResolution": "Bundler",
+        "jsx": "react",
+        "jsxFactory": "valenced.react.React.createElement",
+        "strict": true,
+        "skipLibCheck": true,
+        "noEmit": true,
+        "types": ["react"]
+    },
+    "include": ["valenced.d.ts", "shared", "plugins"]
+}

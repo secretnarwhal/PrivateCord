@@ -1,0 +1,61 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+export interface Message {
+    id: string;
+    channel_id: string;
+    content: string;
+}
+
+interface Command {
+    name: string;
+    description: string;
+    option: { name: string; description: string; required?: boolean; };
+    /** Gets the option's value. The returned text is sent as a message */
+    execute(value: string | undefined, channelId: string): string | void;
+}
+
+const CHAT_COMMAND = 1;
+const STRING_OPTION = 3;
+/** Sends the text that the command returns */
+const BUILT_IN_TEXT = 1;
+const BUILT_IN_SECTION = "-1";
+
+export const onModule = (path: string, callback: (exports: any) => void) =>
+    valenced.discord.utils.modules.finders.getModuleWithImportedPath(path, callback);
+
+export const showToast = (text: string) => valenced.discord.actions.ToastActionCreators.open("PRIVATECORD", { text });
+
+/** The id has to be unique, Discord's own commands have small negative ones */
+export function addCommand(id: string, { name, description, option, execute }: Command) {
+    const command = {
+        id,
+        applicationId: BUILT_IN_SECTION,
+        type: CHAT_COMMAND,
+        inputType: BUILT_IN_TEXT,
+        untranslatedName: name,
+        displayName: name,
+        untranslatedDescription: description,
+        displayDescription: description,
+        options: [{ ...option, type: STRING_OPTION, displayName: option.name, displayDescription: option.description }],
+        execute(values: { value: string; }[], { channel }: { channel: { id: string; }; }) {
+            const content = execute(values[0]?.value, channel.id);
+            if (content) return { content };
+        }
+    };
+
+    let unpatch: (() => void) | undefined;
+    const stopWaiting = onModule("modules/application_commands/ApplicationCommandBuiltIns.tsx", exports => {
+        unpatch = valenced.patcher.instead(exports, "getBuiltInCommands", (args, original) => {
+            const commands = original(...args);
+            return [args[0]].flat().includes(CHAT_COMMAND) ? [...commands, command] : commands;
+        });
+    });
+    return () => {
+        stopWaiting();
+        unpatch?.();
+    };
+}
