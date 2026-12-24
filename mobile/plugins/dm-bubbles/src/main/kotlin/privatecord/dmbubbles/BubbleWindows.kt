@@ -19,6 +19,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
@@ -83,7 +85,7 @@ internal class BubbleWindows(
 
     private val resumed = mutableSetOf<Activity>()
 
-    /** The window that React Native uses as the current one, which is the one that was resumed last */
+    /** The window that was resumed last, which is the one that React Native closes to go back */
     private var current: Activity? = null
 
     @Volatile
@@ -146,8 +148,22 @@ internal class BubbleWindows(
         activeBubble = activity.takeIf { channelId != null }
         if (channelId != null) shareWindow?.set(null, WeakReference(activity))
         activeChannel = channelId
-        // Discord watches for drags, which cancel a long press, in the current window only
         if (activity !== current && activity in resumed) original.callActivityOnResume(activity)
+        setReactActivity(activity)
+    }
+
+    /**
+     * Discord watches for drags, which cancel a long press, in React Native's current window only.
+     * React Native doesn't change that when a window opens or closes while another one is resumed
+     */
+    private fun setReactActivity(activity: Activity) {
+        val contextClass = XposedHelpers.findClass("com.facebook.react.bridge.ReactContext", app.classLoader)
+        val appContextClass = XposedHelpers.findClass("com.facebook.react.bridge.ReactApplicationContext", app.classLoader)
+        val viewContext = generateSequence(activity.findViewById<View>(android.R.id.content)) { (it as? ViewGroup)?.getChildAt(0) }
+            .map { it.context }
+            .find(contextClass::isInstance) ?: return
+        val appContext = XposedHelpers.findFirstFieldByExactType(viewContext.javaClass, appContextClass).get(viewContext)
+        XposedHelpers.setObjectField(appContext, "mCurrentActivity", WeakReference(activity))
     }
 
     private fun updateKeyboardHeight() {
