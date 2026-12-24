@@ -12,6 +12,7 @@ import android.app.Instrumentation
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -120,13 +121,33 @@ internal class BubbleWindows(
         }
     })
 
+    /**
+     * Discord adds the keyboard listener of a window that opens to React Native's current window. That can still be another one,
+     * which would then hear that its keyboard closed whenever it opens
+     */
+    private val keyboardHooks = XposedBridge.hookAllMethods(
+        XposedHelpers.findClass("com.reactnativekeyboardcontroller.KeyboardControllerViewManager", app.classLoader),
+        "setEnabled",
+        object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val context = (param.args[0] as View).context
+                val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }.find { it is Activity } ?: return
+                param.setObjectExtra("previous", setReactActivity(context, WeakReference(activity)))
+            }
+
+            override fun afterHookedMethod(param: MethodHookParam) {
+                param.getObjectExtra("previous")?.let { setReactActivity((param.args[0] as View).context, it) }
+            }
+        }
+    )
+
     init {
         XposedHelpers.setObjectField(activityThread, "mInstrumentation", instrumentation)
         app.registerActivityLifecycleCallbacks(this)
     }
 
     fun stop() {
-        touchHooks.forEach { it.unhook() }
+        (touchHooks + keyboardHooks).forEach { it.unhook() }
         app.unregisterActivityLifecycleCallbacks(this)
         if (XposedHelpers.getObjectField(activityThread, "mInstrumentation") === instrumentation) {
             XposedHelpers.setObjectField(activityThread, "mInstrumentation", original)
@@ -158,12 +179,19 @@ internal class BubbleWindows(
      */
     private fun setReactActivity(activity: Activity) {
         val contextClass = XposedHelpers.findClass("com.facebook.react.bridge.ReactContext", app.classLoader)
-        val appContextClass = XposedHelpers.findClass("com.facebook.react.bridge.ReactApplicationContext", app.classLoader)
-        val viewContext = generateSequence(activity.findViewById<View>(android.R.id.content)) { (it as? ViewGroup)?.getChildAt(0) }
+        generateSequence(activity.findViewById<View>(android.R.id.content)) { (it as? ViewGroup)?.getChildAt(0) }
             .map { it.context }
-            .find(contextClass::isInstance) ?: return
+            .find(contextClass::isInstance)
+            ?.let { setReactActivity(it, WeakReference(activity)) }
+    }
+
+    /** Returns the reference from before */
+    private fun setReactActivity(viewContext: Context, reference: Any): Any? {
+        val appContextClass = XposedHelpers.findClass("com.facebook.react.bridge.ReactApplicationContext", app.classLoader)
         val appContext = XposedHelpers.findFirstFieldByExactType(viewContext.javaClass, appContextClass).get(viewContext)
-        XposedHelpers.setObjectField(appContext, "mCurrentActivity", WeakReference(activity))
+        val previous = XposedHelpers.getObjectField(appContext, "mCurrentActivity")
+        XposedHelpers.setObjectField(appContext, "mCurrentActivity", reference)
+        return previous
     }
 
     private fun updateKeyboardHeight() {
