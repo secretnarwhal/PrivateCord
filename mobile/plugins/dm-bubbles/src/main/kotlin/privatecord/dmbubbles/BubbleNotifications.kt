@@ -18,12 +18,19 @@ import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import java.net.URL
+import kotlin.math.max
+import kotlin.math.min
 
 // How Discord posts messages: one notification for each chat, whose shortcut is the ID of the channel
 private const val TAG_PREFIX = "MESSAGE_CREATE"
@@ -31,9 +38,22 @@ private const val DM_CHANNEL = "directMessages"
 private const val CONVERSATION = "android.shortcut.conversation"
 private const val SHARE_TARGET = "com.discord.intent.category.DIRECT_SHARE_TARGET"
 
+// Discord builds its next notification from the one that is still there, including these
+private const val MESSAGE_IDS = "messageIds"
+private const val LATEST_MESSAGE_ID = "latestMessageId"
+private const val UNREAD_COUNT = "privatecord.unreadCount"
+private const val COUNTED_ID = "privatecord.countedId"
+
+private const val DISCORD_EPOCH = 1_420_070_400_000
+
 /** Masks can cut off everything around the inner two thirds of an adaptive icon */
 private const val ICON_SIZE = 216
 private const val AVATAR_SIZE = ICON_SIZE * 2 / 3
+
+// Android has its dot and the app's icon in the corners of one side, so the number is in the middle at the top
+private const val BADGE_COLOR = 0xFFDA373C.toInt()
+private const val BADGE_RADIUS = AVATAR_SIZE * 0.2f
+private const val BADGE_Y = (ICON_SIZE - AVATAR_SIZE) / 2f + AVATAR_SIZE * 0.21f
 
 /** Android limits this to the space that it has */
 private const val MAX_HEIGHT_DP = 10_000
@@ -41,17 +61,21 @@ private const val MAX_HEIGHT_DP = 10_000
 internal class BubbleNotifications(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
+    /** Posting goes through more than one of the hooked methods */
+    private val prepared = ThreadLocal<Notification>()
+
     // Small methods can be inlined into Discord, so this also hooks what they call
     private val hooks = listOf("notify", "notifyAsUser").flatMap { name ->
         hookAll(name) { param ->
             val index = param.args.indexOfFirst { it is Notification }
             val tag = param.args.firstOrNull() as? String ?: return@hookAll
-            param.args[index] = withBubble(tag, param.args[index] as Notification)
+            val notification = param.args[index] as Notification
+            if (notification !== prepared.get() && isDM(tag, notification)) param.args[index] = withBubble(notification)
         }
     } + listOf("cancel", "cancelAsUser").flatMap { name ->
         hookAll(name) { param ->
             val tag = param.args.firstOrNull() as? String ?: return@hookAll
-            if (tag.startsWith(TAG_PREFIX) && markAsRead(tag)) param.result = null
+            if (tag.startsWith(TAG_PREFIX) && keepBubble(tag)) param.result = null
         }
     }
 
@@ -80,15 +104,46 @@ internal class BubbleNotifications(private val context: Context) {
     fun open(channelId: String, name: String, avatarUrl: String): Boolean {
         if (!isAllowed(channelId)) return false
 
-        val active = getActive(TAG_PREFIX + channelId)
-        val avatar = active?.getLargeIcon()?.let(::toBitmap) ?: URL(avatarUrl).openStream().use(BitmapFactory::decodeStream)
-        val icon = toBubbleIcon(avatar)
-        val builder = active?.let { Notification.Builder.recoverBuilder(context, it) }
-            ?: createConversation(channelId, Person.Builder().setName(name).setIcon(icon).build(), avatar)
-
-        val bubble = createMetadata(channelId, icon).setAutoExpandBubble(true).setSuppressNotification(true).build()
-        manager.notify(TAG_PREFIX + channelId, 0, builder.setOnlyAlertOnce(true).setBubbleMetadata(bubble).build())
+        val builder = getConversation(channelId, name, avatarUrl).setOnlyAlertOnce(true)
+        post(channelId, prepare(channelId, builder, unread = 0, getActive(TAG_PREFIX + channelId)?.extras?.getLongArray(MESSAGE_IDS), isExpanded = true))
         return true
+    }
+
+    /** Discord shows messages itself while it's open, so this only adds them to the bubble */
+    @Synchronized
+    fun receive(channelId: String, name: String, avatarUrl: String, messageId: Long, text: String) {
+        if (!isAllowed(channelId)) return
+        val active = getActive(TAG_PREFIX + channelId)
+        val ids = active?.extras?.getLongArray(MESSAGE_IDS) ?: longArrayOf()
+        if (messageId in ids) return
+
+        val builder = getConversation(channelId, name, avatarUrl).setOnlyAlertOnce(true)
+        val messages = (builder.style as MessagingStyle).messages
+        val sender = messages.mapNotNull { it.senderPerson }.lastOrNull() ?: Person.Builder().setName(name).build()
+        val message = MessagingStyle.Message(text, (messageId shr 22) + DISCORD_EPOCH, sender)
+        val unread = active?.extras?.getInt(UNREAD_COUNT) ?: 0
+        val shownUnread = minOf(unread, ids.size, MessagingStyle.MAXIMUM_RETAINED_MESSAGES - 1)
+        setMessages(builder, messages.takeLast(shownUnread) + message)
+
+        val isHidden = active == null || active.bubbleMetadata?.isNotificationSuppressed == true
+        val notification = prepare(channelId, builder, unread + 1, (ids.takeLast(shownUnread) + messageId).toLongArray(), isHidden)
+        notification.extras.putLong(LATEST_MESSAGE_ID, messageId)
+        post(channelId, notification)
+    }
+
+    /** Goes through the hook, which keeps the bubble */
+    fun markAsRead(channelId: String) = manager.cancel(TAG_PREFIX + channelId, 0)
+
+    private fun post(channelId: String, notification: Notification) {
+        prepared.set(notification)
+        manager.notify(TAG_PREFIX + channelId, 0, notification)
+    }
+
+    private fun getConversation(channelId: String, name: String, avatarUrl: String): Notification.Builder {
+        val active = getActive(TAG_PREFIX + channelId)
+        if (active?.getLargeIcon() != null) return Notification.Builder.recoverBuilder(context, active)
+        val avatar = URL(avatarUrl).openStream().use(BitmapFactory::decodeStream)
+        return createConversation(channelId, Person.Builder().setName(name).setIcon(toBubbleIcon(avatar)).build(), avatar)
     }
 
     private fun createConversation(channelId: String, person: Person, avatar: Bitmap): Notification.Builder {
@@ -109,53 +164,87 @@ internal class BubbleNotifications(private val context: Context) {
                     .build()
             )
         }
-        return Notification.Builder(context, DM_CHANNEL)
+        val builder = Notification.Builder(context, DM_CHANNEL)
             .setSmallIcon(context.applicationInfo.icon)
             .setLargeIcon(avatar)
             .setShortcutId(channelId)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setStyle(MessagingStyle(person).addMessage("Chat bubble", System.currentTimeMillis(), person))
-            // Doesn't make a sound
-            .setGroup(TAG_PREFIX)
-            .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        // Doesn't make a sound. Older versions of Android don't show a bubble then
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            builder.setGroup(TAG_PREFIX).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        }
+        return builder
     }
 
     private fun getActive(tag: String) = manager.activeNotifications.find { it.tag == tag }?.notification
 
-    private fun createMetadata(channelId: String, icon: Icon) =
-        BubbleMetadata.Builder(bubbleIntent(context, channelId), icon).setDesiredHeight(MAX_HEIGHT_DP)
-
-    private fun withBubble(tag: String, notification: Notification): Notification {
+    private fun isDM(tag: String, notification: Notification): Boolean {
         val channelId = notification.shortcutId
-        val isDM = channelId != null && tag == TAG_PREFIX + channelId &&
+        return channelId != null && tag == TAG_PREFIX + channelId && notification.getLargeIcon() != null &&
             !notification.extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION)
-        val avatar = notification.getLargeIcon()
-        if (!isDM || avatar == null || notification.bubbleMetadata != null) return notification
+    }
 
-        return Notification.Builder.recoverBuilder(context, notification)
-            .setBubbleMetadata(createMetadata(channelId, toBubbleIcon(toBitmap(avatar))).build())
+    private fun withBubble(notification: Notification): Notification {
+        val builder = Notification.Builder.recoverBuilder(context, notification)
+        // The one from before can be from `createConversation`, but Discord's own make a sound
+        if (notification.group == TAG_PREFIX) builder.setGroup(null).setGroupAlertBehavior(Notification.GROUP_ALERT_ALL)
+        return prepare(notification.shortcutId, builder, countUnread(notification.extras), notification.extras.getLongArray(MESSAGE_IDS))
+            .also(prepared::set)
+    }
+
+    private fun prepare(
+        channelId: String,
+        builder: Notification.Builder,
+        unread: Int,
+        ids: LongArray?,
+        isHidden: Boolean = unread == 0,
+        isExpanded: Boolean = false
+    ): Notification {
+        val icon = toBubbleIcon(toBitmap(builder.build().getLargeIcon()), unread)
+        val bubble = BubbleMetadata.Builder(bubbleIntent(context, channelId), icon)
+            .setDesiredHeight(MAX_HEIGHT_DP)
+            .setAutoExpandBubble(isExpanded)
+            .setSuppressNotification(isHidden)
             .build()
+        val notification = builder.setBubbleMetadata(bubble).build()
+
+        // The builder doesn't replace the ones that a notification has already
+        val extras = notification.extras
+        extras.putInt(UNREAD_COUNT, unread)
+        if (ids != null) {
+            extras.putLongArray(MESSAGE_IDS, ids)
+            extras.putLong(COUNTED_ID, max(extras.getLong(COUNTED_ID), ids.maxOrNull() ?: 0))
+        }
+        return notification
+    }
+
+    /** Discord only keeps the last few messages, so this adds the new ones to those that were counted before */
+    private fun countUnread(extras: Bundle): Int {
+        val ids = extras.getLongArray(MESSAGE_IDS) ?: return 1
+        val known = extras.getInt(UNREAD_COUNT)
+        val added = ids.count { it > extras.getLong(COUNTED_ID) }
+        return if (added > 0) known + added else min(known, ids.size)
+    }
+
+    private fun setMessages(builder: Notification.Builder, messages: List<MessagingStyle.Message>) {
+        val style = MessagingStyle((builder.style as MessagingStyle).user)
+        messages.forEach(style::addMessage)
+        builder.setStyle(style)
     }
 
     /** Discord removes the notifications of chats that were read. That would also close the bubble, so this only hides them */
-    private fun markAsRead(tag: String): Boolean {
+    private fun keepBubble(tag: String): Boolean {
         val notification = getActive(tag) ?: return false
         val bubble = notification.bubbleMetadata ?: return false
         if (notification.flags and Notification.FLAG_BUBBLE == 0) return false
-        if (bubble.isNotificationSuppressed) return true
+        if (bubble.isNotificationSuppressed && notification.extras.getInt(UNREAD_COUNT) == 0) return true
 
-        val builder = Notification.Builder.recoverBuilder(context, notification)
+        val builder = Notification.Builder.recoverBuilder(context, notification).setOnlyAlertOnce(true)
         // Discord adds new messages to the ones that are still there
-        (builder.style as? MessagingStyle)?.let { style ->
-            val latest = style.messages.lastOrNull()
-            builder.setStyle(MessagingStyle(style.user).also { if (latest != null) it.addMessage(latest) })
-        }
-        manager.notify(
-            tag, 0,
-            builder.setOnlyAlertOnce(true)
-                .setBubbleMetadata(createMetadata(notification.shortcutId, bubble.icon!!).setSuppressNotification(true).build())
-                .build()
-        )
+        (builder.style as? MessagingStyle)?.let { setMessages(builder, it.messages.takeLast(1)) }
+        val ids = notification.extras.getLongArray(MESSAGE_IDS)?.takeLast(1)?.toLongArray()
+        post(notification.shortcutId, prepare(notification.shortcutId, builder, unread = 0, ids))
         return true
     }
 
@@ -167,10 +256,23 @@ internal class BubbleNotifications(private val context: Context) {
         return bitmap
     }
 
-    private fun toBubbleIcon(avatar: Bitmap): Icon {
+    private fun toBubbleIcon(avatar: Bitmap, unread: Int = 0): Icon {
         val bitmap = Bitmap.createBitmap(ICON_SIZE, ICON_SIZE, Bitmap.Config.ARGB_8888)
         val margin = (ICON_SIZE - AVATAR_SIZE) / 2f
-        Canvas(bitmap).drawBitmap(Bitmap.createScaledBitmap(avatar, AVATAR_SIZE, AVATAR_SIZE, true), margin, margin, null)
+        val canvas = Canvas(bitmap)
+        canvas.drawBitmap(Bitmap.createScaledBitmap(avatar, AVATAR_SIZE, AVATAR_SIZE, true), margin, margin, null)
+        if (unread > 0) drawBadge(canvas, if (unread > 99) "99+" else unread.toString())
         return Icon.createWithAdaptiveBitmap(bitmap)
+    }
+
+    private fun drawBadge(canvas: Canvas, text: String) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BADGE_COLOR }
+        canvas.drawCircle(ICON_SIZE / 2f, BADGE_Y, BADGE_RADIUS, paint)
+
+        paint.color = Color.WHITE
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = BADGE_RADIUS * if (text.length == 1) 1.45f else if (text.length == 2) 1.25f else 0.9f
+        canvas.drawText(text, ICON_SIZE / 2f, BADGE_Y - (paint.ascent() + paint.descent()) / 2, paint)
     }
 }

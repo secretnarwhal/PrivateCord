@@ -78,7 +78,7 @@ declare const valenced: {
     patcher: {
         instead(object: any, name: string, hook: (this: any, args: any[], original: (...args: any[]) => any) => any): Unpatch;
     };
-    react: { React: typeof React; ReactNative: Record<"Image" | "TouchableOpacity" | "View", Component> & { BackHandler: any; }; };
+    react: { React: typeof React; ReactNative: Record<"Image" | "TouchableOpacity" | "View", Component> & { AppState: { currentState: string; }; BackHandler: any; }; };
 };
 
 declare namespace valenced {

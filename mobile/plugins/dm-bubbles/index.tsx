@@ -35,6 +35,7 @@ const MODULES = {
     ReadStateActionCreators: "actions/ReadStateActionCreators.tsx",
     WindowDimensions: "modules/screen/useWindowDimensions.native.tsx"
 };
+const NOTIFICATION_UTILS = "modules/notifications/NotificationTextUtils.tsx";
 type Modules = Record<keyof typeof MODULES | "Reanimated", any>;
 
 const defaultSettings: Settings = { moduleIds: {} };
@@ -228,19 +229,45 @@ function Bubble({ channelId, moduleIds }: { channelId: string; moduleIds: Settin
         : <NotLoaded channelId={channelId} />;
 }
 
-function openBubble(channelId: string) {
+/** The person in a DM, as the Kotlin part needs them */
+function getPerson(channelId: string) {
     const { ChannelStore, UserStore } = valenced.discord.flux.Stores;
     const user = UserStore.getUser(ChannelStore.getChannel(channelId).getRecipientId());
     const avatarPath = user.avatar
         ? `avatars/${user.id}/${user.avatar}.png?size=256`
         : `embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`;
+    return [user.globalName ?? user.username, `https://cdn.discordapp.com/${avatarPath}`];
+}
 
+const isDM = (channelId: string) => valenced.discord.flux.Stores.ChannelStore.getChannel(channelId)?.type === DM;
+
+/** Android's notifications only bring bubbles for messages that arrive while Discord isn't open */
+function receiveMessage(message: any) {
+    const channelId = message.channel_id;
+    if (!isDM(channelId) || channelId === activeChannel || valenced.react.ReactNative.AppState.currentState !== "active") return;
+
+    // Discord loads this for its own banner
+    const [utils] = valenced.discord.utils.modules.finders.lookupModuleWithImportedPath(NOTIFICATION_UTILS);
+    // The chat that is open in the main window isn't visible behind a bubble
+    const includesOpenChat = activeChannel != null || utils.shouldIncludeSelectedChannel();
+    if (!utils.shouldNotify(message, channelId, includesOpenChat)) return;
+
+    const { ChannelStore, UserStore } = valenced.discord.flux.Stores;
+    const { body } = utils.makeTextChatNotification(ChannelStore.getChannel(channelId), message, UserStore.getUser(message.author.id));
+    return valenced.modules.native.callNativeMethod(
+        "privatecord.dm-bubbles.receive",
+        [channelId, ...getPerson(channelId), message.id, body || "Sent an attachment"]
+    );
+}
+
+function markAsRead(channelId: string) {
+    if (!isDM(channelId) || valenced.discord.flux.Stores.ReadStateStore.hasUnread(channelId)) return;
+    return valenced.modules.native.callNativeMethod("privatecord.dm-bubbles.mark-as-read", [channelId]);
+}
+
+function openBubble(channelId: string) {
     valenced.modules.native
-        .callNativeMethod("privatecord.dm-bubbles.open", [
-            channelId,
-            user.globalName ?? user.username,
-            `https://cdn.discordapp.com/${avatarPath}`
-        ])
+        .callNativeMethod("privatecord.dm-bubbles.open", [channelId, ...getPerson(channelId)])
         .then(isAllowed => {
             if (isAllowed) return;
             const { Text } = valenced.discord.design.Design;
@@ -300,7 +327,7 @@ export default plugin<Settings>({
             cleanup(instead(Buttons, "type", (args, original) => {
                 const { channelId } = args[0];
                 const buttons = original(...args);
-                if (!buttons || valenced.discord.flux.Stores.ChannelStore.getChannel(channelId)?.type !== DM) return buttons;
+                if (!buttons || !isDM(channelId)) return buttons;
                 return valenced.react.React.cloneElement(
                     buttons,
                     {},
@@ -309,6 +336,15 @@ export default plugin<Settings>({
                 );
             }));
         }));
+
+        // These run before Discord handles the event
+        const afterEvent = (type: string, handle: (payload: any) => unknown) => cleanup(onFluxEventDispatched(type, payload => {
+            Promise.resolve(payload).then(handle).catch(error => console.error("[DM Bubbles]", type, error));
+            return payload;
+        }));
+        afterEvent("MESSAGE_CREATE", ({ message, optimistic }) => optimistic || receiveMessage(message));
+        afterEvent("CHANNEL_ACK", ({ channelId }) => markAsRead(channelId));
+        afterEvent("MESSAGE_ACK", ({ channelId }) => markAsRead(channelId));
 
         // The bubble only shows its chat and what opens over it, everything else is in the main window
         cleanup(onFluxEventDispatched("SHOW_ACTION_SHEET", payload => activeChannel ? { ...payload, appEntryKey: "share" } : payload));

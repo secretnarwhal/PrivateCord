@@ -65,6 +65,10 @@ val dmBubbles = plugin {
             registerNativeAsyncMethod("privatecord.dm-bubbles.open") { (channelId, name, avatarUrl) ->
                 notifications.open(channelId as String, name as String, avatarUrl as String)
             }
+            registerNativeAsyncMethod("privatecord.dm-bubbles.receive") { (channelId, name, avatarUrl, messageId, text) ->
+                notifications.receive(channelId as String, name as String, avatarUrl as String, (messageId as String).toLong(), text as String)
+            }
+            registerNativeAsyncMethod("privatecord.dm-bubbles.mark-as-read") { (channelId) -> notifications.markAsRead(channelId as String) }
         }
     }
 

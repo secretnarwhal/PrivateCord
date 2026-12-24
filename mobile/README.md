@@ -27,7 +27,7 @@ The ZIP files in [`repo`](repo) can also be installed one by one.
 ## Chat bubbles
 
 1. In DM Bubbles' settings, open Android's bubble settings and choose "All conversations can bubble"
-2. Every new direct message then comes with a bubble. To open one yourself, press the bubble button at the top of a direct message
+2. Every new direct message then comes with a bubble that shows how many are unread, also while you're in another chat in the app. To open one yourself, press the bubble button at the top of a direct message
 
 A bubble only has its own chat. Whatever leaves that chat opens in the full app, and so does the button at the top of the bubble.
 
