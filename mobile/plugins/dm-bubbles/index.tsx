@@ -24,6 +24,7 @@ const DM = 1;
 const DM_GUILD = "@me";
 
 const MODULES = {
+    BackPressTracking: "modules/routing/native/BackPressTracking.android.tsx",
     ChannelHeader: "modules/main_tabs_v2/native/channel/header/ChannelHeader.tsx",
     ChatView: "modules/chat/native/ChatView.tsx",
     ContextMenuContainer: "design/components/ContextMenu/native/ContextMenuContainer.native.tsx",
@@ -184,10 +185,11 @@ function Chat({ channelId, isActive, modules }: { channelId: string; isActive: b
     React.useEffect(() => {
         if (isFocused && isUnread) modules.ReadStateActionCreators.ack(channelId);
     }, [isFocused, isUnread]);
-    // Collapses the bubble. The main window would go back otherwise
+    // Collapses the bubble. The main window would go back otherwise, or if it can't, Android would only hide the bubble's window.
+    // Discord only gets the gesture while one of the listeners that it knows of is there
     React.useEffect(() => {
         if (!isActive) return;
-        const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+        const subscription = modules.BackPressTracking.addBackPressListener(() => {
             BackHandler.exitApp();
             return true;
         });
