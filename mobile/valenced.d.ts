@@ -49,7 +49,7 @@ declare const valenced: {
         common: { flux: { Dispatcher: any; }; tokens: { Tokens: any; }; };
         design: { Design: Record<string, any>; };
         flux: {
-            Stores: Record<"ChannelStore" | "GatewayConnectionStore" | "MessageStore" | "ReadStateStore" | "UserStore", any>;
+            Stores: Record<"ChannelStore" | "GatewayConnectionStore" | "MessageStore" | "ReadStateStore" | "SelectedChannelStore" | "UserStore", any>;
             onFluxEventDispatched(type: string, patch: (payload: any) => object | undefined): Unpatch;
         };
         utils: {

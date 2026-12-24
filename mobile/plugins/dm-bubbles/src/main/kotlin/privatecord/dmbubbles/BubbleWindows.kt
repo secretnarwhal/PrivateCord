@@ -45,6 +45,8 @@ private const val TAP_EFFECT_MS = 5000
 private val Activity.bubbleChannel
     get() = intent?.takeIf { it.action == ACTION_BUBBLE }?.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
 
+private val Activity.isMain get() = javaClass.name == MAIN_ACTIVITY
+
 internal fun bubbleIntent(context: Context, channelId: String): PendingIntent {
     val intent = Intent(ACTION_BUBBLE, Uri.fromParts("privatecord-bubble", channelId, null))
         .setClassName(context, DECLARED_ACTIVITY)
@@ -58,7 +60,7 @@ internal class BubbleWindows(
     private val app: Application,
     /** Holds Discord's windows in static fields */
     private val windowRegistry: Class<*>?,
-    private val onActiveChange: (channelId: String?) -> Unit,
+    private val onChange: () -> Unit,
     private val onKeyboardChange: (height: Double) -> Unit,
 ) : Application.ActivityLifecycleCallbacks {
     /** The DM whose bubble is in use, null when that's Discord's main window or none */
@@ -67,8 +69,23 @@ internal class BubbleWindows(
         private set(value) {
             if (field == value) return
             field = value
-            onActiveChange(value)
+            onChange()
         }
+
+    /** The same one, but only while its window has the focus. A collapsed bubble can stay active, but nobody reads it */
+    @Volatile
+    var focusedChannel: String? = null
+        private set(value) {
+            if (field == value) return
+            field = value
+            onChange()
+        }
+
+    @Volatile
+    private var isAppPaused = false
+
+    /** Discord takes a bubble for its main window, so it would see the chat that is open there as visible */
+    val isAppVisible get() = activeChannel == null && !isAppPaused
 
     /** How much of the active bubble the keyboard covers, in dp */
     private var keyboardHeight = 0.0
@@ -82,6 +99,7 @@ internal class BubbleWindows(
         set(value) {
             field = value
             updateKeyboardHeight()
+            updateFocus()
         }
 
     private val resumed = mutableSetOf<Activity>()
@@ -194,6 +212,10 @@ internal class BubbleWindows(
         return previous
     }
 
+    private fun updateFocus() {
+        focusedChannel = activeBubble?.takeIf { it.hasWindowFocus() }?.bubbleChannel
+    }
+
     private fun updateKeyboardHeight() {
         val view = activeBubble?.window?.decorView
         val pixels = view?.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0
@@ -210,7 +232,7 @@ internal class BubbleWindows(
         // The main window can stay resumed below a bubble, so resuming doesn't say enough
         val observer = activity.window.decorView.viewTreeObserver
         observer.addOnWindowFocusChangeListener { hasFocus ->
-            if (hasFocus) setActive(activity)
+            if (hasFocus) setActive(activity) else updateFocus()
         }
         // Bubbles keep their size when the keyboard opens, only their insets change. That causes a layout too
         observer.addOnGlobalLayoutListener {
@@ -221,6 +243,7 @@ internal class BubbleWindows(
     override fun onActivityResumed(activity: Activity) {
         resumed += activity
         current = activity
+        if (activity.isMain) isAppPaused = false
 
         val usedBubble = activeBubble?.takeIf { it !== activity && it.hasWindowFocus() }
         if (usedBubble == null) return setActive(activity)
@@ -232,13 +255,14 @@ internal class BubbleWindows(
 
     override fun onActivityPaused(activity: Activity) {
         resumed -= activity
+        if (activity.isMain) isAppPaused = true
         if (activity !== activeBubble) return
         activeBubble = null
         activeChannel = null
 
         // React Native would go on with the bubble's window as the current one
         handler.post {
-            if (activeBubble == null) resumed.find { it.javaClass.name == MAIN_ACTIVITY }?.let(::setActive)
+            if (activeBubble == null) resumed.find { it.isMain }?.let(::setActive)
         }
     }
 

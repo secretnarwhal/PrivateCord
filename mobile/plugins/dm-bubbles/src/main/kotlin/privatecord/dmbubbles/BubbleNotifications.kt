@@ -131,8 +131,12 @@ internal class BubbleNotifications(private val context: Context) {
         post(channelId, notification)
     }
 
-    /** Goes through the hook, which keeps the bubble */
-    fun markAsRead(channelId: String) = manager.cancel(TAG_PREFIX + channelId, 0)
+    /** Messages can arrive here before Discord's JS part knows them, so this gets the last one that was read */
+    fun markAsRead(channelId: String, messageId: Long) {
+        val active = getActive(TAG_PREFIX + channelId) ?: return
+        // Goes through the hook, which keeps the bubble
+        if (active.extras.getLong(COUNTED_ID) <= messageId) manager.cancel(TAG_PREFIX + channelId, 0)
+    }
 
     private fun post(channelId: String, notification: Notification) {
         prepared.set(notification)

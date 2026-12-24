@@ -42,6 +42,8 @@ const defaultSettings: Settings = { moduleIds: {} };
 
 /** The DM whose bubble is in use, null when that's the main window or none */
 let activeChannel: string | null = null;
+/** The same one, but only while its window has the focus. Nobody reads a bubble without it */
+let focusedChannel: string | null = null;
 /** How much of that bubble the system keyboard covers */
 let systemKeyboardHeight = 0;
 const windowListeners = new Set<() => void>();
@@ -60,9 +62,16 @@ const openApp = (path?: string) => callNative("open-app", path ?? null);
 const isLeaving = () => activeChannel != null && callNative("was-touched");
 const openChat = (channelId: string) => openApp(`/channels/${DM_GUILD}/${channelId}`);
 
-function setActiveChannel(channelId: string | null) {
-    activeChannel = channelId;
+function updateWindows() {
+    const wasInBubble = activeChannel != null;
+    activeChannel = callNative("get-active");
+    focusedChannel = callNative("get-focused");
     windowListeners.forEach(listener => listener());
+
+    // The main window didn't mark its chat as read while it was behind the bubble
+    if (!wasInBubble || activeChannel != null) return;
+    const channelId = valenced.discord.flux.Stores.SelectedChannelStore.getChannelId();
+    valenced.discord.common.flux.Dispatcher.dispatch({ type: "TRY_ACK", channelId, location: {} });
 }
 
 function setSystemKeyboardHeight(height: number) {
@@ -164,6 +173,7 @@ function Chat({ channelId, isActive, modules }: { channelId: string; isActive: b
     const isKnown = useStore(ChannelStore, () => ChannelStore.getChannel(channelId) != null);
     const isConnected = useStore(GatewayConnectionStore, () => GatewayConnectionStore.isConnected());
     const isUnread = useStore(ReadStateStore, () => ReadStateStore.hasUnread(channelId));
+    const isFocused = useStore(windowStore, () => focusedChannel === channelId);
     const [height, setHeight] = React.useState(0);
     const keyboardSpace = useKeyboardSpace(modules, isActive, height);
 
@@ -172,8 +182,8 @@ function Chat({ channelId, isActive, modules }: { channelId: string; isActive: b
         if (isKnown) modules.MessageManager.default.fetchMessages({ channelId });
     }, [isKnown, isConnected]);
     React.useEffect(() => {
-        if (isActive && isUnread) modules.ReadStateActionCreators.ack(channelId);
-    }, [isActive, isUnread]);
+        if (isFocused && isUnread) modules.ReadStateActionCreators.ack(channelId);
+    }, [isFocused, isUnread]);
     // Collapses the bubble. The main window would go back otherwise
     React.useEffect(() => {
         if (!isActive) return;
@@ -244,12 +254,11 @@ const isDM = (channelId: string) => valenced.discord.flux.Stores.ChannelStore.ge
 /** Android's notifications only bring bubbles for messages that arrive while Discord isn't open */
 function receiveMessage(message: any) {
     const channelId = message.channel_id;
-    if (!isDM(channelId) || channelId === activeChannel || valenced.react.ReactNative.AppState.currentState !== "active") return;
+    if (!isDM(channelId) || channelId === focusedChannel || valenced.react.ReactNative.AppState.currentState !== "active") return;
 
     // Discord loads this for its own banner
     const [utils] = valenced.discord.utils.modules.finders.lookupModuleWithImportedPath(NOTIFICATION_UTILS);
-    // The chat that is open in the main window isn't visible behind a bubble
-    const includesOpenChat = activeChannel != null || utils.shouldIncludeSelectedChannel();
+    const includesOpenChat = !callNative("is-app-visible") || utils.shouldIncludeSelectedChannel();
     if (!utils.shouldNotify(message, channelId, includesOpenChat)) return;
 
     const { ChannelStore, UserStore } = valenced.discord.flux.Stores;
@@ -261,8 +270,9 @@ function receiveMessage(message: any) {
 }
 
 function markAsRead(channelId: string) {
-    if (!isDM(channelId) || valenced.discord.flux.Stores.ReadStateStore.hasUnread(channelId)) return;
-    return valenced.modules.native.callNativeMethod("privatecord.dm-bubbles.mark-as-read", [channelId]);
+    const { ReadStateStore } = valenced.discord.flux.Stores;
+    if (!isDM(channelId) || ReadStateStore.hasUnread(channelId)) return;
+    return valenced.modules.native.callNativeMethod("privatecord.dm-bubbles.mark-as-read", [channelId, ReadStateStore.ackMessageId(channelId) ?? "0"]);
 }
 
 function openBubble(channelId: string) {
@@ -291,15 +301,20 @@ export default plugin<Settings>({
         const { registerJSMethod } = valenced.modules.native;
         const { instead } = valenced.patcher;
 
-        registerJSMethod("privatecord.dm-bubbles.active-changed", setActiveChannel);
+        registerJSMethod("privatecord.dm-bubbles.windows-changed", updateWindows);
         registerJSMethod("privatecord.dm-bubbles.keyboard-changed", setSystemKeyboardHeight);
-        setActiveChannel(callNative("get-active"));
+        updateWindows();
 
         for (const path of Object.values(MODULES)) {
             cleanup(onModule(path, (_, id) => {
                 if (jsonStorage.cache?.moduleIds[path] !== id) jsonStorage.set({ moduleIds: { [path]: id } });
             }));
         }
+
+        // Discord marks the chat that is open in its main window as read, also while only a bubble is visible
+        cleanup(onModule("modules/panels/isChannelFocused.native.tsx", exports => {
+            cleanup(instead(exports, "isChannelFocusedForReadStateAck", (args, original) => original(...args) && callNative("is-app-visible")));
+        }));
 
         const BubbleContent = ({ channelId }: { channelId: string; }) => {
             const settings = jsonStorage.use();

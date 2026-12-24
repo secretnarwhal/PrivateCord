@@ -45,7 +45,7 @@ val dmBubbles = plugin {
             val windows = BubbleWindows(
                 context as Application,
                 windowRegistry,
-                onActiveChange = { callJS("active-changed", it) },
+                onChange = { callJS("windows-changed", null) },
                 onKeyboardChange = { callJS("keyboard-changed", it) },
             )
             val notifications = BubbleNotifications(context)
@@ -58,6 +58,8 @@ val dmBubbles = plugin {
                 isJSReady = true
                 windows.activeChannel
             }
+            registerNativeMethod("privatecord.dm-bubbles.get-focused") { windows.focusedChannel }
+            registerNativeMethod("privatecord.dm-bubbles.is-app-visible") { windows.isAppVisible }
             registerNativeMethod("privatecord.dm-bubbles.was-touched") { windows.wasTouched() }
             registerNativeMethod("privatecord.dm-bubbles.are-allowed") { notifications.areAllowed() }
             registerNativeMethod("privatecord.dm-bubbles.open-settings") { notifications.openSettings() }
@@ -68,7 +70,9 @@ val dmBubbles = plugin {
             registerNativeAsyncMethod("privatecord.dm-bubbles.receive") { (channelId, name, avatarUrl, messageId, text) ->
                 notifications.receive(channelId as String, name as String, avatarUrl as String, (messageId as String).toLong(), text as String)
             }
-            registerNativeAsyncMethod("privatecord.dm-bubbles.mark-as-read") { (channelId) -> notifications.markAsRead(channelId as String) }
+            registerNativeAsyncMethod("privatecord.dm-bubbles.mark-as-read") { (channelId, messageId) ->
+                notifications.markAsRead(channelId as String, (messageId as String).toLong())
+            }
         }
     }
 

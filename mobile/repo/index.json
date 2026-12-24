@@ -33,13 +33,13 @@
             "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
             "icon": "ChatIcon",
             "channels": {
-                "latest": "1.1.0"
+                "latest": "1.1.1"
             },
             "versions": {
-                "1.1.0": {
-                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.dm-bubbles@1.1.0.zip",
-                    "sha256": "70d896138e84c026b42b3d9e635714b6321f93a7c67ba4f6e706d28ff43def19",
-                    "size": 29845,
+                "1.1.1": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.dm-bubbles@1.1.1.zip",
+                    "sha256": "6af80f9d51025b158bde90f63f8234b8c676b8f5752d344aa19447cd10bde570",
+                    "size": 30686,
                     "dependencies": {
                         "valenced.api": {
                             "version": ">=1 <2"
