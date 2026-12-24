@@ -50,11 +50,13 @@ const windowStore = {
 };
 /** The space below the chat of a bubble, an animated value */
 let KeyboardSpace: React.Context<unknown>;
-let useStyles: (() => { header: object; chat: object; }) | undefined;
+let useStyles: (() => { header: object; chat: object; notLoaded: object; }) | undefined;
 
 const callNative = (name: string, ...args: unknown[]) =>
     valenced.modules.native.callNativeMethodSync(`privatecord.dm-bubbles.${name}`, args);
 const openApp = (path?: string) => callNative("open-app", path ?? null);
+/** Discord also navigates by itself, mostly when it starts. That shouldn't open the app behind the bubble */
+const isLeaving = () => activeChannel != null && callNative("was-touched");
 const openChat = (channelId: string) => openApp(`/channels/${DM_GUILD}/${channelId}`);
 
 function setActiveChannel(channelId: string | null) {
@@ -124,7 +126,8 @@ function getStyles() {
             borderBottomWidth: 1,
             borderBottomColor: colors.STANDALONE_CHANNEL_HEADER_BORDER
         },
-        chat: { flex: 1 }
+        chat: { flex: 1 },
+        notLoaded: { flex: 1, justifyContent: "center", gap: 16, padding: 32 }
     });
     return useStyles!();
 }
@@ -206,16 +209,23 @@ function Chat({ channelId, isActive, modules }: { channelId: string; isActive: b
     );
 }
 
+function NotLoaded({ channelId }: { channelId: string; }) {
+    const { View } = valenced.react.ReactNative;
+    const { Button, Text } = valenced.discord.design.Design;
+    return (
+        <View style={getStyles().notLoaded}>
+            <Text variant="text-md/medium" style={{ textAlign: "center" }}>Discord was updated. Open this chat in the app once, then it works here again.</Text>
+            <Button text="Open in Discord" onPress={() => openChat(channelId)} />
+        </View>
+    );
+}
+
 function Bubble({ channelId, moduleIds }: { channelId: string; moduleIds: Settings["moduleIds"]; }) {
-    const { React } = valenced.react;
     const isActive = useIsActive(channelId);
-    const modules = React.useMemo(() => loadModules(moduleIds), [isActive]);
-
-    React.useEffect(() => {
-        if (isActive && !modules) openChat(channelId);
-    }, [isActive, modules]);
-
-    return modules && <Chat channelId={channelId} isActive={isActive} modules={modules} />;
+    const modules = valenced.react.React.useMemo(() => loadModules(moduleIds), [isActive]);
+    return modules
+        ? <Chat channelId={channelId} isActive={isActive} modules={modules} />
+        : <NotLoaded channelId={channelId} />;
 }
 
 function openBubble(channelId: string) {
@@ -305,7 +315,7 @@ export default plugin<Settings>({
 
         const openAppAfter = (object: any, name: string) => cleanup(instead(object, name, function (args, original) {
             const result = original.apply(this, args);
-            if (activeChannel) openApp();
+            if (isLeaving()) openApp();
             return result;
         }));
         cleanup(
@@ -319,10 +329,10 @@ export default plugin<Settings>({
                 instead(exports, "navigateToChannelDetails", (args, original) => activeChannel ? openChat(activeChannel) : original(...args))
             )),
             onModule("modules/routing/router_utils.tsx", exports => cleanup(
-                instead(exports, "transitionTo", (args, original) => activeChannel ? openApp(args[0]) : original(...args)),
+                instead(exports, "transitionTo", (args, original) => isLeaving() ? openApp(args[0]) : original(...args)),
                 instead(exports, "transitionToGuild", (args, original) => {
                     const [guildId, channelId, messageId] = args;
-                    if (!activeChannel) return original(...args);
+                    if (!isLeaving()) return original(...args);
                     openApp(`/${["channels", guildId, channelId, messageId].filter(Boolean).join("/")}`);
                 })
             ))

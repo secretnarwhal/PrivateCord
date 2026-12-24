@@ -58,6 +58,7 @@ val dmBubbles = plugin {
                 isJSReady = true
                 windows.activeChannel
             }
+            registerNativeMethod("privatecord.dm-bubbles.was-touched") { windows.wasTouched() }
             registerNativeMethod("privatecord.dm-bubbles.are-allowed") { notifications.areAllowed() }
             registerNativeMethod("privatecord.dm-bubbles.open-settings") { notifications.openSettings() }
             registerNativeMethod("privatecord.dm-bubbles.open-app") { (path) -> windows.openApp(path as String?) }

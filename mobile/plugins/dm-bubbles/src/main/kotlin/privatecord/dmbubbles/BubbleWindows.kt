@@ -17,7 +17,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.WindowInsets
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
@@ -31,6 +35,9 @@ private const val DECLARED_ACTIVITY = "com.discord.notifications.renderer.Incomi
 
 /** Has to match `BUBBLE_TEXT` in JS */
 private const val BUBBLE_TEXT = "privatecord.dm-bubble"
+
+/** Discord can have to load something after a tap, before it opens it */
+private const val TAP_EFFECT_MS = 5000
 
 private val Activity.bubbleChannel
     get() = intent?.takeIf { it.action == ACTION_BUBBLE }?.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
@@ -74,7 +81,15 @@ internal class BubbleWindows(
             updateKeyboardHeight()
         }
 
-    private var resumedMain: Activity? = null
+    private val resumed = mutableSetOf<Activity>()
+
+    /** The window that React Native uses as the current one, which is the one that was resumed last */
+    private var current: Activity? = null
+
+    @Volatile
+    private var lastTouch = -TAP_EFFECT_MS.toLong()
+
+    private val handler = Handler(Looper.getMainLooper())
 
     /** Discord measures "the" share window, which is the one that was created last */
     private var shareWindow: Field? = null
@@ -93,17 +108,31 @@ internal class BubbleWindows(
         }
     }
 
+    private val touchHooks = XposedBridge.hookAllMethods(Activity::class.java, "dispatchTouchEvent", object : XC_MethodHook() {
+        override fun beforeHookedMethod(param: MethodHookParam) {
+            if ((param.args[0] as MotionEvent).actionMasked != MotionEvent.ACTION_DOWN) return
+            val activity = param.thisObject as Activity
+            // The window can get the touch before it gets the focus
+            setActive(activity)
+            if (activity === activeBubble) lastTouch = SystemClock.uptimeMillis()
+        }
+    })
+
     init {
         XposedHelpers.setObjectField(activityThread, "mInstrumentation", instrumentation)
         app.registerActivityLifecycleCallbacks(this)
     }
 
     fun stop() {
+        touchHooks.forEach { it.unhook() }
         app.unregisterActivityLifecycleCallbacks(this)
         if (XposedHelpers.getObjectField(activityThread, "mInstrumentation") === instrumentation) {
             XposedHelpers.setObjectField(activityThread, "mInstrumentation", original)
         }
     }
+
+    /** Whether what happens now can be the effect of a tap in a bubble. Discord also opens things by itself, mostly when it starts */
+    fun wasTouched() = SystemClock.uptimeMillis() - lastTouch < TAP_EFFECT_MS
 
     /** Without a path this opens what the main window shows already */
     fun openApp(path: String?) {
@@ -117,6 +146,8 @@ internal class BubbleWindows(
         activeBubble = activity.takeIf { channelId != null }
         if (channelId != null) shareWindow?.set(null, WeakReference(activity))
         activeChannel = channelId
+        // Discord watches for drags, which cancel a long press, in the current window only
+        if (activity !== current && activity in resumed) original.callActivityOnResume(activity)
     }
 
     private fun updateKeyboardHeight() {
@@ -144,19 +175,26 @@ internal class BubbleWindows(
     }
 
     override fun onActivityResumed(activity: Activity) {
-        if (activity.javaClass.name == MAIN_ACTIVITY) resumedMain = activity
-        setActive(activity)
+        resumed += activity
+        current = activity
+
+        val usedBubble = activeBubble?.takeIf { it !== activity && it.hasWindowFocus() }
+        if (usedBubble == null) return setActive(activity)
+        // The main window can also resume below a bubble that stays in use
+        handler.post {
+            if (activeBubble === usedBubble) setActive(usedBubble)
+        }
     }
 
     override fun onActivityPaused(activity: Activity) {
-        if (activity === resumedMain) resumedMain = null
+        resumed -= activity
         if (activity !== activeBubble) return
         activeBubble = null
         activeChannel = null
 
         // React Native would go on with the bubble's window as the current one
-        Handler(Looper.getMainLooper()).post {
-            if (activeBubble == null) resumedMain?.let(original::callActivityOnResume)
+        handler.post {
+            if (activeBubble == null) resumed.find { it.javaClass.name == MAIN_ACTIVITY }?.let(::setActive)
         }
     }
 
