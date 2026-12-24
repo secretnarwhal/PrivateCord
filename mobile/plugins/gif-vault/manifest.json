@@ -2,10 +2,10 @@
     "format": 1,
     "id": "privatecord.gif-vault",
     "name": "GifVault",
-    "description": "Turns your favorite GIFs into a file explorer, with folders in folders, names, tags, search and sorting. Can take over your folders from PrivateCord on desktop.",
+    "description": "Turns your favorite GIFs into a file explorer, with folders in folders, names, tags, search and sorting. Syncs with GifVault on desktop through Vencord's cloud.",
     "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
     "icon": "FolderIcon",
-    "version": "1.0.2",
+    "version": "1.1.0",
     "dependencies": {
         "valenced.api": { "version": ">=1 <2" },
         "discord": { "version": "*" }

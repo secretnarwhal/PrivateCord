@@ -125,17 +125,17 @@
         },
         "privatecord.gif-vault": {
             "name": "GifVault",
-            "description": "Turns your favorite GIFs into a file explorer, with folders in folders, names, tags, search and sorting. Can take over your folders from PrivateCord on desktop.",
+            "description": "Turns your favorite GIFs into a file explorer, with folders in folders, names, tags, search and sorting. Syncs with GifVault on desktop through Vencord's cloud.",
             "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
             "icon": "FolderIcon",
             "channels": {
-                "latest": "1.0.2"
+                "latest": "1.1.0"
             },
             "versions": {
-                "1.0.2": {
-                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.gif-vault@1.0.2.zip",
-                    "sha256": "8d1191eb71c244939a8158145b3b97a4753b7bfae9cd992f79af74b1d72cfb8f",
-                    "size": 7046,
+                "1.1.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.gif-vault@1.1.0.zip",
+                    "sha256": "a232d349644806c8f7cc55cba3755a786a090516838342135dc55f79d479f92b",
+                    "size": 15193,
                     "dependencies": {
                         "valenced.api": {
                             "version": ">=1 <2"

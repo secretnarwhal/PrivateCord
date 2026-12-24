@@ -14,7 +14,7 @@ Turns your favorite GIFs into a file explorer. Fully replaces the Favorites sect
 - **Resizable popout window** — the ↗ toolbar button opens a movable, resizable floating explorer that works even with the picker closed. Position and size are remembered.
 - **Quick actions** — hover a GIF for send / copy link / unfavorite; right-click GIFs, folders or the background for everything else (rename, folder colors, move-to, delete…).
 
-Folder structure, names and tags are stored locally (DataStore). Which GIFs are favorited stays in your Discord account, so unstarring in GifVault = unstarring in Discord.
+Folder structure, names and tags are stored in the plugin's settings. With Vencord's Settings Sync they sync through the cloud, also with GifVault on your phone (see [mobile](../../../mobile/README.md)). If two devices changed them, the newest change of each folder and GIF wins. Which GIFs are favorited stays in your Discord account, so unstarring in GifVault = unstarring in Discord.
 
 ## Interop
 

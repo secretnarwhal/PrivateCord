@@ -33,11 +33,12 @@ A bubble only has its own chat. Whatever leaves that chat opens in the full app,
 
 ## Your GifVault from desktop
 
-1. On desktop, open GifVault's settings, press Copy vault and send it to yourself. Discord makes a long vault a file
-2. On your phone, copy that message, or the link to its file
-3. Open GifVault's settings and press Paste vault
+1. On desktop, open Vencord's Cloud settings and turn on Cloud Integrations and Settings Sync
+2. On your phone, open GifVault's settings and turn on Sync with Vencord's cloud
 
-Later changes aren't synced. Copy it again to add them.
+Your phone then syncs when you open your favorites and after you change something. Desktop does when you open your favorites, and uploads a minute after a change. If both changed the same folder or GIF, the newest change wins. Only GifVault's part of your settings is used and changed.
+
+Without the cloud, press Copy vault in GifVault's settings on desktop and send it to yourself. Copy that message on your phone, or the link to its file, and press Paste vault there.
 
 ## What EncryptDMs can't do yet
 

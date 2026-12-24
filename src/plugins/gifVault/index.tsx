@@ -6,6 +6,7 @@
 
 import "./styles.css";
 
+import { beforeCloudUpload } from "@api/SettingsSync/cloudSync";
 import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Heading } from "@components/Heading";
@@ -19,7 +20,7 @@ import { Explorer, ExplorerToolbar } from "./components/Explorer";
 import { PopoutHost } from "./components/Popout";
 import { settings } from "./settings";
 import { cl } from "./utils";
-import { FavGif, pickerExplorer, preloadVault, setPopoutOpen, togglePopout } from "./vault";
+import { FavGif, pickerExplorer, preloadVault, pullVault, setPopoutOpen, togglePopout } from "./vault";
 
 interface PickerInstance {
     state?: { resultType?: string; };
@@ -29,6 +30,7 @@ interface PickerInstance {
 
 let popoutContainer: HTMLDivElement | null = null;
 let popoutRoot: ReturnType<typeof createRoot> | null = null;
+let pullBeforeUpload: () => Promise<void>;
 
 export default definePlugin({
     name: "GifVault",
@@ -54,8 +56,9 @@ export default definePlugin({
             </Paragraph>
             <Heading className={Margins.top16}>GifVault on your phone</Heading>
             <Paragraph className={Margins.bottom8}>
-                To take your folders, names and tags with you, copy your vault and send it to yourself.
-                On your phone, copy that message, or the link to its file, and press Paste vault in GifVault's settings.
+                Your folders, names and tags sync with your phone if you turn on Settings Sync in Vencord's Cloud settings,
+                and sync in GifVault's settings on your phone. To take them with you without the cloud, copy your vault,
+                send it to yourself, and press Paste vault on your phone after copying that message, or the link to its file.
             </Paragraph>
             <Button
                 size="small"
@@ -115,7 +118,9 @@ export default definePlugin({
     },
 
     start() {
-        preloadVault();
+        const loaded = preloadVault();
+        pullBeforeUpload = () => loaded.then(pullVault);
+        beforeCloudUpload.add(pullBeforeUpload);
 
         popoutContainer = document.createElement("div");
         popoutContainer.id = "vc-gifvault-popout-root";
@@ -129,6 +134,7 @@ export default definePlugin({
     },
 
     stop() {
+        beforeCloudUpload.delete(pullBeforeUpload);
         setPopoutOpen(false);
         popoutRoot?.unmount();
         popoutRoot = null;

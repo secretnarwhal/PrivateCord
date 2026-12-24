@@ -5,6 +5,7 @@
  */
 
 import { closeSheets, openAlert, openSheet } from "../../shared/sheets";
+import type { Cloud } from "./cloud";
 import {
     createFolder, deleteFolder, Folder, FolderId, getGifFolder, getGifName, getPath, getSubtree, Gif,
     moveFolder, Sort, SORT_LABELS, updateFolder, updateGif, Vault
@@ -12,10 +13,14 @@ import {
 
 export interface Settings extends Vault {
     sort: Sort;
+    /** Set while sync is on */
+    cloud?: Cloud;
 }
 
 export interface Store {
     get(): Settings;
+    set(changes: Partial<Settings>): void;
+    /** For changes by the user, which get synced */
     update(changes: Partial<Settings>): void;
 }
 
@@ -211,7 +216,7 @@ export function openSort(store: Store) {
             defaultValue={store.get().sort}
             onChange={(sort: Sort) => {
                 closeSheets();
-                store.update({ sort });
+                store.set({ sort });
             }}
         >
             {Object.entries(SORT_LABELS).map(([value, label]) => <TableRadioRow key={value} value={value} label={label} />)}

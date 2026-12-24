@@ -5,26 +5,44 @@
  */
 
 import { onModule, showToast } from "../../shared/discord";
+import { connect, openConnect, sync } from "./cloud";
 import { VaultPicker } from "./picker";
 import { GifRows, Settings, Store } from "./sheets";
-import { mergeVaults } from "./vault";
+import { pasteVault } from "./vault";
 
 const defaultSettings: Settings = { folders: [], gifs: {}, sort: "recent" };
 
 // A long copied vault becomes a file when it is sent to the phone in a message
 const FILE_URL = /^https:\/\/cdn\.discordapp\.com\/attachments\/\S+$/;
 
+const SYNC_DELAY = 3000;
+let syncTimer: ReturnType<typeof setTimeout>;
+
+const syncQuietly = (store: Store) => sync(store).catch(() => { });
+
+function createStore(jsonStorage: PluginApi<Settings>["jsonStorage"]): Store {
+    const store: Store = {
+        get: () => jsonStorage.cache!,
+        set: changes => jsonStorage.set({ ...jsonStorage.cache!, ...changes }, true),
+        update(changes) {
+            const { cloud } = store.get();
+            store.set({ ...changes, cloud: cloud && { ...cloud, version: undefined } });
+            clearTimeout(syncTimer);
+            syncTimer = setTimeout(() => syncQuietly(store), SYNC_DELAY);
+        }
+    };
+    return store;
+}
+
 export default plugin<Settings>({
     jsonStorage: { load: true, default: defaultSettings },
 
     start({ cleanup, jsonStorage }) {
-        const store: Store = {
-            get: () => jsonStorage.cache!,
-            update: changes => jsonStorage.set({ ...jsonStorage.cache!, ...changes }, true)
-        };
+        const store = createStore(jsonStorage);
 
         const Picker = ({ original }: { original: React.ReactElement<any>; }) => {
             const vault = jsonStorage.use();
+            valenced.react.React.useEffect(() => { if (jsonStorage.cache) syncQuietly(store); }, []);
             const [header, list] = original.props.children;
             // Without favorites this isn't a list
             if (!vault || !list.props.resultItems) return original.props.children;
@@ -32,6 +50,7 @@ export default plugin<Settings>({
         };
 
         cleanup(
+            () => clearTimeout(syncTimer),
             onModule("modules/gif_picker/native/GIFPicker.tsx", ({ default: GIFPicker }) => {
                 cleanup(valenced.patcher.instead(GIFPicker, "type", (args, original) => {
                     const picker = original(...args);
@@ -52,20 +71,36 @@ export default plugin<Settings>({
 
     SettingsComponent({ api: { jsonStorage } }) {
         const { Page } = valenced.components;
-        const { Button, TableRow, TableRowGroup } = valenced.discord.design.Design;
+        const { Button, TableRow, TableRowGroup, TableSwitchRow } = valenced.discord.design.Design;
         const { Clipboard } = valenced.externals.ReactNativeClipboard;
-        const { folders, gifs } = jsonStorage.use() ?? defaultSettings;
+        const { folders, gifs, deletedFolders, cloud } = jsonStorage.use() ?? defaultSettings;
+        const store = createStore(jsonStorage);
+
+        const syncNow = () => sync(store)
+            .then(() => showToast(`Synced, your vault has ${store.get().folders.length} folders`))
+            .catch(error => showToast(error.message));
+
+        const toggleSync = (isOn: boolean) => {
+            if (!isOn) return store.set({ cloud: undefined });
+            openConnect(() => connect()
+                .then(cloud => {
+                    store.set({ cloud });
+                    return syncNow();
+                })
+                .catch(error => showToast(`Couldn't connect to the cloud: ${error.message}`))
+            );
+        };
 
         const copy = () => {
-            Clipboard.setString(JSON.stringify({ version: 1, folders, gifs }));
+            Clipboard.setString(JSON.stringify({ version: 1, folders, gifs, deletedFolders }));
             showToast("Copied your vault");
         };
 
         const paste = () => Clipboard.getString()
             .then(text => FILE_URL.test(text.trim()) ? fetch(text.trim()).then(response => response.text()) : text)
             .then(json => {
-                const vault = mergeVaults(jsonStorage.cache!, json);
-                jsonStorage.set({ ...jsonStorage.cache!, ...vault }, true);
+                const vault = pasteVault(store.get(), json);
+                store.update(vault);
                 showToast(`Your vault has ${vault.folders.length} folders now`);
             })
             .catch(() => showToast("Copy a vault first, or the link to the file with it"));
@@ -77,8 +112,15 @@ export default plugin<Settings>({
                         label={`${folders.length} folders`}
                         subLabel="Open Favorites in the GIF picker to see them. Hold a GIF or a folder for more"
                     />
+                    <TableSwitchRow
+                        label="Sync with Vencord's cloud"
+                        subLabel="Keeps your folders, names and tags the same as on desktop, where Settings Sync has to be on"
+                        value={!!cloud}
+                        onValueChange={toggleSync}
+                    />
                 </TableRowGroup>
-                <Button text="Paste vault" onPress={paste} />
+                {cloud && <Button text="Sync now" onPress={syncNow} />}
+                <Button text="Paste vault" variant={cloud ? "secondary" : "primary"} onPress={paste} />
                 <Button text="Copy vault" variant="secondary" onPress={copy} />
             </Page>
         );

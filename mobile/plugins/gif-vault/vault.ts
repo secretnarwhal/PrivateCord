@@ -4,28 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-// Folders and names are saved in the same format as on desktop. These functions return a changed copy instead of changing the vault
+import { getUpdateTime, GifMeta, mergeVaults, Vault, VaultFolder as Folder } from "../../../src/plugins/gifVault/merge";
 
-export interface Folder {
-    id: string;
-    name: string;
-    color: string | null;
-    /** null if it isn't in another folder */
-    parentId: string | null;
-    createdAt: number;
-}
+export type { Folder, Vault };
 
-export interface GifMeta {
-    folderId?: string | null;
-    title?: string;
-    tags?: string[];
-}
-
-export interface Vault {
-    folders: Folder[];
-    /** By the URL of the GIF */
-    gifs: Record<string, GifMeta>;
-}
+// The vault has the same format as on desktop. These functions return a changed copy instead of changing it
 
 /** A favorite, as Discord's GIF picker has it */
 export interface Gif {
@@ -75,7 +58,7 @@ function getUniqueName(vault: Vault, name: string, parentId: FolderId) {
     return unique;
 }
 
-export function createFolder(vault: Vault, name: string, parentId: FolderId): Vault & { created: Folder; } {
+export function createFolder(vault: Vault, name: string, parentId: FolderId): Pick<Vault, "folders" | "gifs"> & { created: Folder; } {
     const created: Folder = {
         id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
         name: getUniqueName(vault, name, parentId),
@@ -87,7 +70,7 @@ export function createFolder(vault: Vault, name: string, parentId: FolderId): Va
 }
 
 export const updateFolder = (vault: Vault, id: string, changes: Partial<Folder>): Vault => ({
-    folders: vault.folders.map(folder => folder.id === id ? { ...folder, ...changes } : folder),
+    folders: vault.folders.map(folder => folder.id === id ? { ...folder, ...changes, updatedAt: getUpdateTime(folder) } : folder),
     gifs: vault.gifs
 });
 
@@ -95,30 +78,26 @@ export const moveFolder = (vault: Vault, { id, name }: Folder, parentId: FolderI
     updateFolder(vault, id, { parentId, name: getUniqueName(vault, name, parentId) });
 
 /** What was in the folder moves up into its parent */
-export const deleteFolder = (vault: Vault, { id, parentId }: Folder): Vault => ({
+export const deleteFolder = (vault: Vault, { id, parentId, updatedAt }: Folder): Vault => ({
     folders: vault.folders
         .filter(folder => folder.id !== id)
-        .map(folder => folder.parentId === id ? { ...folder, parentId } : folder),
+        .map(folder => folder.parentId === id ? { ...folder, parentId, updatedAt: getUpdateTime(folder) } : folder),
     gifs: Object.fromEntries(Object.entries(vault.gifs).map(([url, meta]) =>
-        [url, meta.folderId === id ? { ...meta, folderId: parentId } : meta]
-    ))
+        [url, meta.folderId === id ? { ...meta, folderId: parentId, updatedAt: getUpdateTime(meta) } : meta]
+    )),
+    deletedFolders: { ...vault.deletedFolders, [id]: getUpdateTime({ updatedAt }) }
 });
 
 export const updateGif = (vault: Vault, url: string, changes: GifMeta): Vault => ({
     folders: vault.folders,
-    gifs: { ...vault.gifs, [url]: { ...vault.gifs[url], ...changes } }
+    gifs: { ...vault.gifs, [url]: { ...vault.gifs[url], ...changes, updatedAt: getUpdateTime(vault.gifs[url]) } }
 });
 
 /** Adds a copied vault to this one. Throws if it isn't one */
-export function mergeVaults(vault: Vault, json: string): Vault {
-    const { folders, gifs } = JSON.parse(json);
+export function pasteVault(vault: Vault, json: string) {
+    const { folders, gifs, deletedFolders } = JSON.parse(json);
     if (!Array.isArray(folders) || !folders.every(({ id, name }) => id && name) || typeof gifs !== "object") throw new Error("Not a vault");
-
-    const added = new Set(folders.map(({ id }) => id));
-    return {
-        folders: [...vault.folders.filter(({ id }) => !added.has(id)), ...folders],
-        gifs: { ...vault.gifs, ...gifs }
-    };
+    return mergeVaults(vault, { folders, gifs, deletedFolders });
 }
 
 function decode(text: string) {

@@ -30,7 +30,11 @@ export function shouldCloudSync(direction: "push" | "pull") {
     return localDirection === direction || localDirection === "both";
 }
 
+/** These run before settings are uploaded. Plugins can use them to keep what other devices have uploaded in the meantime */
+export const beforeCloudUpload = new Set<() => Promise<unknown>>();
+
 export async function putCloudSettings(manual?: boolean) {
+    await Promise.all(Array.from(beforeCloudUpload, callback => callback()));
     const settings = await exportSettings({ minify: true });
 
     if (!await checkCloudUrlCsp()) return;
@@ -171,6 +175,30 @@ export async function getCloudSettings(shouldNotify = true, force = false) {
 
         return false;
     }
+}
+
+let lastReadVersion = "";
+
+/**
+ * Reads the settings in the cloud without applying them.
+ * @returns undefined if this device doesn't download settings, or if they haven't changed since the last call
+ */
+export async function readCloudSettings(): Promise<typeof PlainSettings | undefined> {
+    const { authenticated, settingsSync } = Settings.cloud;
+    if (!authenticated || !settingsSync || !shouldCloudSync("pull") || !await checkCloudUrlCsp()) return;
+
+    const res = await fetch(new URL("/v1/settings", getCloudUrl()), {
+        headers: {
+            Authorization: await getCloudAuth(),
+            Accept: "application/octet-stream",
+            "If-None-Match": lastReadVersion
+        }
+    });
+    if (!res.ok) return;
+
+    const data = await res.arrayBuffer();
+    lastReadVersion = res.headers.get("etag")!;
+    return JSON.parse(new TextDecoder().decode(inflateSync(new Uint8Array(data)))).settings;
 }
 
 export async function deleteCloudSettings() {

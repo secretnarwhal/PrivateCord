@@ -5,10 +5,14 @@
  */
 
 import { get as dsGet, set as dsSet } from "@api/DataStore";
+import { readCloudSettings } from "@api/SettingsSync/cloudSync";
 import { Logger } from "@utils/Logger";
 import { showToast, useEffect, useMemo, UserSettingsActionCreators, UserSettingsProtoStore, useState, useStateFromStores } from "@webpack/common";
 
+import { getUpdateTime, GifMeta, mergeVaults, Vault, VaultFolder } from "./merge";
 import { settings } from "./settings";
+
+export type { GifMeta, VaultFolder } from "./merge";
 
 const logger = new Logger("GifVault");
 
@@ -16,25 +20,6 @@ const VAULT_KEY = "GifVault_vault";
 const GEOMETRY_KEY = "GifVault_popoutGeometry";
 
 // #region Types
-
-export interface VaultFolder {
-    id: string;
-    name: string;
-    /** null = default accent color */
-    color: string | null;
-    /** null = lives at the root */
-    parentId: string | null;
-    createdAt: number;
-}
-
-export interface GifMeta {
-    /** null/undefined = root */
-    folderId?: string | null;
-    /** custom display name, searchable */
-    title?: string;
-    /** custom tags, searchable */
-    tags?: string[];
-}
 
 /** A favorited gif, straight out of Discord's frecency user settings proto */
 export interface FavGif {
@@ -55,18 +40,15 @@ export interface PopoutGeometry {
     h: number;
 }
 
-interface VaultData {
+interface VaultData extends Required<Vault> {
     version: 1;
-    folders: VaultFolder[];
-    gifs: Record<string, GifMeta>;
 }
 
 // #endregion
 
 // #region Vault storage (folders + gif metadata)
 
-let data: VaultData = { version: 1, folders: [], gifs: {} };
-let vaultLoaded = false;
+let data: VaultData = { version: 1, folders: [], gifs: {}, deletedFolders: {} };
 let version = 0;
 const listeners = new Set<() => void>();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -76,15 +58,29 @@ function emit() {
     for (const l of listeners) l();
 }
 
+/** Adds the changes of another copy of the vault. Emits if there are any */
+function merge(vault: Vault) {
+    const merged: VaultData = { version: 1, ...mergeVaults(data, vault) };
+    if (JSON.stringify(merged) === JSON.stringify(data)) return;
+    data = merged;
+    emit();
+}
+
+function save() {
+    clearTimeout(saveTimer);
+    try {
+        // Cloud sync can have replaced the settings since they were loaded
+        if (settings.store.syncedVaultData) merge(JSON.parse(settings.store.syncedVaultData));
+        const json = JSON.stringify(data);
+        if (settings.store.syncedVaultData !== json) settings.store.syncedVaultData = json;
+    } catch (e) {
+        logger.error("Failed to save vault to settings", e);
+    }
+}
+
 function persist() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-        try {
-            settings.store.syncedVaultData = JSON.stringify(data);
-        } catch (e) {
-            logger.error("Failed to save vault to settings", e);
-        }
-    }, 400);
+    saveTimer = setTimeout(save, 400);
 }
 
 function mutated() {
@@ -95,14 +91,11 @@ function mutated() {
 export async function preloadVault() {
     try {
         if (settings.store.syncedVaultData) {
-            const stored = JSON.parse(settings.store.syncedVaultData) as VaultData;
-            if (stored?.folders) {
-                data = { version: 1, folders: stored.folders, gifs: stored.gifs ?? {} };
-            }
+            merge(JSON.parse(settings.store.syncedVaultData));
         } else {
             const stored = await dsGet<VaultData>(VAULT_KEY);
             if (stored?.folders) {
-                data = { version: 1, folders: stored.folders, gifs: stored.gifs ?? {} };
+                merge({ folders: stored.folders, gifs: stored.gifs ?? {} });
                 persist();
             }
         }
@@ -110,8 +103,18 @@ export async function preloadVault() {
     } catch (e) {
         logger.error("Failed to load vault", e);
     }
-    vaultLoaded = true;
-    emit();
+}
+
+/** Adds what other devices, like the phone, have changed in the cloud */
+export async function pullVault() {
+    try {
+        const cloud = await readCloudSettings();
+        const json = cloud?.plugins?.GifVault?.syncedVaultData;
+        if (json) merge(JSON.parse(json));
+    } catch (e) {
+        logger.error("Failed to load vault from the cloud", e);
+    }
+    save();
 }
 
 /** Re-renders the caller whenever folders or gif metadata change. Returns a change counter. */
@@ -209,6 +212,7 @@ export function renameFolder(id: string, name: string) {
     const trimmed = name.trim();
     if (!folder || !trimmed || folder.name === trimmed) return;
     folder.name = trimmed;
+    folder.updatedAt = getUpdateTime(folder);
     mutated();
 }
 
@@ -216,6 +220,7 @@ export function setFolderColor(id: string, color: string | null) {
     const folder = getFolder(id);
     if (!folder) return;
     folder.color = color;
+    folder.updatedAt = getUpdateTime(folder);
     mutated();
 }
 
@@ -231,6 +236,7 @@ export function moveFolder(id: string, newParentId: string | null): boolean {
     }
     folder.parentId = newParentId;
     folder.name = uniqueFolderName(folder.name, newParentId);
+    folder.updatedAt = getUpdateTime(folder);
     mutated();
     return true;
 }
@@ -241,46 +247,30 @@ export function deleteFolder(id: string) {
     if (!folder) return;
     const { parentId } = folder;
     for (const f of data.folders) {
-        if (f.parentId === id) f.parentId = parentId;
+        if (f.parentId !== id) continue;
+        f.parentId = parentId;
+        f.updatedAt = getUpdateTime(f);
     }
     for (const meta of Object.values(data.gifs)) {
-        if (meta.folderId === id) meta.folderId = parentId;
+        if (meta.folderId !== id) continue;
+        meta.folderId = parentId;
+        meta.updatedAt = getUpdateTime(meta);
     }
     data.folders = data.folders.filter(f => f.id !== id);
+    data.deletedFolders[id] = getUpdateTime(folder);
     mutated();
 }
 
 export function setGifFolder(url: string, folderId: string | null) {
-    const meta = data.gifs[url] ?? {};
-    meta.folderId = folderId ?? undefined;
-    if (folderId == null) delete meta.folderId;
-    if (Object.keys(meta).length === 0) delete data.gifs[url];
-    else data.gifs[url] = meta;
+    const meta = data.gifs[url];
+    data.gifs[url] = { ...meta, folderId, updatedAt: getUpdateTime(meta) };
     mutated();
 }
 
 export function setGifDetails(url: string, details: { title?: string; tags?: string[]; }) {
-    const meta = data.gifs[url] ?? {};
-    if (details.title) meta.title = details.title;
-    else delete meta.title;
-    if (details.tags?.length) meta.tags = details.tags;
-    else delete meta.tags;
-    if (Object.keys(meta).length === 0) delete data.gifs[url];
-    else data.gifs[url] = meta;
+    const meta = data.gifs[url];
+    data.gifs[url] = { ...meta, title: details.title, tags: details.tags, updatedAt: getUpdateTime(meta) };
     mutated();
-}
-
-/** Drop metadata for gifs that are no longer favorited */
-export function pruneVault(existingUrls: Set<string>) {
-    if (!vaultLoaded || existingUrls.size === 0) return;
-    let changed = false;
-    for (const url of Object.keys(data.gifs)) {
-        if (!existingUrls.has(url)) {
-            delete data.gifs[url];
-            changed = true;
-        }
-    }
-    if (changed) mutated();
 }
 
 // #endregion
