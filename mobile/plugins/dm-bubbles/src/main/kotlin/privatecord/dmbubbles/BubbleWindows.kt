@@ -33,8 +33,12 @@ private const val ACTION_BUBBLE = "privatecord.intent.action.BUBBLE"
 private const val MAIN_ACTIVITY = "com.discord.main.MainActivity"
 private const val SHARE_ACTIVITY = "com.discord.share.ShareActivity"
 
-/** Android has to be able to open several of the bubbles' activity, Discord's share window only exists once */
-private const val DECLARED_ACTIVITY = "com.discord.notifications.renderer.IncomingCallActivity"
+/**
+ * Android has to be able to open several of the bubbles' activity, Discord's share window only exists once.
+ * This can't be a `singleTop` one either, as the bubble in front would get the chat of the next one then. Its window
+ * would close itself and open that chat outside of the bubbles
+ */
+private const val DECLARED_ACTIVITY = "com.discord.samsung.SamsungConnectActivity"
 
 /** Has to match `BUBBLE_TEXT` in JS */
 private const val BUBBLE_TEXT = "privatecord.dm-bubble"
@@ -123,7 +127,7 @@ internal class BubbleWindows(
 
         override fun callActivityOnCreate(activity: Activity, state: Bundle?) {
             if (activity.bubbleChannel != null) {
-                activity.setTheme(app.packageManager.getActivityInfo(ComponentName(app, SHARE_ACTIVITY), 0).themeResource)
+                activity.window.setSoftInputMode(app.packageManager.getActivityInfo(ComponentName(app, SHARE_ACTIVITY), 0).softInputMode)
             }
             original.callActivityOnCreate(activity, state)
         }
