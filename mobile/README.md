@@ -12,6 +12,7 @@ PrivateCord's plugins for the real Discord app, on top of [Valenced](https://val
 | Translate      | Translates a message, or everything that you send or get, with Google Translate                                |
 | DM Bubbles     | Floating chat bubbles for direct messages, one per person. Needs Android 12 or newer                           |
 | More Reactions | A second row of your most used reactions when you hold a message                                               |
+| Voice Preview  | Listen to a voice message before you send or delete it                                                         |
 
 Valenced already has a silent typing plugin and a message logger.
 

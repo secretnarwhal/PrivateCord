@@ -198,6 +198,30 @@
                     }
                 }
             }
+        },
+        "privatecord.voice-preview": {
+            "name": "Voice Preview",
+            "description": "Listen to a voice message before you send or delete it, instead of sending it as soon as you let go.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "MicrophoneIcon",
+            "channels": {
+                "latest": "1.0.0"
+            },
+            "versions": {
+                "1.0.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.voice-preview@1.0.0.zip",
+                    "sha256": "acc6458eb0873112950988504a90233e6456c93e8bb6856068764fb34b48f510",
+                    "size": 8394,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
         }
     }
 }
