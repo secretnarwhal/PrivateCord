@@ -41,7 +41,7 @@ import { get as dsGet } from "./api/DataStore";
 import { NotificationData, showNotification } from "./api/Notifications";
 import { initPluginManager, PMLogger, startAllPlugins } from "./api/PluginManager";
 import { PlainSettings, Settings, SettingsStore } from "./api/Settings";
-import { areLocalSettingsDirty, getCloudSettings, getCloudSyncDirection, markLocalSettingsDirty, putCloudSettings, shouldCloudSync } from "./api/SettingsSync/cloudSync";
+import { areLocalSettingsDirty, autoPutCloudSettings, getCloudSettings, getCloudSyncDirection, markLocalSettingsDirty, putCloudSettings, shouldCloudSync } from "./api/SettingsSync/cloudSync";
 import { relaunch } from "./utils/native";
 import { checkForUpdates, update, UpdateLogger } from "./utils/updater";
 import { onceReady } from "./webpack";
@@ -69,6 +69,14 @@ async function syncSettings() {
         return;
     }
 
+    // Before syncing, so that changes that are made in the meantime get uploaded
+    const saveSettingsOnFrequentAction = debounce(autoPutCloudSettings, 60_000);
+
+    SettingsStore.addGlobalChangeListener(() => {
+        markLocalSettingsDirty();
+        saveSettingsOnFrequentAction();
+    });
+
     if (
         Settings.cloud.settingsSync && // if it's enabled
         Settings.cloud.authenticated && // if cloud integrations are enabled
@@ -89,17 +97,6 @@ async function syncSettings() {
             });
         }
     }
-
-    const saveSettingsOnFrequentAction = debounce(async () => {
-        if (Settings.cloud.settingsSync && Settings.cloud.authenticated && shouldCloudSync("push")) {
-            await putCloudSettings();
-        }
-    }, 60_000);
-
-    SettingsStore.addGlobalChangeListener(() => {
-        markLocalSettingsDirty();
-        saveSettingsOnFrequentAction();
-    });
 }
 
 let notifiedForUpdatesThisSession = false;

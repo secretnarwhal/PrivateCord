@@ -15,10 +15,10 @@ const defaultSettings: Settings = { folders: [], gifs: {}, sort: "recent" };
 // A long copied vault becomes a file when it is sent to the phone in a message
 const FILE_URL = /^https:\/\/cdn\.discordapp\.com\/attachments\/\S+$/;
 
-const SYNC_DELAY = 3000;
 let syncTimer: ReturnType<typeof setTimeout>;
 
-const syncQuietly = (store: Store) => sync(store).catch(() => { });
+/** Doesn't show errors. What couldn't be uploaded stays on the phone until the next sync */
+const syncQuietly = (store: Store) => store.get() && sync(store).catch(() => { });
 
 function createStore(jsonStorage: PluginApi<Settings>["jsonStorage"]): Store {
     const store: Store = {
@@ -27,8 +27,9 @@ function createStore(jsonStorage: PluginApi<Settings>["jsonStorage"]): Store {
         update(changes) {
             const { cloud } = store.get();
             store.set({ ...changes, cloud: cloud && { ...cloud, version: undefined } });
+            // Waits for the other changes that are made at the same time
             clearTimeout(syncTimer);
-            syncTimer = setTimeout(() => syncQuietly(store), SYNC_DELAY);
+            syncTimer = setTimeout(() => sync(store).catch(error => showToast(`Couldn't sync your GIF folders: ${error.message}`)));
         }
     };
     return store;
@@ -42,7 +43,7 @@ export default plugin<Settings>({
 
         const Picker = ({ original }: { original: React.ReactElement<any>; }) => {
             const vault = jsonStorage.use();
-            valenced.react.React.useEffect(() => { if (jsonStorage.cache) syncQuietly(store); }, []);
+            valenced.react.React.useEffect(() => { syncQuietly(store); }, []);
             const [header, list] = original.props.children;
             // Without favorites this isn't a list
             if (!vault || !list.props.resultItems) return original.props.children;
@@ -51,6 +52,11 @@ export default plugin<Settings>({
 
         cleanup(
             () => clearTimeout(syncTimer),
+            // Also after the phone was offline. UserStore handles this event later
+            valenced.discord.flux.onFluxEventDispatched("CONNECTION_OPEN", payload => {
+                setTimeout(() => syncQuietly(store));
+                return payload;
+            }),
             onModule("modules/gif_picker/native/GIFPicker.tsx", ({ default: GIFPicker }) => {
                 cleanup(valenced.patcher.instead(GIFPicker, "type", (args, original) => {
                     const picker = original(...args);

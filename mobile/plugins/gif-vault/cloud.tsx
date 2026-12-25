@@ -73,7 +73,8 @@ function syncOnce(store: Store): Promise<void> {
     return fetch(`${CLOUD_URL}/settings`, {
         headers: { Authorization, Accept: "application/octet-stream", "If-None-Match": cloud.version ?? "" }
     }).then(response => {
-        if (response.status === 304) return;
+        // There can be changes since the request
+        if (response.status === 304) return store.get().cloud?.version ? undefined : syncOnce(store);
 
         const version = check(response).headers.get("etag")!;
         return response.arrayBuffer().then(buffer => {

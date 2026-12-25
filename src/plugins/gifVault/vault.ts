@@ -5,7 +5,8 @@
  */
 
 import { get as dsGet, set as dsSet } from "@api/DataStore";
-import { readCloudSettings } from "@api/SettingsSync/cloudSync";
+import { autoPutCloudSettings, readCloudSettings } from "@api/SettingsSync/cloudSync";
+import { debounce } from "@shared/debounce";
 import { Logger } from "@utils/Logger";
 import { showToast, useEffect, useMemo, UserSettingsActionCreators, UserSettingsProtoStore, useState, useStateFromStores } from "@webpack/common";
 
@@ -78,14 +79,19 @@ function save() {
     }
 }
 
+// Once for all changes that are made at the same time
 function persist() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(save, 400);
+    saveTimer = setTimeout(save);
 }
+
+// Sooner than other settings, so that the phone has it too
+const upload = debounce(autoPutCloudSettings, 3000);
 
 function mutated() {
     emit();
     persist();
+    upload();
 }
 
 export async function preloadVault() {
