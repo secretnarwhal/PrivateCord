@@ -36,6 +36,7 @@ const MODULES = {
     ReadStateActionCreators: "actions/ReadStateActionCreators.tsx",
     WindowDimensions: "modules/screen/useWindowDimensions.native.tsx"
 };
+const KEYBOARD_UI_STORE = "modules/keyboard/native/KeyboardUIStore.native.tsx";
 const NOTIFICATION_UTILS = "modules/notifications/NotificationTextUtils.tsx";
 type Modules = Record<keyof typeof MODULES | "Reanimated", any>;
 
@@ -338,6 +339,24 @@ export default plugin<Settings>({
                 const space = original(...args);
                 return valenced.react.React.useContext(KeyboardSpace) ?? space;
             }));
+        }));
+
+        // Discord reads what its own keyboards show, like the tab for GIFs, per window, but only ever sets it for the main one
+        cleanup(onModule(KEYBOARD_UI_STORE, exports => {
+            const { setKeyboardContext } = exports;
+            const setInBubble = (type: string, context: object | undefined) => {
+                if (activeChannel && context && type !== "system") setKeyboardContext(type, context, "share");
+            };
+            cleanup(
+                instead(exports, "setKeyboardContext", (args, original) => {
+                    original(...args);
+                    setInBubble(args[0], args[1]);
+                }),
+                instead(exports, "setKeyboardType", (args, original) => {
+                    original(...args);
+                    setInBubble(args[0].type, args[0].context);
+                })
+            );
         }));
 
         cleanup(onModule("modules/main_tabs_v2/native/channel/header/PrivateChannelButtons.tsx", ({ default: Buttons }) => {
