@@ -23,24 +23,47 @@ const BAR_COUNT = 40;
 const BAR_HEIGHT = 24;
 
 let previews: Preview[] = [];
-/** The channel that each listener shows previews for */
-const listeners = new Map<() => void, string>();
-let useStyles: (() => Record<"row" | "waveform" | "bars" | "bar", object>) | undefined;
+const listeners = new Set<() => void>();
+let useStyles: (() => Record<"overlay" | "row" | "pill" | "waveform" | "bars" | "bar", object>) | undefined;
 
 const callNative = (name: string, ...args: unknown[]) =>
     valenced.modules.native.callNativeMethodSync(`privatecord.voice-preview.${name}`, args);
 
 function setPreviews(newPreviews: Preview[]) {
     previews = newPreviews;
-    listeners.forEach((_, listener) => listener());
+    listeners.forEach(listener => listener());
+}
+
+function subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
 }
 
 const removePreview = (preview: Preview) => setPreviews(previews.filter(other => other !== preview));
 
 function getStyles() {
-    const { colors } = valenced.discord.common.tokens.Tokens.default;
+    const { colors, modules: { mobile } } = valenced.discord.common.tokens.Tokens.default;
+    // Has the same place and look as Discord's bar while you record
     useStyles ??= valenced.discord.design.Design.createStyles({
-        row: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, paddingTop: 8 },
+        overlay: { position: "absolute", bottom: 0, width: "100%", justifyContent: "flex-end" },
+        row: {
+            flexDirection: "row",
+            paddingTop: 8,
+            paddingHorizontal: mobile.VOICE_MESSAGE_RECORDING_CONTAINER_PADDING_HORIZONTAL,
+            paddingBottom: mobile.VOICE_MESSAGE_RECORDING_CONTAINER_PADDING_BOTTOM
+        },
+        pill: {
+            flex: 1,
+            flexDirection: "row",
+            alignItems: "center",
+            height: mobile.VOICE_MESSAGE_RECORDING_CHAT_CONTAINER_HEIGHT,
+            gap: mobile.VOICE_MESSAGE_CHAT_GAP,
+            paddingHorizontal: 4,
+            borderRadius: mobile.VOICE_MESSAGE_RECORDING_PILL_BORDER_RADIUS,
+            borderWidth: mobile.CHAT_INPUT_FLOATING_ACCESSORY_BORDER_WIDTH,
+            borderColor: colors.MOBILE_CHATINPUT_BORDER_ACTIVE,
+            backgroundColor: colors.MOBILE_CHATINPUT_BACKGROUND_DEFAULT
+        },
         waveform: { flex: 1 },
         bars: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", height: BAR_HEIGHT },
         bar: { width: 2, borderRadius: 1, backgroundColor: colors.MOBILE_VOICE_MESSAGE_RECORDING_WAVEFORM_BAR_BACKGROUND }
@@ -98,7 +121,7 @@ function PreviewBar({ preview }: { preview: Preview; }) {
     };
 
     return (
-        <View style={styles.row}>
+        <View style={styles.pill}>
             <IconButton
                 variant="tertiary"
                 size="sm"
@@ -146,15 +169,56 @@ function PreviewBar({ preview }: { preview: Preview; }) {
     );
 }
 
-function PreviewBars({ channelId }: { channelId: string; }) {
-    const { React } = valenced.react;
-    const subscribe = React.useCallback((listener: () => void) => {
-        listeners.set(listener, channelId);
-        return () => { listeners.delete(listener); };
-    }, [channelId]);
-    const all = React.useSyncExternalStore(subscribe, () => previews);
+function PreviewOverlay({ preview }: { preview: Preview; }) {
+    const { ReactNative: { View } } = valenced.react;
+    const { finders } = valenced.modules;
+    const { lookupModuleWithImportedPath } = valenced.discord.utils.modules.finders;
 
-    return <>{all.filter(preview => preview.channelId === channelId).map(preview => <PreviewBar key={preview.upload.item.uri} preview={preview} />)}</>;
+    // Discord loads all of these to show that you're recording
+    const [Reanimated] = finders.lookupModule(finders.filters.withProps("makeMutable", "useSharedValue"));
+    const [{ default: useBottomInset }] = lookupModuleWithImportedPath("modules/voice_messages/native/useVoiceMessageBottomInset.tsx");
+    const [{ useKeyboardOpenPaddingStyle }] = lookupModuleWithImportedPath("modules/chat_input/native/FloatingChatInputContainer.tsx");
+    const [{ ChatInputScrimGradient }] = lookupModuleWithImportedPath("modules/chat_input/native/ChatInputScrimGradient.tsx");
+    const { mobile } = valenced.discord.common.tokens.Tokens.default.modules;
+    const AnimatedView = Reanimated.default.View;
+
+    const styles = getStyles();
+    const { bottomInset } = useBottomInset();
+    const keyboardStyle = useKeyboardOpenPaddingStyle();
+    const gradientHeight = valenced.discord.design.Design.useToken(mobile.CHAT_INPUT_FLOATING_INLINE_FULL_GRADIENT_HEIGHT);
+
+    return (
+        <AnimatedView style={[styles.overlay, { bottom: bottomInset }, keyboardStyle]}>
+            <ChatInputScrimGradient gradientHeight={gradientHeight} inline />
+            <View style={styles.row}>
+                <PreviewBar preview={preview} />
+            </View>
+        </AnimatedView>
+    );
+}
+
+function PreviewSlot({ channelId }: { channelId: string; }) {
+    const { React } = valenced.react;
+    const all = React.useSyncExternalStore(subscribe, () => previews);
+    const preview = all.find(other => other.channelId === channelId);
+
+    return preview ? <PreviewOverlay key={preview.upload.item.uri} preview={preview} /> : null;
+}
+
+/** Open chats keep rendering what a memo component was when they opened. This finds the one around it and updates it */
+function createUpdater(memo: any) {
+    return class Updater extends valenced.react.React.Component {
+        componentDidMount() {
+            let fiber = (this as any)._reactInternals;
+            while (fiber && fiber.elementType !== memo) fiber = fiber.return;
+            if (!fiber) return;
+
+            fiber.type = memo.type;
+            if (fiber.alternate) fiber.alternate.type = memo.type;
+        }
+
+        render() { return null; }
+    };
 }
 
 export default plugin({
@@ -180,20 +244,27 @@ export default plugin({
                             }
                         };
                         setPreviews([...previews, preview]);
-
-                        // A chat that was open before the plugin started keeps Discord's own text box
-                        if (![...listeners.values()].includes(channelId)) showToast("Reopen this chat to listen to your voice message");
                     });
                 }));
             }),
-            // The top of the text box, where Discord shows what you reply to
-            onModule("modules/chat_input/native/ChatInputContextBar.tsx", ({ default: ContextBar }) => {
-                cleanup(instead(ContextBar, "type", (args, original) => (
+            // Every chat has this, it shows Discord's bar while you record
+            onModule("modules/voice_messages/native/components/VoiceMessageOverlay.tsx", ({ default: Overlay }) => {
+                cleanup(instead(Overlay, "type", (args, original) => (
                     <>
-                        <PreviewBars channelId={args[0].channel.id} />
                         {original(...args)}
+                        <PreviewSlot channelId={args[0].channelId} />
                     </>
                 )));
+
+                const Updater = createUpdater(Overlay);
+                cleanup(onModule("modules/voice_messages/native/components/VoiceMessageChat.tsx", ({ default: RecordingPill }) => {
+                    cleanup(instead(RecordingPill, "type", (args, original) => (
+                        <>
+                            {original(...args)}
+                            <Updater />
+                        </>
+                    )));
+                }));
             }),
             onModule("modules/voice_messages/native/VoiceMessageUtils.tsx", exports => {
                 cleanup(instead(exports, "startAudioRecording", (args, original) => {
