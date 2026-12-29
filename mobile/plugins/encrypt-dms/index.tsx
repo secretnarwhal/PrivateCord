@@ -10,16 +10,21 @@ import { addTrayButton } from "../../shared/tray";
 
 interface Settings {
     sharedKey: string;
+    /** For chats that encryption was never turned on or off in */
     encryptEverything: boolean;
-    /** Chats with their own key, by channel id */
+    /** Chats with their own state, by channel id. Those without a key use the shared one */
     chats: Record<string, { key: string; paused: boolean; }>;
 }
 
 const defaultSettings: Settings = { sharedKey: "", encryptEverything: false, chats: {} };
 
 const UNSUPPORTED = "Not sent: EncryptDMs doesn't work with this version of Discord. Turn off encryption to send";
-const MISSING_KEY = "Not sent: there is no key for this chat. Set one with /encrypt, or turn off encryption";
+const MISSING_KEY = "Not sent: there is no key for this chat. Set one in the tray or with /encrypt, or turn off encryption";
 const ATTACHMENTS = "Not sent: attachments can't be encrypted on Android yet. Remove them, or turn off encryption";
+
+const RETRY_DELAY = 500;
+/** Keys have to match exactly, so the keyboard can't change them */
+const KEY_INPUT = { autoCapitalize: "none", autoComplete: "off", autoCorrect: false };
 
 const isEncrypted = ({ content }: { content: string; }) => ENCRYPTED.test(content);
 
@@ -36,14 +41,14 @@ export default plugin<Settings>({
     start({ cleanup, jsonStorage }) {
         /** Messages that are shown decrypted, with what they were decrypted to */
         const decrypted = new Map<string, string>();
-        /** Messages that no key fits, to not try again for every redraw */
-        const failed = new Map<string, string>();
+        /** Messages that none of the keys fit, to only try again if something changed */
+        const failed = new Map<string, { message: Message; attempt: string; }>();
         let canEncrypt = false;
+        let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
         const getSettings = () => jsonStorage.cache ?? defaultSettings;
         const getKey = (channelId: string) => getSettings().chats[channelId]?.key || getSettings().sharedKey;
 
-        // The same rules as on desktop: a chat with its own key is always encrypted unless paused, others follow the setting
         const isEncrypting = (channelId: string) => {
             const chat = getSettings().chats[channelId];
             return chat ? !chat.paused : getSettings().encryptEverything;
@@ -56,24 +61,43 @@ export default plugin<Settings>({
             if (hasAttachments) return ATTACHMENTS;
         };
 
-        const tryDecrypt = (channelId: string, content: string) => {
+        // Others can have used the key of another chat, like on desktop, where a person can have a key for every chat
+        const getReceiveKeys = (channelId: string) => {
             const { chats, sharedKey } = getSettings();
-            const text = content.replace(/-/g, "+").replace(/_/g, "/");
-            const keys = [chats[channelId]?.key, sharedKey].filter(Boolean);
-            return keys.reduce<string | undefined>((result, key) => result ?? decrypt(text, key), undefined);
+            const keys = [chats[channelId]?.key, sharedKey, ...Object.values(chats).map(({ key }) => key)];
+            return Array.from(new Set(keys)).filter(Boolean);
         };
 
-        const showDecrypted = ({ id, channel_id, content }: Message) => {
-            const attempt = JSON.stringify([getSettings().chats[channel_id]?.key, getSettings().sharedKey, content]);
-            if (failed.get(id) === attempt) return;
+        const tryDecrypt = (channelId: string, content: string) => {
+            const text = content.replace(/-/g, "+").replace(/_/g, "/");
+            return getReceiveKeys(channelId).reduce<string | undefined>((result, key) => result ?? decrypt(text, key), undefined);
+        };
+
+        const showDecrypted = (message: Message) => {
+            const { id, channel_id, content } = message;
+            const attempt = JSON.stringify([getReceiveKeys(channel_id), content]);
+            if (failed.get(id)?.attempt === attempt) return;
 
             const text = tryDecrypt(channel_id, content);
             if (text == null) {
-                failed.set(id, attempt);
+                failed.set(id, { message, attempt });
                 return;
             }
+            failed.delete(id);
             decrypted.set(id, text);
-            showContent(channel_id, id, text);
+
+            const { MessageStore, ReferencedMessageStore } = valenced.discord.flux.Stores;
+            if (MessageStore.getMessage(channel_id, id)?.content === content) showContent(channel_id, id, text);
+            // Previews of replies have their own copy of the message
+            if (ReferencedMessageStore.getMessage(channel_id, id)?.message?.content === content) {
+                showContent(channel_id, id, text, "ReferencedMessageStore");
+            }
+        };
+
+        // Messages that are already on the screen aren't drawn again when the settings are loaded or a key changes
+        const retryFailed = () => {
+            clearTimeout(retryTimer);
+            retryTimer = setTimeout(() => Array.from(failed.values()).forEach(({ message }) => showDecrypted(message)), RETRY_DELAY);
         };
 
         // Rejects if anything goes wrong, so a message is never sent unencrypted by accident.
@@ -92,39 +116,40 @@ export default plugin<Settings>({
                 return !content || isRetry ? content : encrypt(content, getKey(channelId));
             });
 
-        const toggle = (channelId: string, key: string | undefined) => {
-            const { chats, encryptEverything } = getSettings();
-            const chat = chats[channelId];
-            if (key) {
-                jsonStorage.set({ chats: { [channelId]: { key, paused: false } } });
-                valenced.discord.flux.Stores.MessageStore.getMessages(channelId).toArray().filter(isEncrypted).forEach(showDecrypted);
-                return showToast("Messages in this chat are encrypted now");
-            }
-
-            const state = isEncrypting(channelId) ? "off" : "on";
-            if (chat) {
-                jsonStorage.set({ chats: { [channelId]: { ...chat, paused: !chat.paused } } });
-                showToast(`Encryption is ${state} in this chat`);
-            } else {
-                jsonStorage.set({ encryptEverything: !encryptEverything });
-                showToast(`Encryption with the shared key is ${state}`);
-            }
+        const saveKey = (channelId: string, key: string) => {
+            const paused = !key && !getSettings().sharedKey;
+            jsonStorage.set({ chats: { [channelId]: { key, paused } } });
+            showToast(paused ? "Encryption is off in this chat" : "Messages in this chat are encrypted now");
         };
 
         const openKeyEditor = (channelId: string) => {
             const { TextInput } = valenced.discord.design.Design;
-            let key = "";
-            openAlert("Encrypt this chat", (
+            const { chats, sharedKey } = getSettings();
+            let key = chats[channelId]?.key ?? "";
+            openAlert("Encryption key", (
                 <TextInput
-                    label="Key"
-                    description="The other person has to use the same key"
+                    {...KEY_INPUT}
+                    label="Key of this chat"
+                    description="Everyone here needs exactly the same key, including capital letters"
+                    placeholder={sharedKey ? "Shared key" : undefined}
+                    defaultValue={key}
                     autoFocus
                     onChange={(value: string) => { key = value.trim(); }}
                 />
-            ), "Encrypt", false, () => key && toggle(channelId, key));
+            ), "Save", false, () => saveKey(channelId, key));
+        };
+
+        const toggle = (channelId: string) => {
+            const isOn = isEncrypting(channelId);
+            if (!isOn && !getKey(channelId)) return openKeyEditor(channelId);
+
+            jsonStorage.set({ chats: { [channelId]: { key: getSettings().chats[channelId]?.key ?? "", paused: isOn } } });
+            showToast(`Encryption is ${isOn ? "off" : "on"} in this chat`);
         };
 
         cleanup(
+            () => clearTimeout(retryTimer),
+            jsonStorage.subscribe(retryFailed),
             onModule("actions/MessageActionCreators.tsx", ({ default: actions }) => {
                 // Everything that sends a message ends up in this function
                 cleanup(valenced.patcher.instead(actions, "_sendMessage", ([channelId, message, options, ...rest], original) => {
@@ -152,11 +177,15 @@ export default plugin<Settings>({
                     const message: Message | undefined = args[0].message;
                     if (!message || !row?.message) return row;
 
-                    if (decrypted.get(message.id) === message.content) {
-                        row.message.edited = `${row.message.edited ?? ""} (encrypted)`.trim();
-                    } else if (isEncrypted(message)) {
-                        // The chat can't change while it is being drawn
-                        setTimeout(() => showDecrypted(message), 0);
+                    const { ReferencedMessageStore } = valenced.discord.flux.Stores;
+                    const repliedTo: Message | undefined = ReferencedMessageStore.getMessageByReference(message.messageReference)?.message;
+                    // The chat can't change while it is being drawn
+                    [message, repliedTo].filter(it => it && isEncrypted(it)).forEach(it => setTimeout(() => showDecrypted(it!), 0));
+
+                    const isDecrypted = decrypted.get(message.id) === message.content;
+                    if (isDecrypted || isEncrypted(message) && isEncrypting(message.channel_id)) {
+                        const label = isDecrypted ? "encrypted" : "not decrypted";
+                        row.message.edited = [row.message.edited, label].filter(Boolean).join(", ");
                     }
                     return row;
                 }));
@@ -168,14 +197,16 @@ export default plugin<Settings>({
                     jsonStorage.use();
                     return isEncrypting(channelId);
                 },
-                onPress: channelId => getKey(channelId) || isEncrypting(channelId) ? toggle(channelId, undefined) : openKeyEditor(channelId)
+                onPress: toggle
             }),
+            addTrayButton("encrypt-dms-key", { label: "Encryption key", icon: "KeyIcon", onPress: openKeyEditor }),
             addCommand("-5001", {
                 name: "encrypt",
                 description: "Set the key of this chat, or turn its encryption on and off",
-                option: { name: "key", description: "The other person has to use the same key" },
-                execute(key, channelId) {
-                    toggle(channelId, key?.trim());
+                option: { name: "key", description: "Everyone in the chat needs exactly the same key" },
+                execute(value, channelId) {
+                    const key = value?.trim();
+                    return key ? saveKey(channelId, key) : toggle(channelId);
                 }
             })
         );
@@ -189,16 +220,17 @@ export default plugin<Settings>({
         return (
             <Page>
                 <TextInput
+                    {...KEY_INPUT}
                     label="Shared key"
-                    description="For chats that don't have their own key. Use /encrypt in a chat to give it one"
+                    description="For chats that don't have their own key. Set those in the chat, with the tray or /encrypt"
                     defaultValue={sharedKey}
                     secureTextEntry
-                    onChange={(value: string) => jsonStorage.set({ sharedKey: value })}
+                    onChange={(value: string) => jsonStorage.set({ sharedKey: value.trim() })}
                 />
                 <TableRowGroup>
                     <TableSwitchRow
-                        label="Encrypt with the shared key"
-                        subLabel="Encrypt what you send in every chat that doesn't have its own key"
+                        label="Encrypt every chat"
+                        subLabel="Except chats that you turn encryption off in"
                         value={encryptEverything}
                         onValueChange={(value: boolean) => jsonStorage.set({ encryptEverything: value })}
                     />

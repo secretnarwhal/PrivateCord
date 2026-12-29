@@ -13,6 +13,8 @@ interface JsonStorage<T> {
     /** Merges the value into what is saved, or replaces that */
     set(value: Partial<T>, replace?: boolean): Promise<void>;
     use(): T | undefined;
+    /** Also called when the saved value is loaded. Returns a function to unsubscribe */
+    subscribe(callback: () => void): () => void;
 }
 
 interface PluginApi<T> {
@@ -49,7 +51,7 @@ declare const valenced: {
         common: { flux: { Dispatcher: any; }; tokens: { Tokens: any; }; };
         design: { Design: Record<string, any>; };
         flux: {
-            Stores: Record<"ChannelStore" | "GatewayConnectionStore" | "MessageStore" | "ReadStateStore" | "SelectedChannelStore" | "UserStore", any>;
+            Stores: Record<"ChannelStore" | "GatewayConnectionStore" | "MessageStore" | "ReadStateStore" | "ReferencedMessageStore" | "SelectedChannelStore" | "UserStore", any>;
             onFluxEventDispatched(type: string, patch: (payload: any) => object | undefined): Unpatch;
         };
         utils: {

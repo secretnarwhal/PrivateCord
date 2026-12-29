@@ -4,7 +4,7 @@ PrivateCord's plugins for the real Discord app, on top of [Valenced](https://val
 
 | Plugin         | What it does                                                                                                   |
 | -------------- | -------------------------------------------------------------------------------------------------------------- |
-| EncryptDMs     | Encrypts what you send, with the same format and keys as on desktop. `/encrypt` in a chat sets its key         |
+| EncryptDMs     | Encrypts what you send, like on desktop. Has a switch and a key for every chat, in the tray or with `/encrypt` |
 | GhostMessages  | `/ghost`, a prefix or a mode for messages that delete themselves right after they arrive                       |
 | GifVault       | Folders, names, tags, search and sorting for your favorite GIFs. Hold a GIF or a folder in the GIF picker      |
 | Edit Locally   | Hold any message to change its text, only for you. MessageEditor on desktop                                    |
@@ -37,7 +37,7 @@ A bubble only has its own chat. Whatever leaves that chat opens in the full app,
 1. On desktop, open Vencord's Cloud settings and turn on Cloud Integrations and Settings Sync
 2. On your phone, open GifVault's settings and turn on Sync with Vencord's cloud
 
-Your phone then syncs when you open your favorites and after you change something. Desktop does when you open your favorites, and uploads a minute after a change. If both changed the same folder or GIF, the newest change wins. Only GifVault's part of your settings is used and changed.
+Your phone then syncs when you open your favorites and after you change something. Desktop does when you open your favorites, and uploads a few seconds after a change. If both changed the same folder or GIF, the newest change wins. Only GifVault's part of your settings is used and changed.
 
 Without the cloud, press Copy vault in GifVault's settings on desktop and send it to yourself. Copy that message on your phone, or the link to its file, and press Paste vault there.
 
@@ -45,7 +45,7 @@ Without the cloud, press Copy vault in GifVault's settings on desktop and send i
 
 - Attachments aren't encrypted, so sending them is refused while encryption is on. Voice messages, stickers, polls and invites are sent unencrypted
 - Notifications and previews in the chat list show the encrypted text
-- Keys aren't synced with desktop. Set them again with `/encrypt`
+- Keys aren't synced with desktop. Set them again on your phone. A message that none of them fits is marked "not decrypted"
 
 ## Build
 

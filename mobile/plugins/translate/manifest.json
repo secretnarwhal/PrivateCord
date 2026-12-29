@@ -5,7 +5,7 @@
     "description": "Hold a message to translate it, or translate everything that you send or get. Uses Google Translate.",
     "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
     "icon": "LanguageIcon",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "dependencies": {
         "valenced.api": { "version": ">=1 <2" },
         "discord": { "version": "*" },

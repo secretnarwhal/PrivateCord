@@ -57,13 +57,13 @@
             "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
             "icon": "PencilIcon",
             "channels": {
-                "latest": "1.0.1"
+                "latest": "1.0.2"
             },
             "versions": {
-                "1.0.1": {
-                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.edit-locally@1.0.1.zip",
-                    "sha256": "c58dc5d85f2f2a4b5ad1f8ebe02dbe9fa09406aa1087d62e8fcaa64bcd70cffa",
-                    "size": 2990,
+                "1.0.2": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.edit-locally@1.0.2.zip",
+                    "sha256": "e0e26feb1a5e9d25e3e4387f3973e58c011a06ac964a625aaab28353c1b8b700",
+                    "size": 3001,
                     "dependencies": {
                         "valenced.api": {
                             "version": ">=1 <2"
@@ -77,17 +77,17 @@
         },
         "privatecord.encrypt-dms": {
             "name": "EncryptDMs",
-            "description": "Encrypts your messages, works together with PrivateCord on desktop. Use /encrypt in a chat to set its key.",
+            "description": "Encrypts your messages, works together with PrivateCord on desktop. Turn it on and set its key in each chat, with Chat Tray or /encrypt.",
             "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
             "icon": "LockIcon",
             "channels": {
-                "latest": "1.1.0"
+                "latest": "1.2.0"
             },
             "versions": {
-                "1.1.0": {
-                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.encrypt-dms@1.1.0.zip",
-                    "sha256": "f7206fe5528059b7fc4d4d8a18a14bc486ae1f4f2f61da6a92c0faa5e90256c5",
-                    "size": 8157,
+                "1.2.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.encrypt-dms@1.2.0.zip",
+                    "sha256": "6333d50b15a9ad1d44f9232dcf1e8f4c36c798dda47abe4f986787c2331dff41",
+                    "size": 8624,
                     "dependencies": {
                         "valenced.api": {
                             "version": ">=1 <2"
@@ -177,13 +177,13 @@
             "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
             "icon": "LanguageIcon",
             "channels": {
-                "latest": "1.0.0"
+                "latest": "1.0.1"
             },
             "versions": {
-                "1.0.0": {
-                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.translate@1.0.0.zip",
-                    "sha256": "47e0f3b9f9c967c8bdade9b4e780ed8a78148a6eefa3c19244e0225567e96276",
-                    "size": 4882,
+                "1.0.1": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.translate@1.0.1.zip",
+                    "sha256": "66f06a5d81a56353e08bc2b162159b283a11636b17f4e60360334a0dc2de5686",
+                    "size": 4890,
                     "dependencies": {
                         "valenced.api": {
                             "version": ">=1 <2"
