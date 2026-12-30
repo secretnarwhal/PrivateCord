@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Message, onModule, showContent } from "../../shared/discord";
+import { Message, onModule, showChanges } from "../../shared/discord";
 import { closeSheets, openAlert } from "../../shared/sheets";
 
 interface Edit {
@@ -39,7 +39,7 @@ const getShownContent = (channelId: string, id: string): string | undefined =>
     valenced.discord.flux.Stores.MessageStore.getMessage(channelId, id)?.content;
 
 function restore(edits: Settings["edits"]) {
-    Object.entries(edits).forEach(([id, { channelId, original }]) => showContent(channelId, id, original));
+    Object.entries(edits).forEach(([id, { channelId, original }]) => showChanges(channelId, id, { content: original }));
 }
 
 export default plugin<Settings>({
@@ -76,7 +76,7 @@ export default plugin<Settings>({
                 if (content === original) return getEdits()[id] && restoreMessage(id);
 
                 saveEdits({ ...getEdits(), [id]: { channelId, content, original } });
-                showContent(channelId, id, content);
+                showChanges(channelId, id, { content });
             });
         };
 
@@ -125,7 +125,7 @@ export default plugin<Settings>({
                             if (!edit || shown == null || shown === edit.content) return;
                             // It was just loaded, or its author changed it
                             if (shown !== edit.original) saveEdits({ ...getEdits(), [message.id]: { ...edit, original: shown } });
-                            showContent(message.channel_id, message.id, edit.content);
+                            showChanges(message.channel_id, message.id, { content: edit.content });
                         }, 0);
                     }
                     return original.apply(this, args);

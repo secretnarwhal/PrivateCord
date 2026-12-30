@@ -5,7 +5,7 @@
  */
 
 import { GoogleLanguages } from "../../../src/plugins/translate/languages";
-import { ENCRYPTED, Message, onModule, showContent, showToast } from "../../shared/discord";
+import { ENCRYPTED, Message, onModule, showChanges, showToast } from "../../shared/discord";
 import { closeSheets, openSheet } from "../../shared/sheets";
 import { addTrayButton } from "../../shared/tray";
 
@@ -62,7 +62,7 @@ export default plugin<Settings>({
 
         const redraw = (message: Message) => {
             const content = getContent(message);
-            if (content != null) showContent(message.channel_id, message.id, content);
+            if (content != null) showChanges(message.channel_id, message.id, { content });
         };
 
         const showTranslation = (message: Message, isAutomatic: boolean) => {

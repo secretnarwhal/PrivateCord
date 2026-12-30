@@ -20,13 +20,14 @@ import "./styles.css";
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { MessageObject, SendMessageProps } from "@api/MessageEvents";
+import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import { Channel, CloudUpload, Message, User } from "@vencord/discord-types";
-import { ChannelStore, Menu, showToast } from "@webpack/common";
+import { ChannelStore, DraftType, Menu, showToast, UploadAttachmentStore } from "@webpack/common";
 
 import { EncryptDMsAccessory, handleDecode } from "./EncryptDMsAccessory";
 import { EncryptDMsChatBarIcon, EncryptDMsIcon, scheduleAutoEncodeTooltipHide, setAutoEncodeTooltip } from "./EncryptDMsIcon";
-import { encryptFile, isEncryptedAttachmentName } from "./encryptedAttachment";
+import { encryptFile } from "./encryptedAttachment";
 import { openChannelKeyModal, openUserKeyModal } from "./KeyModal";
 import { channelKeys, hasOwnKey, isChannelEncrypted, resolveReceiveKey, resolveSendKey, toggleChannelEncryption } from "./keys";
 import { settings } from "./settings";
@@ -133,6 +134,7 @@ const channelContextPatch: NavContextMenuPatchCallback = (children, { channel }:
 
 let tooltipTimeout: ReturnType<typeof setTimeout> | undefined;
 
+const logger = new Logger("EncryptDMs");
 const attachmentWarnSeen = new Set<string>();
 
 type EncodeOutcome =
@@ -165,35 +167,45 @@ async function computeOutgoingEncoding(channelId: string, content: string): Prom
     return { kind: "encoded", content: await encrypt(content, key) };
 }
 
-// Voice-message/clip uploads carry metadata Discord needs in cleartext (waveform,
-// duration); encrypting them would just produce a broken voice message, so they
-// are skipped. Thumbnails piggyback on their parent upload and are skipped too.
-function getEncryptableUploads(uploads: CloudUpload[]): CloudUpload[] {
-    return uploads.filter(u =>
-        u.item?.file instanceof File
-        && u.waveform == null
-        && !u.isThumbnail
-        && !isEncryptedAttachmentName(u.filename)
-    );
-}
+// Files for commands go to a bot, which can't decrypt them
+const COMMAND_DRAFTS = [DraftType.SlashCommand, DraftType.ApplicationLauncherCommand, DraftType.InteractionModal];
+const commandUploads = new WeakSet<CloudUpload>();
+const encryptedUploads = new WeakSet<CloudUpload>();
 
-async function encryptUploads(uploads: CloudUpload[], key: string): Promise<void> {
-    for (const upload of uploads) {
-        const spoiler = upload.spoiler || /^SPOILER_/.test(upload.filename);
-        const encrypted = await encryptFile(upload.item.file, key);
-        // Spoiler status lives in the filename prefix, which must stay readable —
-        // the original filename is sealed inside the ciphertext either way.
-        const filename = spoiler ? `SPOILER_${encrypted.name}` : encrypted.name;
+// Voice messages need their waveform and duration in cleartext, so encrypting them would just break them
+const shouldEncryptUpload = (upload: CloudUpload) =>
+    settings.store.encryptAttachments
+    && isChannelEncrypted(ChannelStore.getChannel(upload.channelId))
+    && upload.waveform == null
+    && !commandUploads.has(upload)
+    && !encryptedUploads.has(upload);
 
-        // The upload machinery reads the bytes from item.file and the metadata from
-        // the fields below; stale isImage/isVideo would make Discord try to preview
-        // or transcode ciphertext.
-        upload.item.file = new File([encrypted], filename, { type: encrypted.type });
-        upload.filename = filename;
-        upload.mimeType = encrypted.type;
-        upload.isImage = false;
-        upload.isVideo = false;
-    }
+async function encryptUpload(upload: CloudUpload) {
+    const { key } = resolveSendKey(ChannelStore.getChannel(upload.channelId));
+    if (!key) throw new Error("No shared secret is set");
+
+    const encrypted = await encryptFile(upload.item.file, key);
+    // Spoiler status lives in the filename prefix, which must stay readable —
+    // the original filename is sealed inside the ciphertext either way.
+    const isSpoiler = upload.spoiler || upload.filename.startsWith("SPOILER_");
+    const file = isSpoiler ? new File([encrypted], `SPOILER_${encrypted.name}`, { type: encrypted.type }) : encrypted;
+
+    // Discord sends all of these along, so none of them can describe the original file
+    Object.assign(upload, {
+        item: { ...upload.item, file, originalMd5: undefined, compressionMetadata: undefined },
+        filename: file.name,
+        mimeType: file.type,
+        currentSize: file.size,
+        preCompressionSize: file.size,
+        isImage: false,
+        isVideo: false,
+        isThumbnail: false,
+        description: null,
+        clip: undefined,
+        allowOptimization: false,
+        _originalMd5: null
+    });
+    encryptedUploads.add(upload);
 }
 
 async function handleBeforeSend(channelId: string, message: MessageObject, props: SendMessageProps) {
@@ -207,9 +219,11 @@ async function handleBeforeSend(channelId: string, message: MessageObject, props
     if (!encryptionIntent || !props.hasAttachments) return;
 
     if (settings.store.encryptAttachments) {
-        // The send hook no longer receives the upload list, so refuse rather than upload plaintext.
-        showToast({ text: "Message not sent: attachments can't be encrypted right now. Remove them or disable 'Encrypt attachments'.", variant: "critical" });
-        return { cancel: true };
+        const uploads = UploadAttachmentStore.getUploads(channelId, props.type?.drafts?.type ?? DraftType.ChannelMessage);
+        if (uploads.some(upload => shouldEncryptUpload(upload) && upload.status !== "NOT_STARTED")) {
+            showToast({ text: "Message not sent: a file was attached before encryption was on, so Discord already has it. Attach it again to encrypt it.", variant: "critical" });
+            return { cancel: true };
+        }
     } else if (!attachmentWarnSeen.has(channelId)) {
         attachmentWarnSeen.add(channelId);
         showToast({ text: "Attachments are not encrypted — only message text. Enable 'Encrypt attachments' in EncryptDMs settings." });
@@ -233,6 +247,41 @@ export default definePlugin({
     authors: [{ name: "YourName", id: 0n }],
 
     settings,
+
+    patches: [
+        {
+            // Discord uploads files as soon as they are attached, but encrypted ones have to wait until the message is sent
+            find: 'displayName="UploadAttachmentStore"',
+            replacement: {
+                match: /(?<=draftType:(\i),allowOptimization:\i\}=.{0,500}?)(\i)\.upload\(\)/g,
+                replace: "$self.startUpload($2,$1)"
+            }
+        },
+        {
+            find: "Unrecoverable error uploading",
+            replacement: {
+                match: /async upload\(\)\{if\("COMPLETED"===this\.status\)return;/,
+                replace: "$&if(!await $self.prepareUpload(this))return void this.handleError(500);"
+            }
+        }
+    ],
+
+    startUpload(upload: CloudUpload, draftType: number) {
+        if (COMMAND_DRAFTS.includes(draftType)) commandUploads.add(upload);
+        if (!shouldEncryptUpload(upload)) upload.upload();
+    },
+
+    /** Every upload goes through this, so nothing is uploaded unencrypted by accident */
+    async prepareUpload(upload: CloudUpload) {
+        try {
+            if (shouldEncryptUpload(upload)) await encryptUpload(upload);
+            return true;
+        } catch (e) {
+            logger.error("Failed to encrypt an attachment", e);
+            showToast({ text: "Message not sent: an attachment couldn't be encrypted.", variant: "critical" });
+            return false;
+        }
+    },
 
     contextMenus: {
         "message": messageCtxPatch,

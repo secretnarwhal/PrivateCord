@@ -4,7 +4,7 @@ PrivateCord's plugins for the real Discord app, on top of [Valenced](https://val
 
 | Plugin         | What it does                                                                                                   |
 | -------------- | -------------------------------------------------------------------------------------------------------------- |
-| EncryptDMs     | Encrypts what you send, like on desktop. Has a switch and a key for every chat, in the tray or with `/encrypt` |
+| EncryptDMs     | Encrypts messages and files, like on desktop. Has a switch and a key for every chat, in the tray or `/encrypt` |
 | GhostMessages  | `/ghost`, a prefix or a mode for messages that delete themselves right after they arrive                       |
 | GifVault       | Folders, names, tags, search and sorting for your favorite GIFs. Hold a GIF or a folder in the GIF picker      |
 | Edit Locally   | Hold any message to change its text, only for you. MessageEditor on desktop                                    |
@@ -41,9 +41,16 @@ Your phone then syncs when you open your favorites and after you change somethin
 
 Without the cloud, press Copy vault in GifVault's settings on desktop and send it to yourself. Copy that message on your phone, or the link to its file, and press Paste vault there.
 
+## Files and links in encrypted chats
+
+Files are encrypted before they are uploaded, in the same format as on desktop. Discord still sees their size, and whether they are a spoiler. Voice messages are sent as a file, and look like a voice message again on a phone with this plugin.
+
+Discord can't make previews of links that it can't read, so your phone loads them. The site can see your IP address then, so only well-known sites have previews unless you turn them on for every site in the settings.
+
 ## What EncryptDMs can't do yet
 
-- Attachments aren't encrypted, so sending them is refused while encryption is on. Voice messages, stickers, polls and invites are sent unencrypted
+- Files can have up to 64 MB. Received ones over 25 MB are only downloaded once you tap them
+- Stickers, polls and invites are sent unencrypted
 - Notifications and previews in the chat list show the encrypted text
 - Keys aren't synced with desktop. Set them again on your phone. A message that none of them fits is marked "not decrypted"
 

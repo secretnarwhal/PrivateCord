@@ -4,10 +4,21 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+export interface Attachment {
+    id: string;
+    filename: string;
+    url: string;
+    size: number;
+    flags?: number;
+}
+
 export interface Message {
     id: string;
     channel_id: string;
     content: string;
+    flags: number;
+    attachments: Attachment[];
+    embeds: object[];
     messageReference?: { channel_id: string; message_id: string; };
 }
 
@@ -33,12 +44,14 @@ export const onModule = (path: string, callback: (exports: any, id: number) => v
 
 export const showToast = (text: string) => valenced.discord.actions.ToastActionCreators.open("PRIVATECORD", { text });
 
-/** Changes the text that is shown. This isn't dispatched, because Discord would save it to its database */
-export function showContent(channelId: string, id: string, content: string, store: "MessageStore" | "ReferencedMessageStore" = "MessageStore") {
+type Changes = Partial<Pick<Message, "content" | "flags" | "attachments" | "embeds">>;
+
+/** Changes how a message is shown. This isn't dispatched, because Discord would save it to its database */
+export function showChanges(channelId: string, id: string, changes: Changes, store: "MessageStore" | "ReferencedMessageStore" = "MessageStore") {
     const type = "MESSAGE_UPDATE";
     valenced.discord.common.flux.Dispatcher._actionHandlers.getOrderedActionHandlers({ type })
         .find((handler: any) => handler.name === store)
-        .actionHandler({ type, message: { id, channel_id: channelId, content } });
+        .actionHandler({ type, message: { id, channel_id: channelId, ...changes } });
     valenced.discord.flux.Stores[store].emitChange();
 }
 

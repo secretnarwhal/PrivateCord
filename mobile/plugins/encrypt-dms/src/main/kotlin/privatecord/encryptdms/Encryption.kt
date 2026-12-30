@@ -16,7 +16,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.experimental.xor
 
-// The format of the desktop plugin: base64(iv + AES-256-GCM ciphertext + tag)
+// The format of the desktop plugin: iv + AES-256-GCM ciphertext + tag, as base64 for text
 private const val IV_BYTES = 12
 private const val TAG_BITS = 128
 private const val ITERATIONS = 100_000
@@ -24,18 +24,26 @@ private val SALT = "vencord-baseconv-v1".toByteArray()
 
 private val keys = ConcurrentHashMap<String, SecretKey>()
 
-fun encrypt(text: String, secret: String): String {
+fun encrypt(text: String, secret: String): String =
+    Base64.encodeToString(encrypt(text.toByteArray(), secret), Base64.NO_WRAP)
+
+fun decrypt(text: String, secret: String): String =
+    decrypt(Base64.decode(text, Base64.NO_WRAP), 0, secret).decodeToString()
+
+fun encrypt(bytes: ByteArray, secret: String): ByteArray {
     val iv = ByteArray(IV_BYTES).also(SecureRandom()::nextBytes)
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.ENCRYPT_MODE, getKey(secret), GCMParameterSpec(TAG_BITS, iv))
-    return Base64.encodeToString(iv + cipher.doFinal(text.toByteArray()), Base64.NO_WRAP)
+    val sealed = iv.copyOf(IV_BYTES + cipher.getOutputSize(bytes.size))
+    cipher.doFinal(bytes, 0, bytes.size, sealed, IV_BYTES)
+    return sealed
 }
 
-fun decrypt(text: String, secret: String): String {
-    val sealed = Base64.decode(text, Base64.NO_WRAP)
+fun decrypt(sealed: ByteArray, offset: Int, secret: String): ByteArray {
+    val start = offset + IV_BYTES
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-    cipher.init(Cipher.DECRYPT_MODE, getKey(secret), GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
-    return cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES).decodeToString()
+    cipher.init(Cipher.DECRYPT_MODE, getKey(secret), GCMParameterSpec(TAG_BITS, sealed, offset, IV_BYTES))
+    return cipher.doFinal(sealed, start, sealed.size - start)
 }
 
 private fun getKey(secret: String) = keys.getOrPut(secret) { deriveKey(secret) }

@@ -4,23 +4,25 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { addCommand, ENCRYPTED, Message, onModule, showContent, showToast } from "../../shared/discord";
+import { addCommand, ENCRYPTED, Message, onModule, showChanges, showToast } from "../../shared/discord";
 import { openAlert } from "../../shared/sheets";
 import { addTrayButton } from "../../shared/tray";
+import { hasSealedFiles, startMedia, withoutVoiceMessage } from "./media";
 
 interface Settings {
     sharedKey: string;
     /** For chats that encryption was never turned on or off in */
     encryptEverything: boolean;
+    previewEverySite: boolean;
     /** Chats with their own state, by channel id. Those without a key use the shared one */
     chats: Record<string, { key: string; paused: boolean; }>;
 }
 
-const defaultSettings: Settings = { sharedKey: "", encryptEverything: false, chats: {} };
+const defaultSettings: Settings = { sharedKey: "", encryptEverything: false, previewEverySite: false, chats: {} };
 
 const UNSUPPORTED = "Not sent: EncryptDMs doesn't work with this version of Discord. Turn off encryption to send";
 const MISSING_KEY = "Not sent: there is no key for this chat. Set one in the tray or with /encrypt, or turn off encryption";
-const ATTACHMENTS = "Not sent: attachments can't be encrypted on Android yet. Remove them, or turn off encryption";
+const FAILED_FILE = "Not sent: a file couldn't be encrypted. It may be too big";
 
 const RETRY_DELAY = 500;
 /** Keys have to match exactly, so the keyboard can't change them */
@@ -54,11 +56,10 @@ export default plugin<Settings>({
             return chat ? !chat.paused : getSettings().encryptEverything;
         };
 
-        const getProblem = (channelId: string, hasAttachments: boolean) => {
+        const getProblem = (channelId: string) => {
             if (!isEncrypting(channelId)) return;
             if (!canEncrypt) return UNSUPPORTED;
             if (!getKey(channelId)) return MISSING_KEY;
-            if (hasAttachments) return ATTACHMENTS;
         };
 
         // Others can have used the key of another chat, like on desktop, where a person can have a key for every chat
@@ -67,6 +68,8 @@ export default plugin<Settings>({
             const keys = [chats[channelId]?.key, sharedKey, ...Object.values(chats).map(({ key }) => key)];
             return Array.from(new Set(keys)).filter(Boolean);
         };
+
+        const media = startMedia({ cleanup, getReceiveKeys, isEverySiteAllowed: () => getSettings().previewEverySite });
 
         const tryDecrypt = (channelId: string, content: string) => {
             const text = content.replace(/-/g, "+").replace(/_/g, "/");
@@ -87,33 +90,41 @@ export default plugin<Settings>({
             decrypted.set(id, text);
 
             const { MessageStore, ReferencedMessageStore } = valenced.discord.flux.Stores;
-            if (MessageStore.getMessage(channel_id, id)?.content === content) showContent(channel_id, id, text);
+            if (MessageStore.getMessage(channel_id, id)?.content === content) showChanges(channel_id, id, { content: text });
             // Previews of replies have their own copy of the message
             if (ReferencedMessageStore.getMessage(channel_id, id)?.message?.content === content) {
-                showContent(channel_id, id, text, "ReferencedMessageStore");
+                showChanges(channel_id, id, { content: text }, "ReferencedMessageStore");
             }
         };
 
         // Messages that are already on the screen aren't drawn again when the settings are loaded or a key changes
         const retryFailed = () => {
             clearTimeout(retryTimer);
-            retryTimer = setTimeout(() => Array.from(failed.values()).forEach(({ message }) => showDecrypted(message)), RETRY_DELAY);
+            retryTimer = setTimeout(() => {
+                Array.from(failed.values()).forEach(({ message }) => showDecrypted(message));
+                media.retry();
+            }, RETRY_DELAY);
         };
 
         // Rejects if anything goes wrong, so a message is never sent unencrypted by accident.
         // This doesn't use async functions, because Hermes can lose what they return or throw
-        const prepare = (channelId: string, content: string, hasAttachments: boolean, force = false) =>
+        const prepare = (channelId: string, content: string, uploads: object[] = [], force = false): Promise<{ content: string; uploads: object[]; }> =>
             Promise.resolve(jsonStorage.cache ?? jsonStorage.get()).then(() => {
-                if (!force && !isEncrypting(channelId)) return content;
+                if (!force && !isEncrypting(channelId)) return { content, uploads };
 
-                const problem = getProblem(channelId, hasAttachments) ?? (getKey(channelId) ? undefined : MISSING_KEY);
+                const problem = getProblem(channelId) ?? (getKey(channelId) ? undefined : MISSING_KEY);
                 if (problem) {
                     showToast(problem);
                     throw new Error(problem);
                 }
                 // Discord sends failed messages again as they are
                 const isRetry = isEncrypted({ content }) && tryDecrypt(channelId, content) != null;
-                return !content || isRetry ? content : encrypt(content, getKey(channelId));
+                const key = getKey(channelId);
+                const encrypted = !content || isRetry ? content : encrypt(content, key);
+                return media.encryptUploads(uploads, key).then(encryptedUploads => ({ content: encrypted, uploads: encryptedUploads }), error => {
+                    showToast(FAILED_FILE);
+                    throw error;
+                });
             });
 
         const saveKey = (channelId: string, key: string) => {
@@ -153,21 +164,22 @@ export default plugin<Settings>({
             onModule("actions/MessageActionCreators.tsx", ({ default: actions }) => {
                 // Everything that sends a message ends up in this function
                 cleanup(valenced.patcher.instead(actions, "_sendMessage", ([channelId, message, options, ...rest], original) => {
-                    const hasAttachments = !!options?.attachmentsToUpload?.length;
-                    return prepare(channelId, message.content, hasAttachments)
-                        .then(content => original(channelId, { ...message, content }, options, ...rest));
+                    return prepare(channelId, message.content, options?.attachmentsToUpload).then(({ content, uploads }) => {
+                        const flags = uploads.some(media.isEncryptedUpload) ? withoutVoiceMessage(options.flags) : options?.flags;
+                        const newOptions = uploads.length ? { ...options, flags, attachmentsToUpload: uploads } : options;
+                        return original(channelId, { ...message, content }, newOptions, ...rest);
+                    });
                 }));
                 cleanup(valenced.patcher.instead(actions, "editMessage", ([channelId, id, message, ...rest], original) =>
-                    prepare(channelId, message.content, false, decrypted.has(id))
-                        .then(content => original(channelId, id, { ...message, content }, ...rest))
+                    prepare(channelId, message.content, [], decrypted.has(id))
+                        .then(({ content }) => original(channelId, id, { ...message, content }, ...rest))
                 ));
                 canEncrypt = true;
             }),
             // Keeps the message in the text box if it can't be sent
             onModule("modules/chat_input/native/accessories/ChatInputSendUtils.tsx", exports => {
                 cleanup(valenced.patcher.instead(exports, "chatInputHandleSendText", ([options, ...rest], original) => {
-                    const { channel, hasAttachmentsToUpload } = options.params;
-                    const problem = getProblem(channel.id, hasAttachmentsToUpload);
+                    const problem = getProblem(options.params.channel.id);
                     return problem ? showToast(problem) : original(options, ...rest);
                 }));
             }),
@@ -182,8 +194,14 @@ export default plugin<Settings>({
                     // The chat can't change while it is being drawn
                     [message, repliedTo].filter(it => it && isEncrypted(it)).forEach(it => setTimeout(() => showDecrypted(it!), 0));
 
-                    const isDecrypted = decrypted.get(message.id) === message.content;
-                    if (isDecrypted || isEncrypted(message) && isEncrypting(message.channel_id)) {
+                    const isTextDecrypted = decrypted.get(message.id) === message.content;
+                    const hasSealed = hasSealedFiles(message);
+                    if (hasSealed) setTimeout(() => media.showFiles(message), 0);
+                    if (isTextDecrypted) setTimeout(() => media.showPreviews(message), 0);
+
+                    const isDecrypted = !isEncrypted(message) && !hasSealed;
+                    const wasEncrypted = isTextDecrypted || media.hasDecryptedFiles(message);
+                    if (isDecrypted ? wasEncrypted : isEncrypting(message.channel_id)) {
                         const label = isDecrypted ? "encrypted" : "not decrypted";
                         row.message.edited = [row.message.edited, label].filter(Boolean).join(", ");
                     }
@@ -215,7 +233,7 @@ export default plugin<Settings>({
     SettingsComponent({ api: { jsonStorage } }) {
         const { Page } = valenced.components;
         const { TableRowGroup, TableSwitchRow, TextInput } = valenced.discord.design.Design;
-        const { sharedKey, encryptEverything } = jsonStorage.use() ?? defaultSettings;
+        const { sharedKey, encryptEverything, previewEverySite } = jsonStorage.use() ?? defaultSettings;
 
         return (
             <Page>
@@ -233,6 +251,12 @@ export default plugin<Settings>({
                         subLabel="Except chats that you turn encryption off in"
                         value={encryptEverything}
                         onValueChange={(value: boolean) => jsonStorage.set({ encryptEverything: value })}
+                    />
+                    <TableSwitchRow
+                        label="Link previews from every site"
+                        subLabel="Your phone loads previews in encrypted chats itself, so the site sees your IP address. When this is off, only well-known sites have them"
+                        value={previewEverySite}
+                        onValueChange={(value: boolean) => jsonStorage.set({ previewEverySite: value })}
                     />
                 </TableRowGroup>
             </Page>
