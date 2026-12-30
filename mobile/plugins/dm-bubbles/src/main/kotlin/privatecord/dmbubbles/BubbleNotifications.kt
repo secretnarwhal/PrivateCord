@@ -58,8 +58,12 @@ private const val BADGE_Y = (ICON_SIZE - AVATAR_SIZE) / 2f + AVATAR_SIZE * 0.21f
 /** Android limits this to the space that it has */
 private const val MAX_HEIGHT_DP = 10_000
 
+/** [avatar] is a URL, or the name of a drawable of Discord */
+internal class Chat(val id: String, val name: String, val avatar: String, val isGroup: Boolean)
+
 internal class BubbleNotifications(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
+    private val shortcuts = context.getSystemService(ShortcutManager::class.java)
 
     /** Posting goes through more than one of the hooked methods */
     private val prepared = ThreadLocal<Notification>()
@@ -70,7 +74,7 @@ internal class BubbleNotifications(private val context: Context) {
             val index = param.args.indexOfFirst { it is Notification }
             val tag = param.args.firstOrNull() as? String ?: return@hookAll
             val notification = param.args[index] as Notification
-            if (notification !== prepared.get() && isDM(tag, notification)) param.args[index] = withBubble(notification)
+            if (notification !== prepared.get() && isPrivateChat(tag, notification)) param.args[index] = withBubble(notification)
         }
     } + listOf("cancel", "cancelAsUser").flatMap { name ->
         hookAll(name) { param ->
@@ -101,34 +105,36 @@ internal class BubbleNotifications(private val context: Context) {
     )
 
     /** Returns false if the user has to allow bubbles first */
-    fun open(channelId: String, name: String, avatarUrl: String): Boolean {
-        if (!isAllowed(channelId)) return false
+    fun open(chat: Chat): Boolean {
+        if (!isAllowed(chat.id)) return false
 
-        val builder = getConversation(channelId, name, avatarUrl).setOnlyAlertOnce(true)
-        post(channelId, prepare(channelId, builder, unread = 0, getActive(TAG_PREFIX + channelId)?.extras?.getLongArray(MESSAGE_IDS), isExpanded = true))
+        val builder = getConversation(chat).setOnlyAlertOnce(true)
+        post(chat.id, prepare(chat.id, builder, unread = 0, getActive(TAG_PREFIX + chat.id)?.extras?.getLongArray(MESSAGE_IDS), isExpanded = true))
         return true
     }
 
     /** Discord shows messages itself while it's open, so this only adds them to the bubble */
     @Synchronized
-    fun receive(channelId: String, name: String, avatarUrl: String, messageId: Long, text: String) {
-        if (!isAllowed(channelId)) return
-        val active = getActive(TAG_PREFIX + channelId)
+    fun receive(chat: Chat, messageId: Long, senderName: String, text: String) {
+        if (!isAllowed(chat.id)) return
+        val active = getActive(TAG_PREFIX + chat.id)
         val ids = active?.extras?.getLongArray(MESSAGE_IDS) ?: longArrayOf()
         if (messageId in ids) return
 
-        val builder = getConversation(channelId, name, avatarUrl).setOnlyAlertOnce(true)
+        val builder = getConversation(chat).setOnlyAlertOnce(true)
         val messages = (builder.style as MessagingStyle).messages
-        val sender = messages.mapNotNull { it.senderPerson }.lastOrNull() ?: Person.Builder().setName(name).build()
+        // Discord's own have an avatar. The name can be another one there, but that only matters in groups
+        val sender = messages.mapNotNull { it.senderPerson }.lastOrNull { !chat.isGroup || it.name == senderName }
+            ?: Person.Builder().setName(senderName).build()
         val message = MessagingStyle.Message(text, (messageId shr 22) + DISCORD_EPOCH, sender)
         val unread = active?.extras?.getInt(UNREAD_COUNT) ?: 0
         val shownUnread = minOf(unread, ids.size, MessagingStyle.MAXIMUM_RETAINED_MESSAGES - 1)
         setMessages(builder, messages.takeLast(shownUnread) + message)
 
         val isHidden = active == null || active.bubbleMetadata?.isNotificationSuppressed == true
-        val notification = prepare(channelId, builder, unread + 1, (ids.takeLast(shownUnread) + messageId).toLongArray(), isHidden)
+        val notification = prepare(chat.id, builder, unread + 1, (ids.takeLast(shownUnread) + messageId).toLongArray(), isHidden)
         notification.extras.putLong(LATEST_MESSAGE_ID, messageId)
-        post(channelId, notification)
+        post(chat.id, notification)
     }
 
     /** Messages can arrive here before Discord's JS part knows them, so this gets the last one that was read */
@@ -143,37 +149,48 @@ internal class BubbleNotifications(private val context: Context) {
         manager.notify(TAG_PREFIX + channelId, 0, notification)
     }
 
-    private fun getConversation(channelId: String, name: String, avatarUrl: String): Notification.Builder {
-        val active = getActive(TAG_PREFIX + channelId)
+    private fun getConversation(chat: Chat): Notification.Builder {
+        val active = getActive(TAG_PREFIX + chat.id)
         if (active?.getLargeIcon() != null) return Notification.Builder.recoverBuilder(context, active)
-        val avatar = URL(avatarUrl).openStream().use(BitmapFactory::decodeStream)
-        return createConversation(channelId, Person.Builder().setName(name).setIcon(toBubbleIcon(avatar)).build(), avatar)
+        return createConversation(chat, loadAvatar(chat.avatar))
     }
 
-    private fun createConversation(channelId: String, person: Person, avatar: Bitmap): Notification.Builder {
-        val shortcuts = context.getSystemService(ShortcutManager::class.java)
-        val known = shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_DYNAMIC or ShortcutManager.FLAG_MATCH_CACHED)
-        if (known.none { it.id == channelId }) {
+    private fun loadAvatar(avatar: String): Bitmap {
+        if ("://" in avatar) return URL(avatar).openStream().use(BitmapFactory::decodeStream)
+        val resources = context.resources
+        // Valenced renames the app, but not necessarily its resources
+        val resourcePackage = resources.getResourcePackageName(context.applicationInfo.icon)
+        return BitmapFactory.decodeResource(resources, resources.getIdentifier(avatar, "drawable", resourcePackage))
+    }
+
+    private fun getShortcut(channelId: String) =
+        shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_DYNAMIC or ShortcutManager.FLAG_MATCH_CACHED).find { it.id == channelId }
+
+    private fun createConversation(chat: Chat, avatar: Bitmap): Notification.Builder {
+        val person = Person.Builder().setName(chat.name).setIcon(toBubbleIcon(avatar)).build()
+        if (getShortcut(chat.id) == null) {
             shortcuts.pushDynamicShortcut(
-                ShortcutInfo.Builder(context, channelId)
-                    .setShortLabel(person.name!!)
+                ShortcutInfo.Builder(context, chat.id)
+                    .setShortLabel(chat.name)
                     .setIcon(person.icon)
                     .setPerson(person)
                     .setLongLived(true)
                     .setCategories(setOf(CONVERSATION, SHARE_TARGET))
                     .setIntent(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.com/channels/@me/$channelId"))
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.com/channels/@me/${chat.id}"))
                             .setPackage(context.packageName)
                     )
                     .build()
             )
         }
+        val style = MessagingStyle(person).addMessage("Chat bubble", System.currentTimeMillis(), person)
+        if (chat.isGroup) style.setConversationTitle(chat.name).setGroupConversation(true)
         val builder = Notification.Builder(context, DM_CHANNEL)
             .setSmallIcon(context.applicationInfo.icon)
             .setLargeIcon(avatar)
-            .setShortcutId(channelId)
+            .setShortcutId(chat.id)
             .setCategory(Notification.CATEGORY_MESSAGE)
-            .setStyle(MessagingStyle(person).addMessage("Chat bubble", System.currentTimeMillis(), person))
+            .setStyle(style)
         // Doesn't make a sound. Older versions of Android don't show a bubble then
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             builder.setGroup(TAG_PREFIX).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
@@ -183,11 +200,15 @@ internal class BubbleNotifications(private val context: Context) {
 
     private fun getActive(tag: String) = manager.activeNotifications.find { it.tag == tag }?.notification
 
-    private fun isDM(tag: String, notification: Notification): Boolean {
+    private fun isPrivateChat(tag: String, notification: Notification): Boolean {
         val channelId = notification.shortcutId
         return channelId != null && tag == TAG_PREFIX + channelId && notification.getLargeIcon() != null &&
-            !notification.extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION)
+            (!notification.extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION) || isGroup(channelId, notification))
     }
+
+    /** The channels of servers are group conversations as well, but their links have the ID of the server */
+    private fun isGroup(channelId: String, notification: Notification) =
+        notification.channelId == DM_CHANNEL || "/@me/" in getShortcut(channelId)?.intent?.dataString.orEmpty()
 
     private fun withBubble(notification: Notification): Notification {
         val builder = Notification.Builder.recoverBuilder(context, notification)
@@ -232,7 +253,8 @@ internal class BubbleNotifications(private val context: Context) {
     }
 
     private fun setMessages(builder: Notification.Builder, messages: List<MessagingStyle.Message>) {
-        val style = MessagingStyle((builder.style as MessagingStyle).user)
+        val old = builder.style as MessagingStyle
+        val style = MessagingStyle(old.user).setConversationTitle(old.conversationTitle).setGroupConversation(old.isGroupConversation)
         messages.forEach(style::addMessage)
         builder.setStyle(style)
     }

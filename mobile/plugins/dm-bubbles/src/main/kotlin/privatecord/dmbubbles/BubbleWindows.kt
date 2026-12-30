@@ -67,7 +67,7 @@ internal class BubbleWindows(
     private val onChange: () -> Unit,
     private val onKeyboardChange: (height: Double) -> Unit,
 ) : Application.ActivityLifecycleCallbacks {
-    /** The DM whose bubble is in use, null when that's Discord's main window or none */
+    /** The chat whose bubble is in use, null when that's Discord's main window or none */
     @Volatile
     var activeChannel: String? = null
         private set(value) {

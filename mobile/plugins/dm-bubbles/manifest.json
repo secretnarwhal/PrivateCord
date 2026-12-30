@@ -2,10 +2,10 @@
     "format": 1,
     "id": "privatecord.dm-bubbles",
     "name": "DM Bubbles",
-    "description": "Floating chat bubbles for direct messages, one per person. Needs Android 12 or newer.",
+    "description": "Floating chat bubbles for direct messages and groups, one per chat. Needs Android 12 or newer.",
     "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
     "icon": "ChatIcon",
-    "version": "1.1.4",
+    "version": "1.2.0",
     "dependencies": {
         "valenced.api": { "version": ">=1 <2" },
         "discord": { "version": "*" }

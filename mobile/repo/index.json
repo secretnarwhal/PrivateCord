@@ -29,17 +29,17 @@
         },
         "privatecord.dm-bubbles": {
             "name": "DM Bubbles",
-            "description": "Floating chat bubbles for direct messages, one per person. Needs Android 12 or newer.",
+            "description": "Floating chat bubbles for direct messages and groups, one per chat. Needs Android 12 or newer.",
             "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
             "icon": "ChatIcon",
             "channels": {
-                "latest": "1.1.4"
+                "latest": "1.2.0"
             },
             "versions": {
-                "1.1.4": {
-                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.dm-bubbles@1.1.4.zip",
-                    "sha256": "8468549867e62a4ea84a80badda0c71bec2feaaaba9ec9c1a59eb33dac72e855",
-                    "size": 30821,
+                "1.2.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.dm-bubbles@1.2.0.zip",
+                    "sha256": "bfbf747190988a89d4ff59765dfd739640edacebdf6dd8408b7696a72ffd752e",
+                    "size": 32205,
                     "dependencies": {
                         "valenced.api": {
                             "version": ">=1 <2"

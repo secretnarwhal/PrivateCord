@@ -10,7 +10,7 @@ PrivateCord's plugins for the real Discord app, on top of [Valenced](https://val
 | Edit Locally   | Hold any message to change its text, only for you. MessageEditor on desktop                                    |
 | Chat Tray      | A tray in the chat bar with GIFs, stickers, gifts and the switches of the other plugins. Buttons can be pinned |
 | Translate      | Translates a message, or everything that you send or get, with Google Translate                                |
-| DM Bubbles     | Floating chat bubbles for direct messages, one per person. Needs Android 12 or newer                           |
+| DM Bubbles     | Floating chat bubbles for direct messages and groups, one per chat. Needs Android 12 or newer                  |
 | More Reactions | A second row of your most used reactions when you hold a message                                               |
 | Voice Preview  | Listen to a voice message before you send or delete it                                                         |
 
@@ -28,7 +28,7 @@ The ZIP files in [`repo`](repo) can also be installed one by one.
 ## Chat bubbles
 
 1. In DM Bubbles' settings, open Android's bubble settings and choose "All conversations can bubble"
-2. Every new direct message then comes with a bubble that shows how many are unread, also while you're in another chat in the app. To open one yourself, press the bubble button at the top of a direct message
+2. Every new message in a DM or group then comes with a bubble that shows how many are unread, also while you're in another chat in the app. To open one yourself, press the bubble button at the top of the chat
 
 A bubble only has its own chat. Whatever leaves that chat opens in the full app, and so does the button at the top of the bubble.
 

@@ -21,6 +21,7 @@ interface SharedContent {
 // Has to match `BUBBLE_TEXT` in the Kotlin part
 const BUBBLE_TEXT = "privatecord.dm-bubble";
 const DM = 1;
+const GROUP_DM = 3;
 const DM_GUILD = "@me";
 
 const MODULES = {
@@ -38,11 +39,13 @@ const MODULES = {
 };
 const KEYBOARD_UI_STORE = "modules/keyboard/native/KeyboardUIStore.native.tsx";
 const NOTIFICATION_UTILS = "modules/notifications/NotificationTextUtils.tsx";
+const AVATAR_UTILS = "utils/AvatarUtils.tsx";
+const CHANNEL_NAME_UTILS = "modules/channel/useChannelName.tsx";
 type Modules = Record<keyof typeof MODULES | "Reanimated", any>;
 
 const defaultSettings: Settings = { moduleIds: {} };
 
-/** The DM whose bubble is in use, null when that's the main window or none */
+/** The chat whose bubble is in use, null when that's the main window or none */
 let activeChannel: string | null = null;
 /** The same one, but only while its window has the focus. Nobody reads a bubble without it */
 let focusedChannel: string | null = null;
@@ -242,22 +245,46 @@ function Bubble({ channelId, moduleIds }: { channelId: string; moduleIds: Settin
         : <NotLoaded channelId={channelId} />;
 }
 
-/** The person in a DM, as the Kotlin part needs them */
-function getPerson(channelId: string) {
-    const { ChannelStore, UserStore } = valenced.discord.flux.Stores;
-    const user = UserStore.getUser(ChannelStore.getChannel(channelId).getRecipientId());
+const getUserName = (user: any): string => user.globalName ?? user.username;
+
+/** A DM or group, as the Kotlin part needs it */
+function getChat(channelId: string) {
+    const { ChannelStore, RelationshipStore, UserStore } = valenced.discord.flux.Stores;
+    const channel = ChannelStore.getChannel(channelId);
+
+    if (channel.type === GROUP_DM) {
+        const { lookupModuleWithImportedPath } = valenced.discord.utils.modules.finders;
+        const [avatarUtils] = lookupModuleWithImportedPath(AVATAR_UTILS);
+        const [channelNameUtils] = lookupModuleWithImportedPath(CHANNEL_NAME_UTILS);
+        // Groups without an icon have one of the pictures that come with the app
+        const icon: string | number = avatarUtils.default.getChannelIconURL({
+            id: channelId,
+            icon: channel.icon,
+            applicationId: channel.getApplicationId(),
+            size: 96
+        });
+        return {
+            id: channelId,
+            name: channelNameUtils.computeChannelName(channel, UserStore, RelationshipStore),
+            avatar: typeof icon === "number" ? valenced.react.ReactNative.Image.resolveAssetSource(icon).uri : icon,
+            isGroup: true
+        };
+    }
+
+    const user = UserStore.getUser(channel.getRecipientId());
     const avatarPath = user.avatar
         ? `avatars/${user.id}/${user.avatar}.png?size=256`
         : `embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`;
-    return [user.globalName ?? user.username, `https://cdn.discordapp.com/${avatarPath}`];
+    return { id: channelId, name: getUserName(user), avatar: `https://cdn.discordapp.com/${avatarPath}`, isGroup: false };
 }
 
-const isDM = (channelId: string) => valenced.discord.flux.Stores.ChannelStore.getChannel(channelId)?.type === DM;
+const isPrivateChat = (channelId: string) =>
+    [DM, GROUP_DM].includes(valenced.discord.flux.Stores.ChannelStore.getChannel(channelId)?.type);
 
 /** Android's notifications only bring bubbles for messages that arrive while Discord isn't open */
 function receiveMessage(message: any) {
     const channelId = message.channel_id;
-    if (!isDM(channelId) || channelId === focusedChannel || valenced.react.ReactNative.AppState.currentState !== "active") return;
+    if (!isPrivateChat(channelId) || channelId === focusedChannel || valenced.react.ReactNative.AppState.currentState !== "active") return;
 
     // Discord loads this for its own banner
     const [utils] = valenced.discord.utils.modules.finders.lookupModuleWithImportedPath(NOTIFICATION_UTILS);
@@ -265,22 +292,23 @@ function receiveMessage(message: any) {
     if (!utils.shouldNotify(message, channelId, includesOpenChat)) return;
 
     const { ChannelStore, UserStore } = valenced.discord.flux.Stores;
-    const { body } = utils.makeTextChatNotification(ChannelStore.getChannel(channelId), message, UserStore.getUser(message.author.id));
+    const author = UserStore.getUser(message.author.id);
+    const { body } = utils.makeTextChatNotification(ChannelStore.getChannel(channelId), message, author);
     return valenced.modules.native.callNativeMethod(
         "privatecord.dm-bubbles.receive",
-        [channelId, ...getPerson(channelId), message.id, body || "Sent an attachment"]
+        [getChat(channelId), message.id, getUserName(author), body || "Sent an attachment"]
     );
 }
 
 function markAsRead(channelId: string) {
     const { ReadStateStore } = valenced.discord.flux.Stores;
-    if (!isDM(channelId) || ReadStateStore.hasUnread(channelId)) return;
+    if (!isPrivateChat(channelId) || ReadStateStore.hasUnread(channelId)) return;
     return valenced.modules.native.callNativeMethod("privatecord.dm-bubbles.mark-as-read", [channelId, ReadStateStore.ackMessageId(channelId) ?? "0"]);
 }
 
 function openBubble(channelId: string) {
     valenced.modules.native
-        .callNativeMethod("privatecord.dm-bubbles.open", [channelId, ...getPerson(channelId)])
+        .callNativeMethod("privatecord.dm-bubbles.open", [getChat(channelId)])
         .then(isAllowed => {
             if (isAllowed) return;
             const { Text } = valenced.discord.design.Design;
@@ -363,7 +391,7 @@ export default plugin<Settings>({
             cleanup(instead(Buttons, "type", (args, original) => {
                 const { channelId } = args[0];
                 const buttons = original(...args);
-                if (!buttons || !isDM(channelId)) return buttons;
+                if (!buttons || !isPrivateChat(channelId)) return buttons;
                 return valenced.react.React.cloneElement(
                     buttons,
                     {},
@@ -430,8 +458,8 @@ export default plugin<Settings>({
                     <TableRow
                         label="Android's bubble settings"
                         subLabel={callNative("are-allowed")
-                            ? "New direct messages open as bubbles"
-                            : "Choose \"All conversations can bubble\" to get a bubble for every new direct message"}
+                            ? "New messages in DMs and groups open as bubbles"
+                            : "Choose \"All conversations can bubble\" to get a bubble for every new message in DMs and groups"}
                         icon={<TableRowAssetIcon name="ChatIcon" />}
                         arrow
                         onPress={() => callNative("open-settings")}

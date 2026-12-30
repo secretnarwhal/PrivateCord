@@ -64,11 +64,11 @@ val dmBubbles = plugin {
             registerNativeMethod("privatecord.dm-bubbles.are-allowed") { notifications.areAllowed() }
             registerNativeMethod("privatecord.dm-bubbles.open-settings") { notifications.openSettings() }
             registerNativeMethod("privatecord.dm-bubbles.open-app") { (path) -> windows.openApp(path as String?) }
-            registerNativeAsyncMethod("privatecord.dm-bubbles.open") { (channelId, name, avatarUrl) ->
-                notifications.open(channelId as String, name as String, avatarUrl as String)
+            registerNativeAsyncMethod("privatecord.dm-bubbles.open") { (chat) ->
+                notifications.open(toChat(chat))
             }
-            registerNativeAsyncMethod("privatecord.dm-bubbles.receive") { (channelId, name, avatarUrl, messageId, text) ->
-                notifications.receive(channelId as String, name as String, avatarUrl as String, (messageId as String).toLong(), text as String)
+            registerNativeAsyncMethod("privatecord.dm-bubbles.receive") { (chat, messageId, sender, text) ->
+                notifications.receive(toChat(chat), (messageId as String).toLong(), sender as String, text as String)
             }
             registerNativeAsyncMethod("privatecord.dm-bubbles.mark-as-read") { (channelId, messageId) ->
                 notifications.markAsRead(channelId as String, (messageId as String).toLong())
@@ -77,4 +77,8 @@ val dmBubbles = plugin {
     }
 
     stop { stop?.invoke() }
+}
+
+private fun toChat(value: Any?) = (value as Map<*, *>).let {
+    Chat(it["id"] as String, it["name"] as String, it["avatar"] as String, it["isGroup"] as Boolean)
 }
