@@ -34,6 +34,13 @@ export const uint = (value: number | bigint | string, length: number) => {
 
 export const id = (snowflake: string) => uint(snowflake, 8);
 
+/** Discord's ids count from 2015 */
+const DISCORD_EPOCH = 1_420_070_400_000;
+/** When something with this id was made */
+export const getTime = (snowflake: string) => Number(BigInt(snowflake) >> 22n) + DISCORD_EPOCH;
+/** The first id of a time */
+export const toSnowflake = (time: number) => (BigInt(Math.max(time - DISCORD_EPOCH, 0)) << 22n).toString();
+
 const HEX = "0123456789abcdef";
 export const toHex = (bytes: Uint8Array) => Array.from(bytes, byte => HEX[byte >> 4] + HEX[byte & 15]).join("");
 

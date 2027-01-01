@@ -317,7 +317,7 @@ For members that the creator has no secure chat with. Anybody who has the key an
 - The number is the current one + 1, at most 2^31. It is only for people, and never decides anything.
 - **A group key is only used to send if its copy was locked with the 1:1 key that was current when it was opened**, and that chat had no warning. After the user accepted a new key of a member, make a new group key. Somebody with an old 1:1 key could have made it otherwise. With an older 1:1 key it can only be used to read. If the current key can't be used to send, ask for a share, or make a new one.
 - Everybody can open the key from the chat later, so it is used right away. No CONFIRM is needed.
-- When somebody joins or leaves, member number n waits n × 3 seconds and then makes a new key, if nobody else did. The same goes for a rotation after 7 days or 300 messages.
+- When somebody joined or left, or after 7 days or 300 messages, whoever writes next makes a new key first and sends their message with it. If two do that at once, the tie rule decides.
 - Each copy counts as a message of its 1:1 chat. 1:1 keys that are due are rotated first, also in chats where nobody writes. Otherwise an old stolen 1:1 key would open new group keys.
 - While a 1:1 chat has a warning, its partner gets no copy, and copies from them aren't used.
 - The UI lists who has no copy: no plugin, or no secure chat with anybody who has the key.
@@ -397,6 +397,8 @@ A port is done when it reads and writes the same bytes as the other platforms, a
 4. **Writing.** What the port makes can be checked by reading it again, and by sending it to somebody with the desktop plugin.
 5. **The rules of 1:1 chats.** Port [`dm.ts`](protocol/dm.ts) function by function. It has no network or UI code: messages go in, and the new state and what to post come out. Writing it again from the text above isn't a good idea, because the difficult cases are in the order of events.
 6. **Groups and linked devices.** Linked devices can come later. A port without them fills device boxes with random bytes.
+
+[`engine.ts`](protocol/engine.ts) connects all of this to a chat app: the order of messages, catching up after being offline, saving, posting and asking for missing keys. It only needs the few functions of `Platform`, so it shows what an app has to offer. [`engine.test.ts`](protocol/engine.test.ts) runs it against a simulated Discord.
 
 Worth porting too: [`protocol.test.ts`](protocol/protocol.test.ts) for the formats, and [`chat.test.ts`](protocol/chat.test.ts), which simulates chats with devices that are offline, deleted messages and attacks. Its random runs found most of the mistakes in this code.
 

@@ -10,7 +10,7 @@ import { pbkdf2Sync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { concat, toBase64, toHex, uint } from "./bytes";
+import { concat, toBase64, toHex, toSnowflake,uint } from "./bytes";
 import { Random, seal, sha256 } from "./crypto";
 import { BACKUP_ITERATIONS, createDevicesMessage, createQrCodes, EntryKind, finishBackup, PasswordKind, startBackup, Transfer, writeTransfer } from "./devices";
 import { createState, DmState, getOutbox, handle, rotate, start } from "./dm";
@@ -56,7 +56,7 @@ export function createVectors() {
         const initiatorSeed = toHex(alice.pending!.seed);
         const post = (sender: "alice" | "bob") => {
             const text = toText(getOutbox(sender === "alice" ? alice : bob)[0]);
-            const message = { id: String(BigInt(TIME) << 22n | BigInt(messages++)), senderId: sender === "alice" ? ALICE : BOB, text };
+            const message = { id: String(BigInt(toSnowflake(TIME)) + BigInt(messages++)), senderId: sender === "alice" ? ALICE : BOB, text };
             alice = handle(alice, aliceChat, message, TIME, aliceRandom).state;
             bob = handle(bob, bobChat, message, TIME, bobRandom).state;
             return text;

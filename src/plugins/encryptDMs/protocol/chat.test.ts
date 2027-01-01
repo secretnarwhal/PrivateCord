@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fromBase64, toBase64, toHex } from "./bytes";
+import { fromBase64, toBase64, toHex, toSnowflake } from "./bytes";
 import { ALICE, BOB, createRandom, deriveKey, DM } from "./createVectors";
 import { accept, confirmByUse, createState, decline, DmEvent, DmState, findKey, getEntries, getOutbox, getRequests, getSendKey, handle, handleDeleted, handleDeviceKeys, restoreBackup, rotate, ROTATE_AFTER_MS, shouldRotate, start, verify } from "./dm";
 import { Chat, getSafetyCode, hashInit } from "./handshake";
@@ -46,7 +46,7 @@ const createDevice = (userId: string, { linkKey, passwordKey }: Partial<Chat> = 
 
 const post = (server: Server, senderId: string, text: string) => {
     server.now += 1000;
-    const message = { id: String(BigInt(server.now) << 22n | BigInt(server.log.length)), senderId, text };
+    const message = { id: String(BigInt(toSnowflake(server.now)) + BigInt(server.log.length)), senderId, text };
     server.log.push(message);
     return message;
 };
@@ -902,6 +902,18 @@ test("a restored backup isn't used before there is a new key", () => {
             assert(!bob.state.isVerified);
         }
     }
+});
+
+test("messages from before a rotation aren't marked as old", () => {
+    const { server, alice, bob } = connect();
+    const { keyId } = alice.state.session!;
+    const before = server.now;
+    server.now += ROTATE_AFTER_MS;
+    renew(alice);
+    settle(server, alice, bob);
+    assert.equal(findKey(bob.state, keyId, before)?.isOutdated, false);
+    assert.equal(findKey(bob.state, keyId, server.now + 60_000)?.isOutdated, false);
+    assert.equal(findKey(bob.state, keyId, server.now + 3_600_000)?.isOutdated, true);
 });
 
 test("nothing leads back to a password once there was a key", () => {

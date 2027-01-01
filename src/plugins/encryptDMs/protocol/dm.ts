@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { fromBase64, isEqual, toHex, uint } from "./bytes";
+import { fromBase64, getTime, isEqual, toHex, uint } from "./bytes";
 import { derive, Random } from "./crypto";
 import { createDevicesMessage, Entry, EntryKind, MAX_ENTRIES, openDevicesMessage } from "./devices";
 import { acceptConfirm, acceptReply, Chat, createConfirm, createInit, createReply, hashInit, hashReply, Init, isFresh, isNextInit, NO_KEY_ID, openDeviceBox, Pending, readConfirm, readInit, readReply, Session } from "./handshake";
@@ -134,7 +134,6 @@ const addInit = (state: DmState, hash: string): DmState => ({ ...state, seen: ad
 const last = <T>(record: Record<string, T>, count: number) => Object.fromEntries(Object.entries(record).slice(-count));
 const filterReplies = (replies: DmState["replies"], isKept: (reply: Reply) => boolean) =>
     Object.fromEntries(Object.entries(replies).filter(([, reply]) => isKept(reply)));
-const getTime = (snowflake: string) => Number(BigInt(snowflake) >> 22n);
 
 const isStarting = ({ pending }: DmState) => pending !== undefined && isFresh(pending.base);
 const isStartReady = ({ ready }: DmState) => ready !== undefined && isFresh(ready.session.base);
@@ -216,7 +215,8 @@ type Source =
     /** The device box of another device of the user */
     | { kind: "device"; previous: string; isConfirmedByPartner: boolean; };
 
-const shareKeys = (state: DmState, chat: Chat, random: Random): DmState => {
+/** Gives the keys of this chat to the linked devices */
+export const shareKeys = (state: DmState, chat: Chat, random: Random): DmState => {
     if (!chat.linkKey) return state;
     const bytes = fromBase64(createDevicesMessage(chat.linkKey, chat.userId, chat.channelId, getEntries(state).slice(-MAX_ENTRIES), random));
     return addMine({ ...state, resend: [...state.resend, bytes] }, bytes);
