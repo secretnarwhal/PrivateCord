@@ -11,6 +11,7 @@ package privatecord.encryptdms
 import android.content.Context
 import android.util.Base64
 import app.valenced.plugins.plugin
+import app.valenced.xposed.api.HostScope
 import app.valenced.xposed.api.callJSMethod
 import app.valenced.xposed.api.registerNativeAsyncMethod
 import app.valenced.xposed.api.registerNativeMethod
@@ -23,7 +24,7 @@ import kotlin.coroutines.startCoroutine
 
 private const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
 
-private fun callJS(name: String, value: String) =
+private fun HostScope.callJS(name: String, value: String) =
     suspend { callJSMethod("privatecord.encrypt-dms.$name", listOf(value)) }.startCoroutine(Continuation(EmptyCoroutineContext) {})
 
 @Suppress("unused")
@@ -57,7 +58,7 @@ val encryptDMs = plugin {
             val picker = FilePicker(MAX_BACKUP_BYTES) { callJS("picked", if (it?.isEmpty() == true) "error" else it?.let(::toBase64).orEmpty()) }
             registerNativeMethod("privatecord.encrypt-dms.pick-backup") { picker.open() }
 
-            val scanner = QrScanner(context, ::callJS)
+            val scanner = QrScanner(context) { name, value -> callJS(name, value) }
             registerNativeMethod("privatecord.encrypt-dms.open-scanner") { (text) -> scanner.open(text as String) }
             registerNativeMethod("privatecord.encrypt-dms.update-scanner") { (text) -> scanner.update(text as String) }
             registerNativeMethod("privatecord.encrypt-dms.close-scanner") { scanner.close() }
