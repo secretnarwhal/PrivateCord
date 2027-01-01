@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { DmState } from "../../../src/plugins/encryptDMs/protocol/dm";
-import { getSafetyCode, NO_KEY_ID } from "../../../src/plugins/encryptDMs/protocol/handshake";
-import { PASSWORD_TEXTS, WARNINGS } from "../../../src/plugins/encryptDMs/protocol/texts";
+import { DmState } from "../../../src/plugins/secureChats/protocol/dm";
+import { getSafetyCode, NO_KEY_ID } from "../../../src/plugins/secureChats/protocol/handshake";
+import { WARNINGS } from "../../../src/plugins/secureChats/protocol/texts";
 import { showToast } from "../../shared/discord";
 import { openSheet } from "../../shared/sheets";
 import { getChatName, getEngine, getNames, hasLoadFailed, useEngine } from "./secureChats";
@@ -14,8 +14,7 @@ import { getChatName, getEngine, getNames, hasLoadFailed, useEngine } from "./se
 interface Chat {
     channelId: string;
     useIsOff(): boolean;
-    onTurnOn(): void;
-    onTurnOff(): void;
+    setOff(value: boolean): void;
 }
 
 const CODE_COLUMNS = 4;
@@ -37,32 +36,32 @@ function Action({ text, variant, onPress }: { text: string; variant?: string; on
     const press = () => {
         setIsBusy(true);
         onPress().catch(error => {
-            console.error("EncryptDMs", error);
+            console.error("SecureChats", error);
             showToast("That didn't work. Check your connection and try again");
         }).then(() => setIsBusy(false));
     };
     return <Button text={text} variant={variant} loading={isBusy} disabled={isBusy} onPress={press} />;
 }
 
-function OffWarning({ useIsOff, onTurnOn }: Chat) {
+function OffWarning({ useIsOff, setOff }: Chat) {
     const { Button } = valenced.discord.design.Design;
     if (!useIsOff()) return null;
     return (
         <>
             <Body>You turned encryption off in this chat. Discord can read what you send.</Body>
-            <Button text="Turn encryption on" onPress={onTurnOn} />
+            <Button text="Turn encryption on" onPress={() => setOff(false)} />
         </>
     );
 }
 
-/** For chats without a key, because anybody can write something that looks encrypted */
-function TurnOff(chat: Chat) {
+/** Also for chats without a key, because anybody can write something that looks encrypted */
+function TurnOff({ useIsOff, setOff }: Chat) {
     const { Button } = valenced.discord.design.Design;
-    if (chat.useIsOff()) return <OffWarning {...chat} />;
+    if (useIsOff()) return null;
     return (
         <>
-            <Body>Nothing is sent here without a key. If you don't want to encrypt this chat, you can turn that off.</Body>
-            <Button text="Turn encryption off here" variant="destructive" onPress={chat.onTurnOff} />
+            <Body>If you don't want to encrypt this chat, you can turn that off. Discord can read what you send then.</Body>
+            <Button text="Turn encryption off here" variant="secondary" onPress={() => setOff(true)} />
         </>
     );
 }
@@ -112,7 +111,7 @@ function Dm(chat: Chat) {
     if (state?.pending?.base === NO_KEY_ID || state?.ready?.session.base === NO_KEY_ID || state?.approval) return (
         <>
             <Body>
-                Waiting for {name}. Both of you need EncryptDMs, and this continues by itself once they are online.
+                Waiting for {name}. Both of you need SecureChats, and this continues by itself once they are online.
                 {state.isSecure ? " Nothing is sent in this chat until then." : " Until then this chat works like before."}
             </Body>
             {!state.ready && <Action text={state.session ? "Keep the old key" : "Cancel"} variant="secondary" onPress={() => engine.decline(channelId, undefined)} />}
@@ -127,17 +126,13 @@ function Dm(chat: Chat) {
                     : `Agree on a key with ${name}, without sending a password. It's safe against quantum computers, and Discord can't read what you write.`}
             </Body>
             <Action text="Start secure chat" onPress={start} />
-            {state?.isSecure && <TurnOff {...chat} />}
         </>
     );
 
-    const { password } = state.session;
     return (
         <>
             <Title color={state.isVerified ? "text-feedback-positive" : undefined}>{state.isVerified ? "Verified" : "Encrypted"}</Title>
-            <OffWarning {...chat} />
             {!chat.useIsOff() && <Body>{state.isRestored ? "This key is from a backup. Messages can be sent once there is a new one." : "New messages and files are encrypted. Keys are replaced by themselves every week."}</Body>}
-            {password && !state.isVerified && <Body>{PASSWORD_TEXTS[password]}</Body>}
             {record?.unsafe && <Body>A device that you unlinked can still read this chat until {name} is online and the key was replaced.</Body>}
             <Code channelId={channelId} state={state} name={name} />
             <Body>Something doesn't work? You can start again with a new key. {name} is asked whether that's right.</Body>
@@ -167,10 +162,8 @@ function Group(chat: Chat) {
     return (
         <>
             <Title>Encrypted</Title>
-            <OffWarning {...chat} />
             <Body>{session ? `Everybody uses key ${session.epoch}.` : "This device doesn't have the newest key. Others are asked for it, and a new one is made when you write."}</Body>
-            {!session && !chat.useIsOff() && <TurnOff {...chat} />}
-            {session && without.length > 0 && <Body>Can't read new messages: {getNames(without)}. They need EncryptDMs and a secure chat with somebody in this group.</Body>}
+            {session && without.length > 0 && <Body>Can't read new messages: {getNames(without)}. They need SecureChats and a secure chat with somebody in this group.</Body>}
         </>
     );
 }
@@ -183,7 +176,11 @@ function SecureChat(chat: Chat) {
         <View style={{ padding: 16, gap: 12 }}>
             {!channel?.isDM() && !channel?.isGroupDM() ? <Body>Only direct messages and groups can have a secure chat.</Body>
                 : !engine ? <Body>{hasLoadFailed() ? "Your keys couldn't be loaded, so nothing is sent in direct messages and groups. Restart Discord to try again." : "Loading…"}</Body>
-                    : channel.isDM() ? <Dm {...chat} /> : <Group {...chat} />}
+                    : <>
+                        {engine.isSecure(chat.channelId) && <OffWarning {...chat} />}
+                        {channel.isDM() ? <Dm {...chat} /> : <Group {...chat} />}
+                        {engine.isSecure(chat.channelId) && <TurnOff {...chat} />}
+                    </>}
         </View>
     );
 }

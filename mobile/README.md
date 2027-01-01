@@ -4,7 +4,8 @@ PrivateCord's plugins for the real Discord app, on top of [Valenced](https://val
 
 | Plugin         | What it does                                                                                                   |
 | -------------- | -------------------------------------------------------------------------------------------------------------- |
-| EncryptDMs     | Encrypts messages and files, like on desktop. Start a secure chat in the tray or with `/secure`, or set a key yourself with `/encrypt` |
+| SecureChats    | Encrypts direct messages and groups without a password, like on desktop. Start in the tray or with `/secure`     |
+| EncryptDMs     | Encrypts messages and files with a key that you share with others. Set it in the tray or with `/encrypt`       |
 | GhostMessages  | `/ghost`, a prefix or a mode for messages that delete themselves right after they arrive                       |
 | GifVault       | Folders, names, tags, search and sorting for your favorite GIFs. Hold a GIF or a folder in the GIF picker      |
 | Edit Locally   | Hold any message to change its text, only for you. MessageEditor on desktop                                    |
@@ -45,7 +46,9 @@ Without the cloud, press Copy vault in GifVault's settings on desktop and send i
 
 One of you presses Start secure chat, and your plugins agree on a key by themselves. To be sure that nobody is in between, compare the codes in person or in a call.
 
-To use the same chats on your phone and computer, press Link phone in EncryptDMs on your computer and scan the codes with the plugin on your phone. Don't show them to anybody, they have your keys.
+SecureChats and EncryptDMs can both be on. EncryptDMs leaves the chats alone that SecureChats encrypts, and still shows your old messages there.
+
+To use the same chats on your phone and computer, press Link phone in SecureChats on your computer and scan the codes with the plugin on your phone. Don't show them to anybody, they have your keys.
 
 If you lose your phone, your keys are gone too. You can save a backup with a password in the settings.
 
@@ -55,7 +58,7 @@ Files are encrypted before they are uploaded, in the same format as on desktop. 
 
 Discord can't make previews of links that it can't read, so your phone loads them. The site can see your IP address then, so only well-known sites have previews unless you turn them on for every site in the settings.
 
-## What EncryptDMs can't do yet
+## What can't be encrypted yet
 
 - Files can have up to 64 MB. Received ones over 25 MB are only downloaded once you tap them
 - Stickers, polls and invites are sent unencrypted

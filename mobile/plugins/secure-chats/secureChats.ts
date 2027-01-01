@@ -4,18 +4,18 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { fromBase64, toBase64 } from "../../../src/plugins/encryptDMs/protocol/bytes";
-import { hide } from "../../../src/plugins/encryptDMs/protocol/carrier";
-import { getSendKey } from "../../../src/plugins/encryptDMs/protocol/dm";
-import { ACCOUNT, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "../../../src/plugins/encryptDMs/protocol/engine";
-import { isHidden, MessageKey, parse } from "../../../src/plugins/encryptDMs/protocol/messages";
+import { fromBase64, toBase64 } from "../../../src/plugins/secureChats/protocol/bytes";
+import { hide } from "../../../src/plugins/secureChats/protocol/carrier";
+import { getSendKey } from "../../../src/plugins/secureChats/protocol/dm";
+import { ACCOUNT, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "../../../src/plugins/secureChats/protocol/engine";
+import { isHidden, MessageKey, parse, startFile } from "../../../src/plugins/secureChats/protocol/messages";
+import { getLabel } from "../../../src/plugins/secureChats/protocol/texts";
 import { Message, onModule, showToast } from "../../shared/discord";
+import type { DecryptedFile, Once } from "../../shared/encryptedMedia";
 import { fromJson, toJson } from "./json";
 import { callNative, callNativeSync } from "./native";
 
 interface Options {
-    /** The password that both sides of a chat could know */
-    getPassword(channelId: string): string | undefined;
     getCover(): string;
     /** There is a key now, so encryption has to be on again */
     onSecured(channelId: string): void;
@@ -41,7 +41,7 @@ const notify = () => {
 
 const getStores = () => valenced.discord.flux.Stores;
 const getUserId = (): string | undefined => getStores().UserStore.getCurrentUser()?.id;
-const logError = (error: unknown) => console.error("EncryptDMs", error);
+const logError = (error: unknown) => console.error("SecureChats", error);
 
 export const random = (length: number) => fromBase64(callNativeSync("random", length));
 
@@ -76,7 +76,7 @@ const NOTICES: Partial<Record<EngineEvent, (name: string) => string>> = {
     asked: name => `${name} wants to start a secure chat. Answer with Secure chat in the tray or /secure`,
     established: name => `New messages with ${name} are encrypted`,
     "group-secured": name => `${name} is encrypted now. Secure chat in the tray shows who can't read new messages`,
-    failed: () => "A message of the key exchange couldn't be sent. EncryptDMs tries again later"
+    failed: () => "A message of the key exchange couldn't be sent. SecureChats tries again later"
 };
 
 const createPlatform = (userId: string, saves = { last: Promise.resolve() as Promise<unknown> }): Platform => ({
@@ -104,10 +104,6 @@ const createPlatform = (userId: string, saves = { last: Promise.resolve() as Pro
     getDm: partnerId => getStores().ChannelStore.getDMFromUserId(partnerId),
     mustAsk: (channelId, partnerId) => !getStores().RelationshipStore.isFriend(partnerId)
         && !getStores().MessageStore.getMessages(channelId)._array.some(({ author }: Message) => author.id === userId),
-    getPasswordKey(channelId) {
-        const password = options.getPassword(channelId);
-        return password ? callNative("password-key", password).then(fromBase64) : Promise.resolve(undefined);
-    },
     onEvent(channelId, event) {
         if (event === "established" || event === "secured") options.onSecured(channelId);
         const notice = NOTICES[event]?.(getChatName(channelId));
@@ -261,7 +257,7 @@ export const encryptForChat = (channelId: string, text: string, key: MessageKey,
 
 const getMessageTime = ({ editedTimestamp, timestamp }: Message) => Number(editedTimestamp ?? timestamp);
 
-export const isWrongTime = (message: Message, time: number) => Math.abs(getMessageTime(message) - time) > WRONG_TIME_MS;
+const isWrongTime = (message: Message, time: number) => Math.abs(getMessageTime(message) - time) > WRONG_TIME_MS;
 
 /** Whether others could have read this message, although the chat is encrypted */
 export const isUnexpectedlyPlain = (message: Message) =>
@@ -270,7 +266,25 @@ export const isUnexpectedlyPlain = (message: Message) =>
 export const readMessage = (message: Message) =>
     engine?.read(message.channel_id, toRaw(message), getMessageTime(message));
 
-export const openChatFile = (message: Message, head: string) =>
-    engine?.openFile(message.channel_id, message.author.id, fromBase64(head), getMessageTime(message));
+export type FileKey = ReturnType<typeof startFile>;
 
-export const toNativeKey = ({ key, aad }: { key: Uint8Array; aad: Uint8Array; }) => [toBase64(key), toBase64(aad)];
+const toNativeKey = ({ key, aad }: { key: Uint8Array; aad: Uint8Array; }) => [toBase64(key), toBase64(aad)];
+
+export function encryptChatFile(uri: string, meta: string, fileKey: FileKey) {
+    const [key, aad] = toNativeKey(fileKey);
+    return callNative("encrypt-file", uri, meta, key, toBase64(fileKey.head), aad);
+}
+
+/** Resolves with null if it isn't from a secure chat, and with nothing if the key is missing */
+export function decryptChatFile(message: Message, { id, getUrl }: { id: string; getUrl(): Promise<string>; }, once: Once): Promise<{ file: DecryptedFile; label: string; } | null | undefined> {
+    if (!isSecureChat(message.channel_id)) return Promise.resolve(null);
+    return once(id, () => getUrl().then(url => callNative("load-file", url))).then(sealed => {
+        if (!sealed) return sealed;
+        // Only the head says which key it needs
+        const key = engine?.openFile(message.channel_id, message.author.id, fromBase64(sealed.head), getMessageTime(message));
+        if (!key || key === "missing") return;
+        return once(sealed.sealedName, () => callNative("decrypt-file", sealed.sealedName, ...toNativeKey(key))).then(opened =>
+            opened && { file: opened.file, label: getLabel({ ...key, time: opened.time, isWrongTime: isWrongTime(message, opened.time) }) }
+        );
+    });
+}

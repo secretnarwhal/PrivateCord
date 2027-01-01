@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { isEncryptedText } from "../../../src/plugins/secureChats/protocol/messages";
 import { GoogleLanguages } from "../../../src/plugins/translate/languages";
 import { ENCRYPTED, Message, onModule, showChanges, showToast } from "../../shared/discord";
 import { closeSheets, openSheet } from "../../shared/sheets";
@@ -29,8 +30,8 @@ type MessageRecord = Message & { author: { id: string; }; set(key: string, value
 const defaultSettings: Settings = { receivedOutput: "en", sentOutput: "en", translateSent: false, translateReceived: false };
 
 const languages: Record<string, string> = GoogleLanguages;
-// Single links, like GIFs, and messages of EncryptDMs would break
-const canTranslate = (content: string) => !!content && !/^https?:\/\/\S+$/.test(content) && !ENCRYPTED.test(content);
+// Single links, like GIFs, and encrypted messages would break
+const canTranslate = (content: string) => !!content && !/^https?:\/\/\S+$/.test(content) && !ENCRYPTED.test(content) && !isEncryptedText(content);
 
 function translate(text: string, target: string): Promise<{ translation: string; sourceLanguage: string; }> {
     const params = {
@@ -81,7 +82,7 @@ export default plugin<Settings>({
 
         cleanup(
             onModule("actions/MessageActionCreators.tsx", ({ default: actions }) => {
-                // EncryptDMs starts before this plugin, so this gets the text before it is encrypted
+                // EncryptDMs and SecureChats start before this plugin, so this gets the text before it is encrypted
                 cleanup(valenced.patcher.instead(actions, "_sendMessage", ([channelId, message, ...rest], original) => {
                     const { translateSent, sentOutput } = getSettings();
                     if (!translateSent || !canTranslate(message.content)) return original(channelId, message, ...rest);
@@ -182,7 +183,7 @@ export default plugin<Settings>({
                 <TableRowGroup title="What you send">
                     <TableSwitchRow
                         label="Auto-translate"
-                        subLabel="The text is sent to Google first, also if EncryptDMs encrypts it afterwards"
+                        subLabel="The text is sent to Google first, also if it is encrypted afterwards"
                         value={translateSent}
                         onValueChange={(value: boolean) => jsonStorage.set({ translateSent: value })}
                     />

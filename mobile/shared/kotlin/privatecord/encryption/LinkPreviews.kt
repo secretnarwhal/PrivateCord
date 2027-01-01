@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-package privatecord.encryptdms
+package privatecord.encryption
 
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever

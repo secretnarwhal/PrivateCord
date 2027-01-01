@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-package privatecord.encryptdms
+package privatecord.encryption
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -26,10 +26,17 @@ private val slots = Semaphore(MAX_PARALLEL)
 class Response(val url: String, val mimeType: String, private val connection: HttpURLConnection) {
     /** Reads at most [limit] bytes. More than that is an error, unless it [isCut] */
     fun read(limit: Int, isCut: Boolean = false) = connection.inputStream.use { it.readUpTo(limit, isCut) }
+
+    /** Returns null if it doesn't start with [start], without loading the rest */
+    fun readWithStart(start: ByteArray, limit: Int) = connection.inputStream.use { stream ->
+        val isRight = start.all { stream.read() == it.toInt() and 0xff }
+        if (isRight) stream.readUpTo(limit, start = start) else null
+    }
 }
 
-fun InputStream.readUpTo(limit: Int, isCut: Boolean = false): ByteArray {
-    val output = ByteArrayOutputStream()
+/** [start] was already read before */
+fun InputStream.readUpTo(limit: Int, isCut: Boolean = false, start: ByteArray = byteArrayOf()): ByteArray {
+    val output = ByteArrayOutputStream().apply { write(start) }
     val buffer = ByteArray(64 * 1024)
     while (true) {
         val count = read(buffer)

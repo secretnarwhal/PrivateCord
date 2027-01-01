@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-const PREFIX = "privatecord.encrypt-dms.";
+const PREFIX = "privatecord.secure-chats.";
 
 export const callNative = (name: string, ...args: unknown[]): Promise<any> => valenced.modules.native.callNativeMethod(PREFIX + name, args);
 export const callNativeSync = (name: string, ...args: unknown[]): any => valenced.modules.native.callNativeMethodSync(PREFIX + name, args);

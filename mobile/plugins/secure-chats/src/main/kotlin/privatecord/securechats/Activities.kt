@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-package privatecord.encryptdms
+package privatecord.securechats
 
 import android.app.Activity
 import android.content.Intent
@@ -13,6 +13,7 @@ import android.os.Looper
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
+import privatecord.encryption.readUpTo
 
 private const val PICK_FILE = 0x5643
 

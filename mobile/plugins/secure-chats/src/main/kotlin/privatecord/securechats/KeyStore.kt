@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-package privatecord.encryptdms
+package privatecord.securechats
 
 import android.content.Context
 import android.util.AtomicFile
@@ -16,7 +16,7 @@ private val NAME = Regex("[A-Za-z0-9]{1,32}")
 
 /** The keys of secure chats, in a place that Android doesn't copy to the user's cloud */
 class KeyStore(context: Context) {
-    private val root = File(context.noBackupFilesDir, "privatecord-encrypt-dms")
+    private val root = File(context.noBackupFilesDir, "privatecord-secure-chats")
 
     @Synchronized
     fun load(userId: String): Map<String, String> =
