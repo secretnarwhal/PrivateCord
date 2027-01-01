@@ -167,6 +167,15 @@ catalogs:
     '@intrnl/xxhash64':
       specifier: ^0.1.2
       version: 0.1.2
+    '@noble/ciphers':
+      specifier: 2.5.0
+      version: 2.5.0
+    '@noble/hashes':
+      specifier: 2.5.1
+      version: 2.5.1
+    '@noble/post-quantum':
+      specifier: 0.8.1
+      version: 0.8.1
     '@stylistic/eslint-plugin':
       specifier: ^5.10.0
       version: 5.10.0
@@ -245,6 +254,9 @@ catalogs:
     puppeteer-core:
       specifier: ^25.16.0
       version: 25.16.0
+    qrcode-generator:
+      specifier: 2.0.4
+      version: 2.0.4
     standalone-electron-types:
       specifier: ^41.2.1
       version: 41.2.1
@@ -283,6 +295,15 @@ importers:
       '@intrnl/xxhash64':
         specifier: 'catalog:'
         version: 0.1.2
+      '@noble/ciphers':
+        specifier: 'catalog:'
+        version: 2.5.0
+      '@noble/hashes':
+        specifier: 'catalog:'
+        version: 2.5.1
+      '@noble/post-quantum':
+        specifier: 'catalog:'
+        version: 0.8.1
       '@vap/core':
         specifier: 'catalog:'
         version: 0.0.12
@@ -298,6 +319,9 @@ importers:
       gifenc:
         specifier: 'catalog:'
         version: https://codeload.github.com/mattdesl/gifenc/tar.gz/64842fca317b112a8590f8fef2bf3825da8f6fe3
+      qrcode-generator:
+        specifier: 'catalog:'
+        version: 2.0.4
     devDependencies:
       '@stylistic/eslint-plugin':
         specifier: 'catalog:'
@@ -623,6 +647,22 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.25':
     resolution: {integrity: sha512-vNk6aEwybGtawWmy/PzwnGDOjCkLWSD2wqvjGGAgOAwCGWySYXfYoxt00IJkTF+8Lb57DwOb3Aa0o9CApepiYQ==}
+
+  '@noble/ciphers@2.5.0':
+    resolution: {integrity: sha512-8GB6VZwFrAex77/Mu3UBHhoTKxod8lc0yXxoGyhhyp9uXDLBVE4LoIQCJyOcQInmU7s7GcT0jqa3Vm7aTu7Xww==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/curves@2.5.2':
+    resolution: {integrity: sha512-3bU/EFdhd0MOqZOtnbY3LleUMT4ZFoGJxSWo8vZkmDnsxcQ3iUPHJ0F9PV6nQHo3RAaAG9VGy/OJYQUCk93meQ==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/hashes@2.5.1':
+    resolution: {integrity: sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/post-quantum@0.8.1':
+    resolution: {integrity: sha512-Z0xcFaLfURnLVOv5cr2a++ISaHxYd8a61lJAYjwMYfEWZvhC6tdaacSK5mIuLTnDEjVNq63CHJv9Y4Xm4rDdvg==}
+    engines: {node: '>= 20.19.0'}
 
   '@oxfmt/binding-android-arm-eabi@0.75.0':
     resolution: {integrity: sha512-zHJ7LcTN46/5mtoLxsUu14pdF9ixFwDURtmxZ0CeNwqom5qB5NRVqU6o2GRZ7QPdNBW8G6j9UTJzQ+EDevMH0w==}
@@ -1552,6 +1592,9 @@ packages:
 
       (For a CapTP with native promises, see @endo/eventual-send and @endo/captp)
 
+  qrcode-generator@2.0.4:
+    resolution: {integrity: sha512-mZSiP6RnbHl4xL2Ap5HfkjLnmxfKcPWpWe/c+5XxCuetEenqmNFf1FH/ftXPCtFG5/TDobjsjz6sSNL0Sr8Z9g==}
+
   regex-not@1.0.2:
     resolution: {integrity: sha512-J6SDjUgDxQj5NusnOtdFxDwN/+HWykR8GELwctJ7mdqhcyy1xEc4SRFHUXvxTp661YaVKAjfRLZ9cCqS6tn32A==}
     engines: {node: '>=0.10.0'}
@@ -1901,6 +1944,19 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.0
+
+  '@noble/ciphers@2.5.0': {}
+
+  '@noble/curves@2.5.2':
+    dependencies:
+      '@noble/hashes': 2.5.1
+
+  '@noble/hashes@2.5.1': {}
+
+  '@noble/post-quantum@0.8.1':
+    dependencies:
+      '@noble/curves': 2.5.2
+      '@noble/hashes': 2.5.1
 
   '@oxfmt/binding-android-arm-eabi@0.75.0':
     optional: true
@@ -2714,6 +2770,8 @@ snapshots:
       - yauzl
 
   q@1.5.1: {}
+
+  qrcode-generator@2.0.4: {}
 
   regex-not@1.0.2:
     dependencies:

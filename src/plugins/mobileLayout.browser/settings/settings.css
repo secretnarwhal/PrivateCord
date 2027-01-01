@@ -1,0 +1,496 @@
+.vc-mobile-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    width: 100%;
+    color: var(--text-default);
+}
+
+.vc-mobile-settings :is(a, .vc-mobile-note button, .vc-mobile-notice button) {
+    padding: 0;
+    background: none;
+    color: var(--text-link);
+    font: inherit;
+}
+
+.vc-mobile-settings-group {
+    display: flex;
+    flex-direction: column;
+}
+
+.vc-mobile-settings-group:not(:has(.vc-mobile-setting:not(:empty))) {
+    display: none;
+}
+
+.vc-mobile-settings-card:not(:has(.vc-mobile-setting:not(:empty))) {
+    display: none;
+}
+
+.vc-mobile-settings-card:not(:first-child) {
+    margin-top: 24px;
+}
+
+.vc-mobile-settings-group > :is(h3, .vc-mobile-notice) + .vc-mobile-settings-card {
+    margin-top: 0;
+}
+
+.vc-mobile-settings-group h3 {
+    margin-bottom: 8px;
+    color: var(--text-subtle);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+}
+
+.vc-mobile-note {
+    margin-top: 8px;
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 16px;
+}
+
+.vc-mobile-notice {
+    margin-bottom: 8px;
+    padding: 12px 16px;
+    background: var(--background-mod-subtle);
+    border-radius: 16px;
+    font-size: 14px;
+    line-height: 18px;
+}
+
+/* Settings explain themselves, so nothing gets cut off */
+.vc-mobile-settings .vc-mobile-row {
+    padding-block: 12px;
+}
+
+.vc-mobile-settings :is(.vc-mobile-row-label, .vc-mobile-row-sublabel) {
+    overflow: visible;
+    white-space: normal;
+}
+
+.vc-mobile-row[aria-disabled="true"] {
+    opacity: 0.5;
+}
+
+.vc-mobile-settings .vc-mobile-row:is([role="radio"], [role="switch"], [role="button"]) {
+    cursor: pointer;
+}
+
+.vc-mobile-setting + .vc-mobile-setting:not(:empty) {
+    position: relative;
+}
+
+.vc-mobile-setting:not(:empty) ~ .vc-mobile-setting:not(:empty)::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 12px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.vc-mobile-setting:not(:empty) ~ .vc-mobile-setting:has(.vc-mobile-row-icon)::before {
+    inset-inline-start: 56px;
+}
+
+.vc-mobile-row-trailing {
+    flex: 0 1 auto;
+    max-width: 55%;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-mobile-settings-item {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+    padding-inline-end: 8px;
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 500;
+}
+
+.vc-mobile-settings-item > span {
+    flex: 1;
+}
+
+.vc-mobile-settings-item > small {
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ---- Slider ---- */
+
+.vc-mobile-slider {
+    padding: 12px;
+}
+
+.vc-mobile-slider-title {
+    display: flex;
+    justify-content: space-between;
+    color: var(--text-strong);
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 500;
+}
+
+.vc-mobile-slider-title > span:last-child {
+    color: var(--text-muted);
+    font-size: 14px;
+}
+
+.vc-mobile-slider-title small {
+    margin-inline-start: 8px;
+    padding: 0 6px;
+    background: var(--control-primary-background-default);
+    border-radius: 8px;
+    color: white;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.vc-mobile-slider-track {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 32px;
+    margin-top: 8px;
+    color: var(--text-muted);
+}
+
+.vc-mobile-slider-track > svg {
+    flex: 0 0 auto;
+}
+
+.vc-mobile-slider input {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    margin: 0;
+    appearance: none;
+    background: none;
+}
+
+.vc-mobile-slider input::-webkit-slider-runnable-track {
+    height: 6px;
+    background: linear-gradient(
+        to right,
+        var(--control-primary-background-default) var(--progress),
+        var(--background-mod-strong) var(--progress)
+    );
+    border-radius: 3px;
+}
+
+.vc-mobile-slider input::-webkit-slider-thumb {
+    width: 24px;
+    height: 24px;
+    margin-top: -9px;
+    appearance: none;
+    background: white;
+    border-radius: 50%;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 40%);
+}
+
+.vc-mobile-slider > button {
+    margin-top: 4px;
+    padding: 0;
+    background: none;
+    color: var(--text-link);
+    font-size: 14px;
+    font-weight: 500;
+}
+
+/* ---- Pages ---- */
+
+.vc-mobile-settings .vc-mobile-segments {
+    align-self: stretch;
+}
+
+.vc-mobile-intro {
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+}
+
+.vc-mobile-intro-section {
+    font-size: 14px;
+    line-height: 18px;
+}
+
+.vc-mobile-intro-section > header {
+    display: flex;
+    justify-content: space-between;
+}
+
+.vc-mobile-intro-section :is(h2, b) {
+    color: var(--text-strong);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 600;
+}
+
+.vc-mobile-intro-section > header > button {
+    padding: 0;
+    background: none;
+    color: var(--text-link);
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.vc-mobile-intro-section > p {
+    margin-top: 8px;
+}
+
+.vc-mobile-intro-section > p + p {
+    margin-top: 16px;
+}
+
+.vc-mobile-platforms {
+    display: flex;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.vc-mobile-platforms > button {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    height: 48px;
+    padding: 0;
+    background: var(--background-mod-subtle);
+    border-radius: 12px;
+    color: var(--text-strong);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.vc-mobile-platform {
+    width: 24px;
+    height: 24px;
+    object-fit: contain;
+}
+
+.vc-mobile-app {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 18px;
+    text-align: center;
+}
+
+.vc-mobile-app > h2 {
+    color: var(--text-strong);
+    font-size: 20px;
+    line-height: 24px;
+    font-weight: 600;
+}
+
+:is(.vc-mobile-app-icon, .vc-mobile-server-icon) {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    background: var(--background-mod-strong);
+    border-radius: 8px;
+    overflow: hidden;
+    font-size: 12px;
+}
+
+.vc-mobile-app > .vc-mobile-app-icon {
+    width: 64px;
+    height: 64px;
+    border-radius: 16px;
+    font-size: 24px;
+}
+
+.vc-mobile-flag {
+    width: 27px;
+    height: 18px;
+}
+
+.vc-mobile-theme {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+.vc-mobile-theme > h2 {
+    color: var(--text-strong);
+    font-size: 16px;
+    font-weight: 600;
+    text-align: center;
+}
+
+.vc-mobile-theme-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 24px 16px 16px;
+    background: var(--background-base-lowest);
+    border: 1px solid var(--border-subtle);
+    border-radius: 24px;
+    font-size: 15px;
+    line-height: 20px;
+}
+
+.vc-mobile-theme-preview > div {
+    display: flex;
+    gap: 12px;
+}
+
+.vc-mobile-theme-preview img {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+}
+
+.vc-mobile-theme-preview b {
+    display: block;
+    color: var(--text-strong);
+    font-weight: 600;
+}
+
+.vc-mobile-theme-preview > span {
+    margin-top: 24px;
+    padding: 10px 16px;
+    background: var(--background-mod-subtle);
+    border-radius: 20px;
+    color: var(--text-muted);
+}
+
+.vc-mobile-emoji {
+    font-size: 20px;
+}
+
+.vc-mobile-emoji > img {
+    display: block;
+    width: 24px;
+    height: 24px;
+}
+
+.vc-mobile-emojis {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+}
+
+.vc-mobile-emojis > button {
+    display: grid;
+    place-items: center;
+    height: 44px;
+    font-size: 28px;
+}
+
+.vc-mobile-emojis img {
+    width: 32px;
+    height: 32px;
+}
+
+.vc-mobile-button.vc-mobile-button-danger {
+    background: var(--control-critical-primary-background-default, #da373c);
+    color: white;
+}
+
+.vc-mobile-settings .vc-mobile-segments {
+    margin: 0;
+}
+
+/* The header that Discord puts above every page */
+[class*="mobile_"] > [class*="contentHeader_"] {
+    height: 56px;
+    padding: 0 16px;
+    background: none;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+[class*="mobile_"] > [class*="contentHeader_"] > button {
+    display: none;
+}
+
+[class*="mobile_"] > [class*="contentHeader_"] [class*="contentHeaderLeft_"] {
+    gap: 16px;
+}
+
+[class*="mobile_"] > [class*="contentHeader_"] [class*="contentHeaderLeft_"] > button {
+    width: 40px;
+    height: 40px;
+    margin-inline: -8px;
+    background: none;
+    border: 0;
+    color: var(--interactive-icon-default, var(--text-default));
+}
+
+[class*="mobile_"] > [class*="contentHeader_"] [class*="contentHeaderLeft_"] > button svg {
+    display: none;
+}
+
+[class*="mobile_"] > [class*="contentHeader_"] [class*="contentHeaderLeft_"] > button::after {
+    content: "";
+    position: absolute;
+    top: calc(50% - 12px);
+    inset-inline-start: calc(50% - 12px);
+    width: 24px;
+    height: 24px;
+    background: currentColor;
+    mask: var(--vc-mobile-back) center / contain no-repeat;
+}
+
+[class*="mobile_"] > [class*="contentHeader_"] [class*="breadcrumbText_"] {
+    color: var(--text-strong);
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 600;
+}
+
+[class*="mobile_"] > [class*="contentBody_"] [class*="panel_"] {
+    margin-top: 16px;
+    padding-inline: 16px;
+}
+
+/* Our own pages inside of the settings look the same */
+[class*="layerContainer_"] .vc-mobile-screen-overlay:not([role]) .vc-mobile-screen-header {
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+[class*="layerContainer_"] .vc-mobile-screen-header > h1 {
+    font-size: 16px;
+    line-height: 20px;
+}
+
+[class*="content_"][class*="mobile_"]:has(> [class*="contentHeader_"]),
+aside[class*="mobileNavigationOpen_"] {
+    background: var(--background-base-lower);
+}
+
+/* ---- App Theme ---- */
+
+.vc-mobile-theme [class*="colorThemesBackground_"] {
+    padding: 0;
+    background: none;
+    border: 0;
+}
+
+.vc-mobile-theme [class*="colorThemesBackground_"] > [class*="header_"] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+}
+
+.vc-mobile-theme [class*="tryItOutButtons_"] {
+    width: 100%;
+}
+
+.vc-mobile-theme [class*="tryItOutButtons_"] > * {
+    flex: 1;
+    min-width: 0;
+}

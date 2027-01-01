@@ -37,11 +37,15 @@
     },
     "dependencies": {
         "@intrnl/xxhash64": "catalog:",
+        "@noble/ciphers": "catalog:",
+        "@noble/hashes": "catalog:",
+        "@noble/post-quantum": "catalog:",
         "@vap/core": "catalog:",
         "@vap/shiki": "catalog:",
         "@vencord/monaco-editor": "catalog:",
         "fflate": "catalog:",
-        "gifenc": "catalog:"
+        "gifenc": "catalog:",
+        "qrcode-generator": "catalog:"
     },
     "devDependencies": {
         "@stylistic/eslint-plugin": "catalog:",

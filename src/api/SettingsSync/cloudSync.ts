@@ -30,7 +30,12 @@ export function shouldCloudSync(direction: "push" | "pull") {
     return localDirection === direction || localDirection === "both";
 }
 
+/** These run before settings are uploaded. Plugins can use them to keep what other devices have uploaded in the meantime */
+export const beforeCloudUpload = new Set<() => Promise<unknown>>();
+
 export async function putCloudSettings(manual?: boolean) {
+    await Promise.all(Array.from(beforeCloudUpload, callback => callback()));
+    const localVersion = PlainSettings.cloud.settingsSyncVersion;
     const settings = await exportSettings({ minify: true });
 
     if (!await checkCloudUrlCsp()) return;
@@ -56,8 +61,12 @@ export async function putCloudSettings(manual?: boolean) {
         }
 
         const { written } = await res.json();
-        PlainSettings.cloud.settingsSyncVersion = written;
-        VencordNative.settings.set(PlainSettings);
+        // Settings that were changed during the upload still have to be uploaded
+        if (PlainSettings.cloud.settingsSyncVersion === localVersion) {
+            PlainSettings.cloud.settingsSyncVersion = written;
+            VencordNative.settings.set(PlainSettings);
+            markLocalSettingsClean();
+        }
 
         logger.info("Settings uploaded to cloud successfully");
 
@@ -68,8 +77,6 @@ export async function putCloudSettings(manual?: boolean) {
                 noPersist: true,
             });
         }
-
-        markLocalSettingsClean();
     } catch (e: any) {
         logger.error("Failed to sync up", e);
         showNotification({
@@ -77,6 +84,13 @@ export async function putCloudSettings(manual?: boolean) {
             body: `Could not synchronize settings to the cloud (${e.toString()}).`,
             color: "var(--red-360)"
         });
+    }
+}
+
+/** Uploads the settings, unless this device isn't set up to do that by itself */
+export async function autoPutCloudSettings() {
+    if (Settings.cloud.settingsSync && Settings.cloud.authenticated && shouldCloudSync("push")) {
+        await putCloudSettings();
     }
 }
 
@@ -171,6 +185,30 @@ export async function getCloudSettings(shouldNotify = true, force = false) {
 
         return false;
     }
+}
+
+let lastReadVersion = "";
+
+/**
+ * Reads the settings in the cloud without applying them.
+ * @returns undefined if this device doesn't download settings, or if they haven't changed since the last call
+ */
+export async function readCloudSettings(): Promise<typeof PlainSettings | undefined> {
+    const { authenticated, settingsSync } = Settings.cloud;
+    if (!authenticated || !settingsSync || !shouldCloudSync("pull") || !await checkCloudUrlCsp()) return;
+
+    const res = await fetch(new URL("/v1/settings", getCloudUrl()), {
+        headers: {
+            Authorization: await getCloudAuth(),
+            Accept: "application/octet-stream",
+            "If-None-Match": lastReadVersion
+        }
+    });
+    if (!res.ok) return;
+
+    const data = await res.arrayBuffer();
+    lastReadVersion = res.headers.get("etag")!;
+    return JSON.parse(new TextDecoder().decode(inflateSync(new Uint8Array(data)))).settings;
 }
 
 export async function deleteCloudSettings() {

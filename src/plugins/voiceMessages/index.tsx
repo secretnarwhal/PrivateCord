@@ -31,7 +31,7 @@ import { classNameFactory } from "@utils/css";
 import { useAwaiter } from "@utils/react";
 import definePlugin from "@utils/types";
 import { chooseFile } from "@utils/web";
-import { CloudUpload as TCloudUpload, RenderModalProps } from "@vencord/discord-types";
+import { Channel, CloudUpload as TCloudUpload, RenderModalProps } from "@vencord/discord-types";
 import { CloudUploadPlatform } from "@vencord/discord-types/enums";
 import { findLazy } from "@webpack";
 import { Constants, FluxDispatcher, lodash, Menu, MessageActions, Modal, openModal, PendingReplyStore, PermissionsBits, PermissionStore, RestAPI, SelectedChannelStore, showToast, SnowflakeUtils, useEffect, useState } from "@webpack/common";
@@ -57,8 +57,16 @@ export let VoiceMessage: ComponentType<VoiceMessageProps> = () => null;
 
 const VoiceRecorder = IS_DISCORD_DESKTOP ? VoiceRecorderDesktop : VoiceRecorderWeb;
 
+export const canSendVoiceMessages = (channel: Channel) =>
+    !channel.guild_id || PermissionStore.can(PermissionsBits.SEND_VOICE_MESSAGES, channel) && PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel);
+
+export const openVoiceMessageModal = () =>
+    openModal(modalProps => <VoiceMessageModal modalProps={modalProps} />, {
+        onCloseCallback: () => FluxDispatcher.dispatch({ type: "VENCORD_STOP_RECORDING" })
+    });
+
 const ctxMenuPatch: NavContextMenuPatchCallback = (children, props) => {
-    if (props.channel.guild_id && !(PermissionStore.can(PermissionsBits.SEND_VOICE_MESSAGES, props.channel) && PermissionStore.can(PermissionsBits.SEND_MESSAGES, props.channel))) return;
+    if (!canSendVoiceMessages(props.channel)) return;
 
     children.push(
         <Menu.MenuItem
@@ -69,11 +77,7 @@ const ctxMenuPatch: NavContextMenuPatchCallback = (children, props) => {
                 icon: Microphone
             }}
             label="Send Voice Message"
-            action={() =>
-                openModal(modalProps => <VoiceMessageModal modalProps={modalProps} />, {
-                    onCloseCallback: () => FluxDispatcher.dispatch({ type: "VENCORD_STOP_RECORDING" })
-                })
-            }
+            action={openVoiceMessageModal}
         />
     );
 };

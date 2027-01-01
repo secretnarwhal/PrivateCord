@@ -1,0 +1,14 @@
+{
+    "format": 1,
+    "id": "privatecord.chat-tray",
+    "name": "Chat Tray",
+    "description": "A tray in the chat bar for GIFs, stickers and gifts, and for the buttons of the other PrivateCord plugins.",
+    "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+    "icon": "ChevronSmallUpIcon",
+    "version": "1.0.0",
+    "dependencies": {
+        "valenced.api": { "version": ">=1 <2" },
+        "discord": { "version": "*" }
+    },
+    "dist": { "script": "index.js" }
+}

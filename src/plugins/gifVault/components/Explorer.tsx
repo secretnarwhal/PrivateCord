@@ -11,7 +11,7 @@ import {
 } from "@plugins/gifVault/utils";
 import {
     canDropInto, clearActiveDrag, createFolder, ExplorerStore, FavGif, getChildFolders,
-    getFolder, getFolderPath, getGifFolderId, performDrop, pruneVault, renameFolder,
+    getFolder, getFolderPath, getGifFolderId, performDrop, pullVault, renameFolder,
     setPopoutOpen, useExplorerState, useFavoriteGifs, useVault
 } from "@plugins/gifVault/vault";
 import { insertTextIntoChatInputBox, sendMessage } from "@utils/discord";
@@ -235,10 +235,7 @@ export function Explorer({ store, variant, onSelectGif, className }: ExplorerPro
         }
     }, [state.folderId, vaultVersion]);
 
-    // forget metadata of gifs that are no longer favorited
-    useEffect(() => {
-        if (favorites.length > 0) pruneVault(new Set(favorites.map(g => g.url)));
-    }, [favorites]);
+    useEffect(() => void pullVault(), []);
 
     const query = state.query.trim();
     const searching = query.length > 0;

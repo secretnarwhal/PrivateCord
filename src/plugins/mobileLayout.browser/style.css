@@ -1,0 +1,1642 @@
+:root {
+    --vc-mobile-you-height: 56px;
+    --vc-mobile-back: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10.7 4.3a1 1 0 0 1 0 1.4L5.4 11H21a1 1 0 1 1 0 2H5.4l5.3 5.3a1 1 0 0 1-1.4 1.4l-7-7a1 1 0 0 1 0-1.4l7-7a1 1 0 0 1 1.4 0Z'/%3E%3C/svg%3E");
+    --vc-mobile-reply: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.7 5.3a1 1 0 0 1 0 1.4L5.4 11H13a8 8 0 0 1 8 8 1 1 0 1 1-2 0 6 6 0 0 0-6-6H5.4l4.3 4.3a1 1 0 0 1-1.4 1.4l-6-6a1 1 0 0 1 0-1.4l6-6a1 1 0 0 1 1.4 0Z'/%3E%3C/svg%3E");
+    --vc-mobile-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.3 5.3a1 1 0 0 0 0 1.4l5.29 5.3-5.3 5.3a1 1 0 1 0 1.42 1.4l6-6a1 1 0 0 0 0-1.4l-6-6a1 1 0 0 0-1.42 0Z'/%3E%3C/svg%3E");
+    --vc-mobile-surface: var(--background-base-lower);
+}
+
+body {
+    --custom-app-top-bar-height: 0px !important;
+    --custom-guild-sidebar-width: 100vw !important;
+
+    -webkit-tap-highlight-color: transparent;
+}
+
+*::-webkit-scrollbar {
+    display: none;
+}
+
+/* Long pressing opens a menu instead */
+body *:not(input, textarea, [contenteditable="true"], [contenteditable="true"] *) {
+    user-select: none;
+}
+
+/* Tooltips stay stuck on touchscreens */
+[class*="tooltipLayer_"],
+[class*="layer_"]:has(> [class*="tooltip_"]) {
+    display: none;
+}
+
+/* ---- Main screens: the page slides over the home screen ---- */
+
+[class*="base_"] > [class*="bar_"] {
+    display: none;
+}
+
+[class*="base_"] > [class*="content_"]:has(> [class*="page_"]) {
+    grid-template: auto minmax(0, 1fr) / 100%;
+    overflow: hidden;
+}
+
+[class*="base_"] > [class*="content_"] > :is([class*="sidebar_"], [class*="page_"]) {
+    grid-area: 2 / 1;
+}
+
+[class*="base_"] > [class*="content_"] > [class*="sidebar_"] {
+    display: flex;
+    flex-direction: row;
+    width: 100%;
+    background: var(--background-base-lowest);
+}
+
+/* Leave room for the profile bar at the end of the lists */
+[class*="sidebar_"]
+    :is([class*="guilds_"] [class*="scroller_"], [class*="sidebarList_"] [class*="scroller_"]) {
+    padding-bottom: calc(var(--vc-mobile-you-height) + 32px) !important;
+}
+
+[class*="sidebar_"] > :is([class*="guilds_"], [class*="sidebarList_"]) {
+    margin-bottom: 0;
+}
+
+[class*="sidebar_"] > [class*="sidebarList_"] {
+    flex: 1;
+    width: auto;
+    border-start-start-radius: 24px;
+}
+
+[class*="sidebar_"] > [class*="guilds_"] {
+    padding-top: 8px;
+}
+
+/* Used to be the space for the scrollbar */
+[class*="sidebarList_"] [class*="scrollbarGutterStable_"] {
+    padding-inline-end: 8px;
+}
+
+[class*="sidebar_"] > [class*="sidebarResizeHandle_"],
+[class*="base_"] > [class*="content_"] > [class*="sidebar_"]::after {
+    display: none;
+}
+
+[class*="base_"] > [class*="content_"] > [class*="page_"] {
+    z-index: 2;
+    background: var(--vc-mobile-surface);
+    transition:
+        transform 220ms cubic-bezier(0.2, 0, 0, 1),
+        visibility 0s;
+}
+
+/* The website's friends page would be visible while the page slides away */
+[class*="base_"] > [class*="content_"] > [class*="page_"]:has([class*="peopleColumn_"]) {
+    opacity: 0;
+}
+
+[data-vc-mobile="home"] [class*="base_"] > [class*="content_"] > [class*="page_"] {
+    transform: translateX(100%);
+    visibility: hidden;
+    transition-delay: 0s, 220ms;
+}
+
+/* ---- Servers ---- */
+
+[class*="guilds_"] [class*="listItem_"] {
+    zoom: 1.2;
+    width: 60px;
+}
+
+/* The real app shows a chat bubble instead of the logo */
+[class*="guilds_"]
+    [class*="tutorialContainer_"]:first-child
+    foreignObject
+    [class*="childWrapper_"]
+    > svg {
+    display: none;
+}
+
+[class*="guilds_"]
+    [class*="tutorialContainer_"]:first-child
+    foreignObject
+    [class*="childWrapper_"]::before {
+    content: "";
+    width: 26px;
+    height: 26px;
+    background: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22a10 10 0 1 0-8.45-4.64c.13.19.11.44-.04.61l-2.06 2.37A1 1 0 0 0 2.2 22H12Z'/%3E%3C/svg%3E")
+        center / contain no-repeat;
+}
+
+nav[class*="container_"] > [class*="container_"] > header[class*="header_"] {
+    height: 48px;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+}
+
+nav[class*="container_"] > [class*="container_"] > header:has(.vc-mobile-server-header) {
+    height: 116px;
+}
+
+header:has(.vc-mobile-server-header) > [class*="primaryInfo_"] {
+    align-self: flex-start;
+    margin-top: 10px;
+}
+
+/* Part of the buttons below */
+header > [class*="primaryInfo_"] > :has(> [class*="inviteButton_"]) {
+    display: none;
+}
+
+header [class*="primaryInfo_"] [class*="guildDropdown_"] h2 {
+    font-size: 20px;
+    line-height: 26px;
+    font-weight: 700;
+}
+
+.vc-mobile-server-header {
+    position: absolute;
+    inset: 44px 16px auto;
+}
+
+.vc-mobile-members {
+    margin-bottom: 10px;
+    color: var(--text-subtle);
+    font-size: 13px;
+    line-height: 16px;
+    font-weight: 500;
+}
+
+/* These are only meant to appear on hover */
+li[class*="containerDefault_"] [class*="children_"] > span > [class*="iconItem_"] {
+    display: none;
+}
+
+/* ---- Messages ---- */
+
+.vc-mobile-messages-header {
+    padding: 16px 16px 10px;
+}
+
+.vc-mobile-messages-header h1 {
+    margin-bottom: 8px;
+    color: var(--text-strong);
+    font-size: 20px;
+    line-height: 24px;
+    font-weight: 700;
+}
+
+.vc-mobile-messages-header + [class*="searchBar_"] {
+    display: none;
+}
+
+.vc-mobile-actions {
+    display: flex;
+    gap: 12px;
+}
+
+.vc-mobile-server-header .vc-mobile-actions {
+    gap: 8px;
+}
+
+.vc-mobile-actions > .vc-mobile-button[aria-label] {
+    flex: 0 0 auto;
+    width: 32px;
+    padding: 0;
+}
+
+.vc-mobile-actions > .vc-mobile-button {
+    flex: 1;
+}
+
+.vc-mobile-cards {
+    display: flex;
+    gap: 8px;
+    height: 88px;
+    margin: 0 -8px 0 0;
+    padding: 0 16px;
+    overflow-x: auto;
+}
+
+.vc-mobile-card {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 264px;
+    height: 88px;
+    padding: 0 16px 0 12px;
+    background: var(--background-mod-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 16px;
+    color: var(--text-strong);
+    text-align: start;
+}
+
+.vc-mobile-card-text {
+    min-width: 0;
+}
+
+.vc-mobile-card-name {
+    overflow: hidden;
+    font-size: 16px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-mobile-card-status {
+    display: -webkit-box;
+    margin-top: 2px;
+    overflow: hidden;
+    color: var(--text-default);
+    font-size: 13px;
+    line-height: 16px;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+[class*="sidebarList_"] li[class*="dm_"] {
+    max-width: none;
+    margin: 0 8px;
+    padding: 2px 0;
+}
+
+li[class*="dm_"] > [class*="interactive_"] {
+    height: 49px;
+    border-radius: 12px;
+}
+
+li[class*="dm_"] a[class*="link_"] {
+    padding: 0 8px;
+    mask: none;
+}
+
+li[class*="dm_"] [class*="layout_"] {
+    width: 100%;
+    padding: 0;
+}
+
+li[class*="dm_"] [class*="layout_"] > [class*="avatar_"] {
+    margin-inline-end: 12px;
+}
+
+li[class*="dm_"] [class*="nameAndDecorators_"] {
+    font-size: 16px;
+    line-height: 20px;
+}
+
+/* The title above already says so */
+[class*="privateChannelsHeaderContainer_"]:not(.vc-pindms-section-container) {
+    display: none;
+}
+
+/* Closing a chat is part of its long press menu */
+li[class*="dm_"] [class*="closeButton_"] {
+    display: none;
+}
+
+li[class*="dm_"] [class*="iconsContainer_"] {
+    position: absolute;
+    top: 7px;
+    inset-inline-end: 40px;
+}
+
+.vc-mobile-time {
+    margin-inline-start: auto;
+    padding-inline-start: 8px;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.vc-mobile-preview {
+    overflow: hidden;
+    color: inherit;
+    font-size: 14px;
+    line-height: 18px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ---- Profile bar ---- */
+
+/* Only needed for its call controls */
+[class*="sidebar_"] > [class*="panels_"] {
+    bottom: calc(var(--vc-mobile-you-height) + 32px);
+}
+
+[class*="sidebar_"] > [class*="panels_"]:not(:has([class*="rtcConnectionStatus"])) {
+    display: none;
+}
+
+.vc-mobile-you {
+    position: absolute;
+    inset: auto 16px 16px;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    height: var(--vc-mobile-you-height);
+    background: var(--background-surface-high);
+    border: 1px solid var(--border-subtle);
+    border-radius: 28px 16px 16px 28px;
+    box-shadow:
+        0 0 0 100vmax transparent,
+        0 8px 24px rgb(0 0 0 / 30%);
+}
+
+/* Fades out the lists behind the bar */
+[class*="sidebar_"] > .vc-mobile-you::before {
+    content: "";
+    position: absolute;
+    inset: -16px -17px -17px;
+    z-index: -2;
+    background: linear-gradient(transparent, var(--background-base-lowest) 85%);
+    pointer-events: none;
+}
+
+.vc-mobile-you::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--background-surface-high);
+    border-radius: inherit;
+}
+
+.vc-mobile-you > [class*="container_"] {
+    border-radius: inherit;
+    overflow: hidden;
+}
+
+.vc-mobile-you > * {
+    position: relative;
+}
+
+.vc-mobile-you > [class*="container_"] {
+    position: absolute;
+}
+
+.vc-mobile-you-avatar {
+    margin: 0 12px 0 3px;
+}
+
+.vc-mobile-you-name {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+    margin-inline-end: auto;
+    padding: 4px 0;
+    background: none;
+    color: var(--text-strong);
+}
+
+.vc-mobile-you-name > span {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 600;
+}
+
+.vc-mobile-you-name > small {
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--text-subtle);
+    font-size: 12px;
+    line-height: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-mobile-you-bell {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    margin: 0 12px;
+    background: rgb(0 0 0 / 35%);
+    border-radius: 8px;
+    color: white;
+}
+
+/* ---- Profiles ---- */
+
+[class*="fullscreenOnMobile_"]:has(> div > [class*="layoutContainer_"]) {
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+}
+
+[class*="layer_"]:has([class*="profileContentColumns_"]) {
+    padding: 0 !important;
+}
+
+[class*="layer_"]:has([class*="profileContentColumns_"]),
+[class*="focusLock_"] :has(> [class*="profileContentOuter_"]),
+[class*="focusLock_"] :has(> [class*="layoutContainer_"]),
+[class*="profileContentOuter_"],
+[class*="profileContentInner_"],
+[class*="focusLock_"]:has([class*="profileContentColumns_"]) {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+}
+
+[class*="profileContentInner_"] {
+    --custom-modal-v2-padding: 0px;
+    padding: 0;
+}
+
+[class*="profileContentColumns_"] {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-content: start;
+    height: 100%;
+    overflow-y: auto;
+    padding-bottom: 104px;
+}
+
+/* Everything becomes part of one column, so that the tabs can go between the buttons and the cards */
+[class*="profileContentColumns_"]
+    :is(main, [class*="profileBody_"], [class*="profileBody_"] > div:first-child),
+[class*="profileContentColumns_"] [class*="profileBody_"] > div:first-child > div {
+    display: contents;
+}
+
+[class*="profileContentColumns_"] > main > [class*="profileHeader_"] {
+    flex: 0 0 auto;
+    height: 200px;
+}
+
+[class*="profileHeader_"] [class*="profileHeaderBannerContainer_"] > div,
+[class*="profileHeader_"] [class*="banner_"] {
+    height: 110px !important;
+    min-height: 0 !important;
+}
+
+[class*="profileHeader_"] > [class*="avatar_"] {
+    top: 142px;
+    left: 20px;
+    zoom: 0.7;
+}
+
+[class*="profileHeader_"]
+    > :is([class*="referenceContainer_"], [class*="container_"][class*="editable_"]) {
+    margin-inline-start: -32px;
+}
+
+[class*="profileHeader_"] [class*="banner_"] {
+    mask: none !important;
+}
+
+[class*="profileHeader_"] > [class*="avatar_"] {
+    background: var(--background-base-lower);
+    border-radius: 50%;
+    outline: 8px solid var(--background-base-lower);
+}
+
+/* Editing has its own page */
+[class*="profileHeader_"] [class*="editButton_"],
+[class*="modalHeaderButtons_"] > :not([aria-label="Close"], :has([aria-label="Close"])),
+[class*="profileContentColumns_"]:has(.vc-mobile-own-name)
+    :is(
+        [class*="profileButtons_"],
+        [class*="profileBody_"] > div:first-child > div > [class*="container_"]
+    ) {
+    display: none !important;
+}
+
+[class*="modalHeaderButtons_"] {
+    inset-inline: 16px auto !important;
+    top: 16px !important;
+}
+
+[class*="modalHeaderButtons_"] button {
+    background: rgb(0 0 0 / 60%);
+    border: 0;
+    border-radius: 8px;
+    color: white;
+}
+
+[class*="profileBody_"] > div:first-child > div > * {
+    order: 1;
+    margin-inline: 16px;
+}
+
+[class*="profileBody_"] > [class*="profileOverlay_"],
+[class*="profileBody_"] > [class*="profileBanner_"] {
+    order: 2;
+    margin: 12px 16px 0;
+}
+
+[class*="profileBody_"] > [class*="profileButtons_"],
+.vc-mobile-edit-profile {
+    order: 3;
+    margin: 16px 16px 0;
+}
+
+.vc-mobile-edit-profile > button {
+    width: 100%;
+}
+
+[class*="profileButtons_"] > button:first-child {
+    flex: 1;
+}
+
+[class*="profileButtons_"] button {
+    min-width: 40px;
+    height: 40px;
+    border-radius: 12px;
+}
+
+[class*="profileContentColumns_"] > [class*="container_"] {
+    order: 4;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    height: auto;
+    margin: 0;
+    padding: 12px 16px 0;
+}
+
+[class*="profileContentColumns_"] > [class*="container_"] > [class*="tabListScroller_"] {
+    margin: 0;
+    padding: 0 !important;
+}
+
+[class*="profileContentColumns_"] [role="tablist"] > [role="tab"] {
+    flex: 1 0 auto;
+    margin: 0;
+    padding: 12px 8px !important;
+    text-align: center;
+}
+
+[class*="profileContentColumns_"] [role="tab"][aria-selected="true"] {
+    color: var(--text-brand) !important;
+}
+
+[class*="profileContentColumns_"] [role="tab"][aria-selected="true"]::after {
+    bottom: 0;
+    background: currentColor;
+}
+
+.vc-mobile-profile-card,
+[class*="profileBody_"] > section {
+    order: 5;
+    box-sizing: border-box;
+    margin: 16px 16px 0;
+    padding: 16px;
+    background: var(--background-mod-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+}
+
+[class*="profileContentColumns_"]:not(:has([aria-controls="vc-main-tab"][aria-selected="true"]))
+    :is(.vc-mobile-profile-card, [class*="profileBody_"] > section) {
+    display: none;
+}
+
+.vc-mobile-profile-card {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-strong);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.vc-mobile-faces {
+    display: flex;
+    margin-inline-start: auto;
+}
+
+.vc-mobile-faces > img {
+    width: 24px;
+    height: 24px;
+    margin-inline-start: -6px;
+    border: 2px solid var(--background-surface-high);
+    border-radius: 50%;
+}
+
+.vc-mobile-own-name {
+    order: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 16px;
+    padding: 0;
+    background: none;
+    color: var(--text-strong);
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: 700;
+}
+
+[class*="fullscreenOnMobile_"] [class*="layoutContainer_"] {
+    display: block;
+}
+
+/* ---- You ---- */
+
+.vc-mobile-links {
+    position: fixed;
+    inset: auto 0 16px;
+    z-index: 1002;
+    display: flex;
+    width: fit-content;
+    margin: 0 auto;
+    padding: 8px 20px;
+    background: var(--background-surface-high);
+    border: 1px solid var(--border-subtle);
+    border-radius: 16px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 30%);
+}
+
+.vc-mobile-links button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: 64px;
+    padding: 4px 0;
+    background: none;
+    color: var(--text-strong);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+/* ---- Header ---- */
+
+section[class*="container_"][class*="themedMobile_"] {
+    height: 56px;
+    min-height: 56px;
+    padding: 0 12px 0 16px;
+}
+
+section[class*="themedMobile_"] [class*="titleWrapper_"] h1 {
+    font-size: 18px;
+    line-height: 24px;
+    font-weight: 600;
+}
+
+section[class*="themedMobile_"] [class*="titleWrapper_"] {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+
+section[class*="title_"][class*="themedMobile_"] [class*="titleWrapper_"]::after {
+    content: "";
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    background: var(--text-muted);
+    mask: var(--vc-mobile-chevron) center / contain no-repeat;
+}
+
+section[class*="themedMobile_"] :is([class*="topic_"], [class*="children_"] > svg[class*="dot_"]) {
+    display: none;
+}
+
+section[class*="themedMobile_"] [class*="toolbar_"] {
+    gap: 4px;
+}
+
+.vc-mobile-header-button {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    background: none;
+    color: var(--interactive-icon-default, var(--text-default));
+}
+
+section[class*="themedMobile_"]:has(.vc-mobile-online) [class*="titleWrapper_"] {
+    margin-bottom: 16px;
+}
+
+.vc-mobile-online {
+    position: absolute;
+    bottom: 7px;
+    left: 58px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-subtle);
+    font-size: 12px;
+    line-height: 16px;
+}
+
+.vc-mobile-online::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    background: var(--status-online);
+    border-radius: 50%;
+}
+
+button[class*="btnHamburger_"] {
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    margin: 0 4px 0 -12px;
+    padding: 0;
+    transform: none;
+}
+
+button[class*="btnHamburger_"] > span {
+    display: none;
+}
+
+button[class*="btnHamburger_"]::before {
+    content: "";
+    display: block;
+    height: 100%;
+    background: var(--interactive-icon-default, var(--text-default));
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2Z'/%3E%3C/svg%3E")
+        center / 24px no-repeat;
+}
+
+/* Bubbles only have their own chat */
+[data-vc-mobile="bubble"]
+    :is(
+        button[class*="btnHamburger_"],
+        [class*="base_"] > [class*="content_"] > [class*="sidebar_"]
+    ) {
+    display: none;
+}
+
+/* The tabs already say enough, and don't fit next to the title */
+[class*="children_"]:has(> [class*="tabBar_"])
+    > :is([class*="iconWrapper_"], [class*="titleWrapper_"], [class*="dot_"]) {
+    display: none;
+}
+
+/* ---- Chat ---- */
+
+/* These only appear on hover. Long pressing shows the same actions, some of which need this to exist */
+[class*="messageListItem_"] [class*="buttonContainer_"] {
+    opacity: 0;
+    pointer-events: none;
+}
+
+[class*="channelBottomBarArea_"] {
+    padding: 0 8px;
+}
+
+[class*="channelTextArea_"][class*="textAreaMobileThemed_"],
+[class*="channelTextArea_"] [class*="scrollableContainer_"] {
+    border-radius: 24px;
+}
+
+/* GIFs & stickers are part of the emoji picker, apps are part of the + menu */
+[class*="channelTextArea_"]
+    :is(
+        [class*="separator_"],
+        .app-launcher-entrypoint,
+        .expression-picker-chat-input-button:not(.vc-chatbar-button, :has([class*="emojiButton_"]))
+    ) {
+    display: none;
+}
+
+[class*="channelTextArea_"] [class*="buttons_"] {
+    gap: 8px;
+    padding-inline-end: 8px;
+}
+
+[class*="channelTextArea_"] [class*="buttons_"] > :has(> .vc-mobile-mic) {
+    order: 1;
+}
+
+[class*="channelTextArea_"] [class*="buttons_"] > :has(> .vc-mobile-gift) {
+    order: -1;
+}
+
+.vc-mobile-mic,
+.vc-mobile-gift {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    color: var(--interactive-icon-default, var(--text-default));
+}
+
+/* The microphone turns into the send button while typing */
+[class*="channelTextArea_"]:has(textarea:not(:placeholder-shown), [class*="channelAttachmentArea_"])
+    :is(.vc-mobile-mic, .vc-mobile-gift),
+[class*="channelTextArea_"]:has(.vc-mobile-mic):not(
+        :has(textarea:not(:placeholder-shown), [class*="channelAttachmentArea_"])
+    )
+    [class*="buttons_"]
+    > :has([class*="sendIcon_"]) {
+    display: none;
+}
+
+/* ---- Sheets: menus & popouts slide up from the bottom ---- */
+
+[class*="layer_"]:has(> [role="menu"], > * > [role="menu"]),
+[class*="clickTrapContainer_"] > [class*="layer_"]:has([role="dialog"]) {
+    position: fixed !important;
+    inset: auto 0 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    transform: none !important;
+    visibility: visible !important;
+    background: var(--background-surface-high);
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 50%);
+    overflow: hidden;
+    animation: vc-mobile-sheet 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes vc-mobile-sheet {
+    from {
+        translate: 0 40%;
+        opacity: 0;
+    }
+}
+
+[class*="clickTrapContainer_"] > [class*="layer_"] :is([role="dialog"], .user-profile-popout),
+[class*="clickTrapContainer_"]
+    > [class*="layer_"]
+    [role="dialog"]
+    > :is([class*="container_"], [class*="drawerSizingWrapper_"], [class*="emojiPicker_"]) {
+    left: 0;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    margin-inline: 0;
+    border: 0;
+    box-sizing: border-box;
+}
+
+[class*="layer_"]:has(> [role="menu"], > * > [role="menu"]) {
+    background: var(--background-base-low);
+}
+
+[class*="layer_"] [role="menu"] {
+    width: 100%;
+    max-width: none;
+    max-height: 85vh;
+    box-sizing: border-box;
+    padding: 20px 16px 16px;
+    background: none;
+    border: 0;
+    border-radius: 0;
+}
+
+[class*="layer_"] [role="menu"]::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    inset-inline: 0;
+    width: 32px;
+    height: 4px;
+    margin: auto;
+    background: var(--text-muted);
+    border-radius: 2px;
+    opacity: 0.6;
+}
+
+[class*="layer_"] [role="menu"] > [class*="scroller_"] {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 0;
+    scrollbar-gutter: auto;
+}
+
+[class*="layer_"] [role="menu"] > [class*="scroller_"] > [class*="separator_"] {
+    display: none;
+}
+
+[class*="layer_"] [role="menu"] [role="group"] {
+    flex: 0 0 auto;
+    background: var(--background-mod-subtle);
+    border-radius: 16px;
+    overflow: hidden;
+}
+
+[class*="layer_"]
+    [role="menu"]
+    [role="group"]:has(.vc-mobile-server, .vc-mobile-reactions, .vc-mobile-labelled-buttons) {
+    background: none;
+    border-radius: 0;
+}
+
+[class*="layer_"] [role="menu"] [class*="item_"] {
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+}
+
+[class*="layer_"] [role="menu"] [class*="item_"][class*="labelContainer_"] {
+    position: relative;
+    gap: 12px;
+    min-height: 56px;
+    padding: 8px 16px;
+    font-size: 16px;
+}
+
+[class*="layer_"] [role="menu"] [class*="labelContainer_"] + [class*="labelContainer_"]::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 16px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+[class*="layer_"]
+    [role="menuitem"]:has(> [class*="iconContainer_"]):not(:has(> [class*="iconContainerLeft_"])) {
+    flex-direction: row-reverse;
+}
+
+[class*="layer_"] [class*="iconContainerLeft_"] ~ [class*="iconContainer_"] {
+    display: none;
+}
+
+[class*="layer_"] [role="menuitem"]:has(> [class*="iconContainer_"])::before {
+    inset-inline-start: 52px !important;
+}
+
+[class*="layer_"] [role="menuitem"] > [class*="iconContainer_"],
+[class*="layer_"] [role="menuitem"] > [class*="iconContainer_"] > svg {
+    width: 24px;
+    height: 24px;
+    margin: 0;
+}
+
+[class*="layer_"] :is([id^="guild-header-popout"], [id^="guild-context"])[role="menuitem"] {
+    flex-direction: row;
+}
+
+[class*="layer_"]
+    :is([id^="guild-header-popout"], [id^="guild-context"])[role="menuitem"]
+    > [class*="iconContainer_"] {
+    display: none;
+}
+
+.vc-mobile-reactions {
+    display: flex;
+    justify-content: space-between;
+}
+
+.vc-mobile-reactions button {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    background: var(--background-mod-subtle);
+    border-radius: 50%;
+    color: var(--text-strong);
+}
+
+.vc-mobile-reactions img {
+    width: 24px;
+    height: 24px;
+}
+
+.vc-mobile-server {
+    color: var(--text-default);
+    font-size: 14px;
+    line-height: 18px;
+}
+
+.vc-mobile-server-banner {
+    width: 100%;
+    height: 120px;
+    margin-bottom: 12px;
+    border-radius: 16px;
+    object-fit: cover;
+}
+
+.vc-mobile-server-icon {
+    display: grid;
+    place-items: center;
+    width: 60px;
+    height: 60px;
+    background: var(--background-mod-normal);
+    border-radius: 14px;
+    color: var(--text-strong);
+    font-size: 20px;
+}
+
+.vc-mobile-server > h2 {
+    margin: 12px 0 4px;
+    color: var(--text-strong);
+    font-size: 20px;
+    line-height: 24px;
+    font-weight: 700;
+}
+
+.vc-mobile-counts {
+    display: flex;
+    gap: 16px;
+    margin: 8px 0 16px;
+    color: var(--text-subtle);
+    font-size: 12px;
+}
+
+.vc-mobile-counts > span {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.vc-mobile-counts > span::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    background: var(--text-muted);
+    border-radius: 50%;
+}
+
+.vc-mobile-counts > span[data-online]::before {
+    background: var(--status-online);
+}
+
+/* The inbox tabs don't fit next to each other */
+[role="dialog"] [class*="headerTabs_"] [role="tablist"] {
+    gap: 20px;
+    padding-inline: 16px;
+    overflow-x: auto;
+}
+
+[role="dialog"] [class*="headerTabs_"] [role="tab"] {
+    flex: 0 0 auto;
+    width: auto;
+    max-width: none;
+    padding-inline: 0;
+}
+
+/* Keyboard tips in the quick switcher */
+[class*="protip_"] {
+    display: none;
+}
+
+/* ---- Settings ---- */
+
+aside[class*="mobileNavigationOpen_"] {
+    padding-inline: 16px;
+}
+
+aside[class*="mobileNavigationOpen_"]
+    :is([class*="fixedContent_"], [class*="navScroller_"], [class*="sublist_"]) {
+    padding-inline: 0;
+}
+
+aside[class*="mobileNavigationOpen_"] nav {
+    padding: 0;
+}
+
+aside[class*="mobileNavigationOpen_"] [class*="navScroller_"] {
+    margin: 0;
+    padding-block: 0 24px;
+    scrollbar-width: none;
+}
+
+aside[class*="mobileNavigationOpen_"] [class*="fixedContent_"] {
+    position: relative;
+    padding-top: 56px;
+}
+
+aside[class*="mobileNavigationOpen_"] [class*="fixedContent_"]::before {
+    content: "Settings";
+    position: absolute;
+    inset: 12px 0 auto 40px;
+    color: var(--text-strong);
+    font-size: 18px;
+    line-height: 32px;
+    font-weight: 600;
+}
+
+/* Part of the You screen */
+aside[class*="mobileNavigationOpen_"]
+    [class*="fixedContent_"]
+    > :has([data-settings-sidebar-item="profile_panel"]),
+aside[class*="mobileNavigationOpen_"]
+    [class*="fixedContent_"]
+    > [data-settings-sidebar-item="profile_panel"] {
+    display: none;
+}
+
+aside[class*="mobileNavigationOpen_"] [class*="mobileCloseButton_"] {
+    position: absolute;
+    top: 12px;
+    inset-inline-start: -6px;
+    z-index: 1;
+}
+
+aside[class*="mobileNavigationOpen_"] [class*="searchBarContainer_"] {
+    margin: 12px 0;
+    padding: 0;
+}
+
+aside[class*="mobileNavigationOpen_"] [class*="sectionList_"] {
+    margin: 0;
+    padding: 0;
+    background: var(--background-mod-subtle);
+    border-radius: 16px;
+    overflow: hidden;
+}
+
+aside[class*="mobileNavigationOpen_"] li[class*="section_"] {
+    margin: 0 0 16px;
+    padding: 0;
+    border: 0;
+}
+
+aside[class*="mobileNavigationOpen_"] li[class*="section_"]::after,
+aside[class*="mobileNavigationOpen_"] [class*="subnavContainer_"] {
+    display: none;
+}
+
+aside[class*="mobileNavigationOpen_"] [class*="sectionLabel_"] {
+    padding: 0 0 8px;
+}
+
+aside[class*="mobileNavigationOpen_"] li[class*="itemContainer_"] {
+    margin: 0;
+}
+
+aside[class*="mobileNavigationOpen_"] li[class*="itemContainer_"] + li {
+    border-top: 1px solid var(--border-subtle);
+}
+
+aside[class*="mobileNavigationOpen_"] li > [class*="item_"] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 56px;
+    padding: 0 16px;
+    background: none;
+    border-radius: 0;
+    color: var(--text-strong);
+}
+
+aside[class*="mobileNavigationOpen_"] li > [class*="item_"]:active {
+    background: var(--background-mod-normal);
+}
+
+aside[class*="mobileNavigationOpen_"] li > [class*="item_"]::after {
+    content: "";
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+    background: var(--text-muted);
+    mask: var(--vc-mobile-chevron) center / contain no-repeat;
+}
+
+aside[class*="mobileNavigationOpen_"]
+    li[data-settings-sidebar-item="profile_panel"]
+    > [class*="item_"] {
+    min-height: 72px;
+}
+
+aside[class*="mobileNavigationOpen_"] [class*="itemContent_"] {
+    gap: 16px;
+}
+
+aside[class*="mobileNavigationOpen_"] [class*="itemContent_"] > svg {
+    width: 24px;
+    height: 24px;
+}
+
+/* ---- Login ---- */
+
+form[class*="authBox_"] {
+    padding-top: 64px !important;
+}
+
+form[class*="authBox_"] [class*="discordLogo_"] {
+    display: none !important;
+}
+
+form[class*="authBox_"]
+    :is([class*="input_"], [class*="wrapper_"]):has(> input, > [class*="inputWrapper_"]) {
+    height: 48px;
+    border-radius: 12px;
+}
+
+form[class*="authBox_"] button[class*="fullWidth_"] {
+    height: 48px;
+    border-radius: 12px;
+}
+
+form[class*="authBox_"] [class*="mobilePasskeyButton_"] button {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    height: 48px;
+    background: var(--background-mod-normal);
+    border-radius: 12px;
+    color: var(--text-strong);
+    font-size: 16px;
+    text-decoration: none;
+}
+
+form[class*="authBox_"] [class*="mobilePasskeyButton_"] span {
+    color: inherit;
+    font-size: inherit;
+    line-height: 48px;
+    font-weight: 500;
+}
+
+/* ---- Voice messages ---- */
+
+[class*="fullScreenOnMobile_"]:has(.vc-vmsg-buttons) {
+    align-items: flex-end;
+}
+
+[class*="fullScreenOnMobile_"]:has(.vc-vmsg-buttons) > [class*="container_"] {
+    height: auto;
+    min-height: 0;
+    border-radius: 16px 16px 0 0;
+}
+
+[class*="body_"]:has(> main > .vc-vmsg-buttons) {
+    padding-inline-end: 24px;
+    scrollbar-gutter: auto;
+}
+
+.vc-vmsg-buttons button {
+    font-size: 14px;
+}
+
+/* ---- Welcome ---- */
+
+.vc-mobile-welcome {
+    position: fixed;
+    inset: 0;
+    z-index: 3000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 0 44px 40px;
+    background: linear-gradient(#070442 35%, #0a35a5 75%, #404eed);
+    color: white;
+    text-align: center;
+}
+
+.vc-mobile-welcome > svg {
+    margin-top: auto;
+}
+
+.vc-mobile-welcome > h1 {
+    margin: 8px 0;
+    font-family: "ABC Ginto Nord", "gg sans", sans-serif;
+    font-size: 32px;
+    line-height: 34px;
+    font-weight: 800;
+    text-transform: uppercase;
+}
+
+.vc-mobile-welcome > p {
+    margin-bottom: auto;
+    font-size: 18px;
+    line-height: 21px;
+}
+
+.vc-mobile-welcome > button {
+    width: 100%;
+    height: 48px;
+    background: white;
+    border-radius: 12px;
+    color: black;
+    font-size: 16px;
+    font-weight: 500;
+}
+
+.vc-mobile-welcome > button:last-child {
+    background: rgb(20 25 70 / 85%);
+    color: white;
+}
+
+/* ---- Dialogs with multiple steps, like the one to add a server ---- */
+
+[class*="focusLock_"]:has([class*="slideWrapper_"]),
+[class*="focusLock_"]:has([class*="slideWrapper_"]) > [class*="modal_"],
+[class*="modal_"] > div:has(> [class*="slideWrapper_"]),
+[class*="modal_"] [class*="slideWrapper_"] {
+    width: 100vw !important;
+    height: 100% !important;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+}
+
+[class*="focusLock_"]:has([class*="slideWrapper_"]) {
+    position: fixed;
+    inset: 0;
+}
+
+[class*="modal_"] [class*="slideWrapper_"] {
+    flex-direction: column;
+    background: var(--background-base-lower);
+}
+
+[class*="slideWrapper_"] > [class*="header_"] {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 76px 16px 20px;
+    text-align: center;
+}
+
+[class*="slideWrapper_"] > [class*="header_"] h1 {
+    font-size: 20px;
+    line-height: 24px;
+}
+
+[class*="slideWrapper_"] > [class*="header_"] [class*="subtitle_"] {
+    color: var(--text-default);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+}
+
+[class*="slideWrapper_"] > [class*="header_"] [class*="closeButton_"] {
+    inset: 12px auto auto 12px;
+}
+
+[class*="slideWrapper_"] > [class*="content_"] {
+    flex: 1 1 0;
+    box-sizing: border-box;
+    width: 100%;
+    max-height: none;
+    padding: 0 16px 16px;
+}
+
+[class*="slideWrapper_"] > [class*="footer_"] {
+    position: static;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 16px;
+    background: var(--background-base-low);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+/* Lists of buttons are rows here */
+[class*="slideWrapper_"] > [class*="content_"] > button[class*="container_"] {
+    width: 100%;
+    min-height: 60px;
+    margin: 0;
+    padding: 8px 12px;
+    background: var(--background-mod-subtle);
+    border: 0;
+    border-radius: 16px;
+}
+
+[class*="slideWrapper_"] button[class*="container_"] + button[class*="container_"] {
+    border-top: 1px solid var(--border-subtle);
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+}
+
+[class*="slideWrapper_"] button[class*="container_"]:has(+ button[class*="container_"]) {
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+}
+
+[class*="slideWrapper_"] [class*="optionHeader_"] {
+    margin: 24px 0 8px;
+    color: var(--text-subtle);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+    text-transform: none;
+}
+
+/* The back button is at the top */
+[class*="slideWrapper_"] > [class*="footer_"] button[class*="textButton_"] {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    width: 40px;
+    height: 40px;
+    color: transparent;
+}
+
+[class*="slideWrapper_"] > [class*="footer_"] button[class*="textButton_"] > span {
+    display: none;
+}
+
+[class*="slideWrapper_"] > [class*="footer_"] button[class*="textButton_"]::before {
+    content: "";
+    width: 12px;
+    height: 12px;
+    margin: auto;
+    border: solid var(--interactive-icon-default, var(--text-default));
+    border-width: 0 0 2px 2px;
+    rotate: 45deg;
+}
+
+[class*="slideWrapper_"]:has(> [class*="footer_"] button[class*="textButton_"])
+    [class*="closeButton_"] {
+    display: none;
+}
+
+[class*="slideWrapper_"] > [class*="footer_"] button[class*="button_"],
+[class*="slideWrapper_"] > [class*="footer_"] [class*="stack_"] {
+    flex: 1;
+}
+
+[class*="slideWrapper_"] > [class*="footer_"]:not(:has(button[class*="button_"])) {
+    height: 0;
+    min-height: 0;
+    padding: 0;
+}
+
+[class*="footerTitle_"] + * > button {
+    background: var(--control-primary-background-default);
+    border: 0;
+    color: white;
+}
+
+[class*="slideWrapper_"] [class*="footerTitle_"] {
+    font-size: 18px;
+    line-height: 24px;
+}
+
+/* ---- Edit profile ---- */
+
+/* Advertisements */
+[class*="settingsPage_"] :is([class*="tryItOutSection_"], [class*="floatingNitroUpsell_"]),
+[class*="settingsPage_"] [class*="container_"]:has(> button[class*="overlay-primary_"]) {
+    display: none;
+}
+
+/* The preview is the start of the page instead of something next to it */
+[class*="profileCustomizationSection_"] > [class*="baseLayout_"] {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+[class*="profileCustomizationSection_"] [class*="previewsContainer_"] {
+    position: static;
+    order: -1;
+    width: 100%;
+}
+
+[class*="profileCustomizationSection_"] [class*="previewTitle_"],
+[class*="profileCustomizationSection_"] [class*="previewsContainer_"] > div:not(:first-child) {
+    display: none;
+}
+
+[class*="profileCustomizationSection_"]
+    :is(
+        [class*="formContent_"],
+        [class*="previewsContainer_"],
+        [class*="previewsContainer_"] > div,
+        [class*="previewContainer_"],
+        .user-profile-popout
+    ) {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+}
+
+[class*="previewsContainer_"] .user-profile-popout button[class*="fullWidth_"] {
+    display: none;
+}
+
+[class*="profileCustomizationSection_"] [class*="sectionsContainer_"] {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+[class*="sectionsContainer_"] > [class*="customizationSection_"] {
+    order: 3;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+[class*="sectionsContainer_"] > [class*="customizationSection_"]:has(input[type="text"]) {
+    order: 1;
+}
+
+[class*="sectionsContainer_"] > [class*="customizationSection_"]:has([role="textbox"], textarea) {
+    order: 2;
+}
+
+[class*="customizationSection_"] > h3 {
+    margin-bottom: 8px;
+    color: var(--text-subtle);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+}
+
+[class*="customizationSection_"] [class*="channelTextArea_"] {
+    background: var(--background-mod-subtle);
+    border-radius: 12px;
+}
+
+[class*="customizationSection_"] input[type="text"] {
+    min-height: 48px;
+    padding: 12px 16px;
+    background: var(--background-mod-subtle);
+    border-radius: 12px;
+}
+
+[class*="customizationSectionBorder_"],
+[class*="customizationSectionBackground_"] {
+    padding: 0;
+    background: none !important;
+    border: 0;
+}
+
+[class*="customizationSectionBorder_"] {
+    margin: 0;
+}
+
+[class*="customizationSection_"][class*="showBorder_"]::before,
+[class*="customizationSection_"][class*="showBorder_"]::after {
+    display: none;
+}
+
+[class*="customizationSection_"] :has(> input[type="text"]) {
+    height: auto;
+    background: none;
+    border-radius: 12px;
+}
+
+[class*="customizationSection_"] [class*="buttonsContainer_"] {
+    display: flex;
+    gap: 8px;
+}
+
+[class*="customizationSection_"]
+    button:is([class*="colorBrand_"], [class*="primary_"][class*="sm_"]) {
+    flex: 1;
+    width: 100%;
+    min-height: 40px;
+    background: var(--background-mod-subtle);
+    border-radius: 12px;
+    color: var(--text-strong);
+}
+
+/* ---- Alerts ---- */
+
+[class*="fullScreenOnMobile_"]:has(> [class*="size-sm_"] [class*="actionBarTrailingFullWidth_"]) {
+    align-items: center;
+    justify-content: center;
+}
+
+[class*="fullScreenOnMobile_"]
+    > [class*="size-sm_"][class*="container_"]:has([class*="actionBarTrailingFullWidth_"]) {
+    width: calc(100% - 32px);
+    max-width: 400px;
+    height: auto;
+    min-height: 0;
+    max-height: calc(100% - 32px);
+    border-radius: 24px;
+
+    [class*="section_"] {
+        padding: 0 24px;
+    }
+
+    header[class*="section_"] {
+        padding-top: 24px;
+        text-align: center;
+    }
+
+    footer[class*="section_"] {
+        padding-block: 24px;
+    }
+
+    [class*="headerTrailing_"] {
+        display: none;
+    }
+
+    [class*="headerMain_"],
+    [class*="headerSubtitle_"] {
+        flex: 1;
+        text-align: center;
+    }
+
+    [class*="actionBarTrailingFullWidth_"] > [class*="stack_"] {
+        flex-direction: column-reverse;
+
+        > button {
+            width: 100%;
+            min-height: 48px;
+            border-radius: 24px;
+        }
+    }
+}

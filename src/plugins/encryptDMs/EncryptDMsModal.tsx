@@ -22,10 +22,12 @@ import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
 import { Margins } from "@utils/margins";
 import { RenderModalProps } from "@vencord/discord-types";
-import { Modal, openModal, useEffect, useRef, UserStore, useState } from "@webpack/common";
+import { ChannelStore, Modal, openModal, SelectedChannelStore, useEffect, useRef, UserStore, useState } from "@webpack/common";
 
+import { DevicesSection } from "./Devices";
 import { openChannelKeyModal, openUserKeyModal } from "./KeyModal";
 import { channelKeys, disabledChannels, getChannelLabel, userKeys } from "./keys";
+import { openSecureChatModal } from "./SecureChat";
 import { settings } from "./settings";
 import { cl } from "./utils";
 
@@ -181,6 +183,10 @@ function UserKeysSection() {
 function EncryptDMsModal({ rootProps }: { rootProps: RenderModalProps; }) {
     return (
         <Modal {...rootProps} title="EncryptDMs">
+            <DevicesSection />
+
+            <Divider className={Margins.bottom16} />
+
             <AesSecretInput />
 
             <Divider className={Margins.bottom16} />
@@ -192,6 +198,13 @@ function EncryptDMsModal({ rootProps }: { rootProps: RenderModalProps; }) {
             <UserKeysSection />
         </Modal>
     );
+}
+
+/** The lock in a DM is about that chat, everywhere else it opens the settings */
+export function openFromChatBar() {
+    const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
+    if (channel?.isDM() || channel?.isGroupDM()) openSecureChatModal(channel.id);
+    else openEncryptDMsModal();
 }
 
 export function openEncryptDMsModal() {

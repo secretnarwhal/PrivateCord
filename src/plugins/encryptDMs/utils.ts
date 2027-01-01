@@ -61,6 +61,14 @@ export function base64ToUint8(base64: string): Uint8Array {
 const KEY_CACHE_MAX = 50;
 const keyCache = new Map<string, CryptoKey>();
 
+const SALT = new TextEncoder().encode("vencord-baseconv-v1");
+
+/** The same key as bytes, to check in an exchange whether both sides have the same password */
+export async function derivePasswordKey(secret: string) {
+    const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveBits"]);
+    return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt: SALT, iterations: 100_000, hash: "SHA-256" }, material, 256));
+}
+
 async function getAesKey(secret: string): Promise<CryptoKey> {
     if (keyCache.has(secret)) {
         const hit = keyCache.get(secret)!;
@@ -90,7 +98,7 @@ async function getAesKey(secret: string): Promise<CryptoKey> {
             // same secret yields different keys and nothing decrypts. It is intentionally
             // kept as "vencord-baseconv-v1" (not "encryptdms") so this plugin stays
             // byte-compatible with the original BaseConverter AES format. Do not change it.
-            salt: new TextEncoder().encode("vencord-baseconv-v1"),
+            salt: SALT,
             iterations: 100_000,
             hash: "SHA-256",
         },
@@ -174,4 +182,13 @@ export async function decrypt(text: string, secret: string): Promise<string | nu
 export async function decryptMessage(text: string, secret: string): Promise<ConversionResult | null> {
     const plain = await decrypt(text, secret);
     return plain == null ? null : { text: plain, encoding: AES_LABEL };
+}
+
+/** Returns what the first key that fits gives */
+export async function decryptWithKeys(text: string, keys: { key: string; }[]): Promise<ConversionResult | null> {
+    for (const { key } of keys) {
+        const result = await decryptMessage(text, key);
+        if (result) return result;
+    }
+    return null;
 }

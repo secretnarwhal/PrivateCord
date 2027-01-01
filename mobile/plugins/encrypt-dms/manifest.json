@@ -1,0 +1,17 @@
+{
+    "format": 1,
+    "id": "privatecord.encrypt-dms",
+    "name": "EncryptDMs",
+    "description": "Encrypts your messages and files, works together with PrivateCord on desktop. Start a secure chat with Chat Tray or /secure, or set a key yourself with /encrypt.",
+    "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+    "icon": "LockIcon",
+    "version": "1.4.0",
+    "dependencies": {
+        "valenced.api": { "version": ">=1 <2" },
+        "discord": { "version": "*" }
+    },
+    "dist": {
+        "script": "index.js",
+        "android": { "path": "plugin.jar", "class": "privatecord.encryptdms.EncryptDMs" }
+    }
+}

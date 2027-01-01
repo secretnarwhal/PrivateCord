@@ -1,0 +1,227 @@
+{
+    "format": 1,
+    "name": "PrivateCord",
+    "description": "PrivateCord's plugins for Android",
+    "plugins": {
+        "privatecord.chat-tray": {
+            "name": "Chat Tray",
+            "description": "A tray in the chat bar for GIFs, stickers and gifts, and for the buttons of the other PrivateCord plugins.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "ChevronSmallUpIcon",
+            "channels": {
+                "latest": "1.0.0"
+            },
+            "versions": {
+                "1.0.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.chat-tray@1.0.0.zip",
+                    "sha256": "07fbb9297487252aefc19fdfd8c35782a45663c737f7160ec8580fe8a51454df",
+                    "size": 2504,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
+        },
+        "privatecord.dm-bubbles": {
+            "name": "DM Bubbles",
+            "description": "Floating chat bubbles for direct messages and groups, one per chat. Needs Android 12 or newer.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "ChatIcon",
+            "channels": {
+                "latest": "1.2.0"
+            },
+            "versions": {
+                "1.2.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.dm-bubbles@1.2.0.zip",
+                    "sha256": "bfbf747190988a89d4ff59765dfd739640edacebdf6dd8408b7696a72ffd752e",
+                    "size": 32205,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
+        },
+        "privatecord.edit-locally": {
+            "name": "Edit Locally",
+            "description": "Hold any message to change its text, only for you. The other person never sees it.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "PencilIcon",
+            "channels": {
+                "latest": "1.0.3"
+            },
+            "versions": {
+                "1.0.3": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.edit-locally@1.0.3.zip",
+                    "sha256": "1b4f6854493555e849b44c3d968c97151fcec44d8e8125ad7226c3d9757a91f1",
+                    "size": 3012,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
+        },
+        "privatecord.encrypt-dms": {
+            "name": "EncryptDMs",
+            "description": "Encrypts your messages and files, works together with PrivateCord on desktop. Turn it on and set its key in each chat, with Chat Tray or /encrypt.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "LockIcon",
+            "channels": {
+                "latest": "1.3.0"
+            },
+            "versions": {
+                "1.3.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.encrypt-dms@1.3.0.zip",
+                    "sha256": "d8742e8a5546ddf00de457c37089ef563af0c7db8cb8b59caa3e8c0b3149a5ff",
+                    "size": 28800,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
+        },
+        "privatecord.ghost-messages": {
+            "name": "GhostMessages",
+            "description": "Send messages that delete themselves right after they arrive, with /ghost, a prefix or for everything you send.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "EyeSlashIcon",
+            "channels": {
+                "latest": "1.1.0"
+            },
+            "versions": {
+                "1.1.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.ghost-messages@1.1.0.zip",
+                    "sha256": "5eb24c2d3af1de97272d6d20c6705edabe9baf4a65ddb614af2899e9b9dd6786",
+                    "size": 2358,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
+        },
+        "privatecord.gif-vault": {
+            "name": "GifVault",
+            "description": "Turns your favorite GIFs into a file explorer, with folders in folders, names, tags, search and sorting. Syncs with GifVault on desktop through Vencord's cloud.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "FolderIcon",
+            "channels": {
+                "latest": "1.1.1"
+            },
+            "versions": {
+                "1.1.1": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.gif-vault@1.1.1.zip",
+                    "sha256": "8cfd0955d3b621adfd5bff7aa72426b803d5c6131dd07c9cde7d41389e96bd7f",
+                    "size": 15298,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
+        },
+        "privatecord.more-reactions": {
+            "name": "More Reactions",
+            "description": "A second row of your most used reactions when you hold a message.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "ReactionIcon",
+            "channels": {
+                "latest": "1.0.0"
+            },
+            "versions": {
+                "1.0.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.more-reactions@1.0.0.zip",
+                    "sha256": "9d1ce37d63095d226acf30dc7549d142eb86e13b29bacee012ab23bc0b1ba986",
+                    "size": 1436,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
+        },
+        "privatecord.translate": {
+            "name": "Translate",
+            "description": "Hold a message to translate it, or translate everything that you send or get. Uses Google Translate.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "LanguageIcon",
+            "channels": {
+                "latest": "1.0.2"
+            },
+            "versions": {
+                "1.0.2": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.translate@1.0.2.zip",
+                    "sha256": "fbe8ff37486974652ac3ca668612370990ecd6d3f7fdb4acb5dae5a2ecb6b65f",
+                    "size": 4895,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        },
+                        "privatecord.encrypt-dms": {
+                            "version": ">=1",
+                            "optional": true
+                        }
+                    }
+                }
+            }
+        },
+        "privatecord.voice-preview": {
+            "name": "Voice Preview",
+            "description": "Listen to a voice message before you send or delete it, instead of sending it as soon as you let go.",
+            "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
+            "icon": "MicrophoneIcon",
+            "channels": {
+                "latest": "1.1.0"
+            },
+            "versions": {
+                "1.1.0": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.voice-preview@1.1.0.zip",
+                    "sha256": "39bd6d47c9ac59908c5d0e5b37ce7cddc761a345bf09967888bc0105a827c940",
+                    "size": 9077,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
