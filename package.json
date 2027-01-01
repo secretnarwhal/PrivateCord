@@ -37,6 +37,9 @@
     },
     "dependencies": {
         "@intrnl/xxhash64": "catalog:",
+        "@noble/ciphers": "catalog:",
+        "@noble/hashes": "catalog:",
+        "@noble/post-quantum": "catalog:",
         "@vap/core": "catalog:",
         "@vap/shiki": "catalog:",
         "@vencord/monaco-editor": "catalog:",

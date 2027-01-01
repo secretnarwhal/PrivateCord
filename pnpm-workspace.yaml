@@ -4,6 +4,9 @@ packages:
 # Dependency versions shared across all packages
 catalog:
     "@intrnl/xxhash64": "^0.1.2"
+    "@noble/ciphers": "2.5.0"
+    "@noble/hashes": "2.5.1"
+    "@noble/post-quantum": "0.8.1"
     "@stylistic/eslint-plugin": "^5.10.0"
     "@types/chrome": "^0.3.6"
     "@types/fs-extra": "^11.0.4"
