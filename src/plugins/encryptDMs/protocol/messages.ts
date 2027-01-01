@@ -82,11 +82,17 @@ export function encryptText(text: string, time: number, key: MessageKey, place: 
     return toText(concat(head, seal(textKey(key, place.senderId), plain, textAad(head, place, editedId), random)));
 }
 
+/** Nonce, tag, flags and time */
+const MIN_SEALED_TEXT = 12 + 16 + 1 + 6;
+
 export function readText(bytes: Uint8Array) {
     const reader = startReading(bytes, Type.Text);
     const epoch = reader.number(4);
     const keyId = toHex(reader.bytes(8));
-    return { epoch, keyId, head: reader.done(), sealed: reader.rest() };
+    const head = reader.done();
+    const sealed = reader.rest();
+    if (sealed.length < MIN_SEALED_TEXT) throw new Error("Too short");
+    return { epoch, keyId, head, sealed };
 }
 
 /** Throws if the message wasn't encrypted with this key by this person in this chat */

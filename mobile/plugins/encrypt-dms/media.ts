@@ -6,7 +6,7 @@
 
 import { toBase64 } from "../../../src/plugins/encryptDMs/protocol/bytes";
 import { startFile } from "../../../src/plugins/encryptDMs/protocol/messages";
-import { getLabel } from "../../../src/plugins/encryptDMs/protocol/texts";
+import { getLabel, PASSWORD_ONLY } from "../../../src/plugins/encryptDMs/protocol/texts";
 import { Attachment, Message, onModule, showChanges, showToast } from "../../shared/discord";
 import { callNative } from "./native";
 import { isSecureChat, isWrongTime, openChatFile, toNativeKey } from "./secureChats";
@@ -63,7 +63,8 @@ export function startMedia({ cleanup, getReceiveKeys, isEverySiteAllowed }: Opti
     const names = new Map<string, string>();
     /** What is shown next to messages with files of secure chats */
     const labels = new Map<string, string>();
-    const encryptedUploads = new WeakSet<object>();
+    /** Whether each was encrypted with the key of a secure chat */
+    const encryptedUploads = new WeakMap<object, boolean>();
     let refreshUrl = (url: string): Promise<string> => Promise.resolve(url);
 
     /** Only does it once for each key, but failed ones can be tried again after a while */
@@ -77,12 +78,17 @@ export function startMedia({ cleanup, getReceiveKeys, isEverySiteAllowed }: Opti
     };
 
     const loadFile = (message: Message, { id, filename, url }: Attachment): Promise<DecryptedFile | undefined> => {
-        const sent = sentFiles.get(filename);
+        // Others can use the same name
+        const isOwn = message.author.id === valenced.discord.flux.Stores.UserStore.getCurrentUser()?.id;
+        const sent = isOwn ? sentFiles.get(`${message.channel_id} ${filename}`) : undefined;
         const keys = getReceiveKeys(message.channel_id);
         if (sent || !keys.length && !isSecureChat(message.channel_id)) return Promise.resolve(sent);
 
         return once(JSON.stringify([id, keys]), () => refreshUrl(url).then(freshUrl => callNative("decrypt-file", freshUrl, keys))).then(file => {
-            if (!file?.head) return file;
+            if (!file?.head) {
+                if (file && isSecureChat(message.channel_id)) labels.set(message.id, PASSWORD_ONLY);
+                return file;
+            }
             // Only the head says which key it needs
             const key = openChatFile(message, file.head);
             if (!key || key === "missing") return;
@@ -133,7 +139,10 @@ export function startMedia({ cleanup, getReceiveKeys, isEverySiteAllowed }: Opti
 
     // This is a new upload, because the old one has details of the file that Discord would send along
     const encryptUpload = (upload: any, key: FileKey) => {
-        if (encryptedUploads.has(upload)) return Promise.resolve(upload);
+        const isSecure = typeof key !== "string";
+        const wasSecure = encryptedUploads.get(upload);
+        if (isSecure && wasSecure === false) return Promise.reject(new Error("This file was encrypted with a password"));
+        if (wasSecure !== undefined) return Promise.resolve(upload);
 
         return Promise.resolve(upload.reactNativeFilePrepped || upload.reactNativeCompressAndExtractData()).then(() => {
             const { item, filename, durationSecs, waveform } = upload;
@@ -146,8 +155,8 @@ export function startMedia({ cleanup, getReceiveKeys, isEverySiteAllowed }: Opti
             const item = { uri, originalUri: uri, filename, mimeType: MIME_TYPE, platform: upload.item.platform };
             const encrypted = new upload.constructor(item, upload.channelId);
             encrypted.spoiler = upload.spoiler;
-            encryptedUploads.add(encrypted);
-            sentFiles.set(filename, file);
+            encryptedUploads.set(encrypted, isSecure);
+            sentFiles.set(`${upload.channelId} ${filename}`, file);
             return encrypted;
         });
     };

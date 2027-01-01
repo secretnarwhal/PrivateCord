@@ -54,7 +54,7 @@ val encryptDMs = plugin {
                 keyStore.save(userId as String, name as String, value as String)
             }
 
-            val picker = FilePicker(MAX_BACKUP_BYTES) { callJS("picked", it?.let(::toBase64).orEmpty()) }
+            val picker = FilePicker(MAX_BACKUP_BYTES) { callJS("picked", if (it?.isEmpty() == true) "error" else it?.let(::toBase64).orEmpty()) }
             registerNativeMethod("privatecord.encrypt-dms.pick-backup") { picker.open() }
 
             val scanner = QrScanner(context, ::callJS)

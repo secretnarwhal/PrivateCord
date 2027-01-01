@@ -26,7 +26,7 @@ import { isEncryptedAttachmentName } from "./encryptedAttachment";
 import { EncryptedAttachments } from "./EncryptedAttachments";
 import { channelKeys, getReceiveKeys, userKeys } from "./keys";
 import { LinkPreviews } from "./LinkPreview";
-import { getLabel, PLAIN, PROBLEMS } from "./protocol/texts";
+import { getLabel, PASSWORD_ONLY, PLAIN, PROBLEMS } from "./protocol/texts";
 import { isSecureChat, isUnexpectedlyPlain, readMessage, useEngine } from "./secureChats";
 import { settings } from "./settings";
 import { AES_LABEL, cl, ConversionResult, decryptWithKeys } from "./utils";
@@ -270,7 +270,7 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
                 )}
                 {result && (
                     <span className={cl("meta")}>
-                        <span className={cl("encoding-label")}>{result.encoding}{!secure && isSecureChat(message.channel_id) && " · Password only"}</span>
+                        <span className={cl("encoding-label")}>{result.encoding}{!secure && isSecureChat(message.channel_id) && ` · ${PASSWORD_ONLY}`}</span>
                         {!secure && " — "}
                         {!secure && <>
                             <button type="button" className={cl("toggle-original")} onClick={() => setShowOriginal(v => !v)}>

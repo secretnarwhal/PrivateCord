@@ -110,6 +110,7 @@ const openSave = ({ getPasswords }: Props) => openPasswordAlert(
 function restore({ addPasswords }: Props) {
     onNativeCall("picked", file => {
         if (!file) return;
+        if (file === "error") return showToast("This file can't be a backup");
         openPasswordAlert(
             "Restore a backup",
             "Old messages can be read right away. Before you can write in a secure chat, a new key is made with the other person, and they may see a warning.",

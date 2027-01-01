@@ -69,7 +69,7 @@ function QrCode({ text }: { text: string; }) {
 function LinkModal({ rootProps }: { rootProps: RenderModalProps; }) {
     const [index, setIndex] = useState(0);
     // They have private keys in them, so they are only kept while this is open
-    const codes = useMemo(() => createQrCodes(writeTransfer(getEngine()!.getTransfer(getPasswords()))), []);
+    const codes = useMemo(() => createQrCodes(writeTransfer(getEngine()!.getTransfer(getPasswords(), true))), []);
 
     useEffect(() => {
         const interval = setInterval(() => setIndex(i => (i + 1) % codes.length), CODE_MS);

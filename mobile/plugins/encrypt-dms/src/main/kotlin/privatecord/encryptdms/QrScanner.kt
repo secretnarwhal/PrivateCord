@@ -26,7 +26,6 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import java.util.concurrent.Executors
@@ -160,7 +159,8 @@ class QrScanner(context: Context, private val callJS: (name: String, value: Stri
             val source = PlanarYUVLuminanceSource(bytes, width, height, 0, 0, width, height, false)
             return try {
                 reader.decode(BinaryBitmap(HybridBinarizer(source)), mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE))).text
-            } catch (_: ReaderException) {
+            } catch (_: Exception) {
+                // Usually there just is no code in the picture, but some also lead to other errors
                 null
             }
         }

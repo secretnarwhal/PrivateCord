@@ -9,12 +9,13 @@ import { getSafetyCode, NO_KEY_ID } from "../../../src/plugins/encryptDMs/protoc
 import { PASSWORD_TEXTS, WARNINGS } from "../../../src/plugins/encryptDMs/protocol/texts";
 import { showToast } from "../../shared/discord";
 import { openSheet } from "../../shared/sheets";
-import { getChatName, getEngine, getNames, useEngine } from "./secureChats";
+import { getChatName, getEngine, getNames, hasLoadFailed, useEngine } from "./secureChats";
 
 interface Chat {
     channelId: string;
     useIsOff(): boolean;
     onTurnOn(): void;
+    onTurnOff(): void;
 }
 
 const CODE_COLUMNS = 4;
@@ -50,6 +51,18 @@ function OffWarning({ useIsOff, onTurnOn }: Chat) {
         <>
             <Body>You turned encryption off in this chat. Discord can read what you send.</Body>
             <Button text="Turn encryption on" onPress={onTurnOn} />
+        </>
+    );
+}
+
+/** For chats without a key, because anybody can write something that looks encrypted */
+function TurnOff(chat: Chat) {
+    const { Button } = valenced.discord.design.Design;
+    if (chat.useIsOff()) return <OffWarning {...chat} />;
+    return (
+        <>
+            <Body>Nothing is sent here without a key. If you don't want to encrypt this chat, you can turn that off.</Body>
+            <Button text="Turn encryption off here" variant="destructive" onPress={chat.onTurnOff} />
         </>
     );
 }
@@ -110,10 +123,11 @@ function Dm(chat: Chat) {
         <>
             <Body>
                 {state?.isSecure
-                    ? "Another device of yours has the key of this chat. Link this phone with your computer or restore a backup in the plugin's settings, or start again with a new key."
+                    ? "Somebody writes encrypted here, but this phone doesn't have the key. If your computer does, link them or restore a backup in the plugin's settings. You can also start with a new key."
                     : `Agree on a key with ${name}, without sending a password. It's safe against quantum computers, and Discord can't read what you write.`}
             </Body>
             <Action text="Start secure chat" onPress={start} />
+            {state?.isSecure && <TurnOff {...chat} />}
         </>
     );
 
@@ -122,7 +136,7 @@ function Dm(chat: Chat) {
         <>
             <Title color={state.isVerified ? "text-feedback-positive" : undefined}>{state.isVerified ? "Verified" : "Encrypted"}</Title>
             <OffWarning {...chat} />
-            <Body>{state.isRestored ? "This key is from a backup. Messages can be sent once there is a new one." : "New messages and files are encrypted. Keys are replaced by themselves every week."}</Body>
+            {!chat.useIsOff() && <Body>{state.isRestored ? "This key is from a backup. Messages can be sent once there is a new one." : "New messages and files are encrypted. Keys are replaced by themselves every week."}</Body>}
             {password && !state.isVerified && <Body>{PASSWORD_TEXTS[password]}</Body>}
             {record?.unsafe && <Body>A device that you unlinked can still read this chat until {name} is online and the key was replaced.</Body>}
             <Code channelId={channelId} state={state} name={name} />
@@ -155,6 +169,7 @@ function Group(chat: Chat) {
             <Title>Encrypted</Title>
             <OffWarning {...chat} />
             <Body>{session ? `Everybody uses key ${session.epoch}.` : "This device doesn't have the newest key. Others are asked for it, and a new one is made when you write."}</Body>
+            {!session && !chat.useIsOff() && <TurnOff {...chat} />}
             {session && without.length > 0 && <Body>Can't read new messages: {getNames(without)}. They need EncryptDMs and a secure chat with somebody in this group.</Body>}
         </>
     );
@@ -167,7 +182,7 @@ function SecureChat(chat: Chat) {
     return (
         <View style={{ padding: 16, gap: 12 }}>
             {!channel?.isDM() && !channel?.isGroupDM() ? <Body>Only direct messages and groups can have a secure chat.</Body>
-                : !engine ? <Body>Loading…</Body>
+                : !engine ? <Body>{hasLoadFailed() ? "Your keys couldn't be loaded, so nothing is sent in direct messages and groups. Restart Discord to try again." : "Loading…"}</Body>
                     : channel.isDM() ? <Dm {...chat} /> : <Group {...chat} />}
         </View>
     );

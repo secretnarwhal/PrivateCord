@@ -14,8 +14,7 @@ import { AuthenticationStore, ChannelStore, Constants, MessageStore, Relationshi
 
 import { channelKeys, disabledChannels, getChannelLabel, userKeys } from "./keys";
 import { hide } from "./protocol/carrier";
-import { DmEvent } from "./protocol/dm";
-import { ACCOUNT, Account, ChatRecord, createEngine, Engine, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "./protocol/engine";
+import { ACCOUNT, Account, ChatRecord, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "./protocol/engine";
 import { isHidden, MessageKey, parse } from "./protocol/messages";
 import { settings } from "./settings";
 import { derivePasswordKey } from "./utils";
@@ -26,6 +25,7 @@ const SUPPRESS_NOTIFICATIONS = 1 << 12;
 let engine: Engine | undefined;
 let loading: Promise<Engine> | undefined;
 let loadingId: string | undefined;
+let hasFailed = false;
 let unlockTab = () => { };
 let openChat: (channelId: string) => void = () => { };
 const listeners = new Set<() => void>();
@@ -43,10 +43,11 @@ const getPrivateChannel = (channelId: string) => {
     return channel?.isDM() || channel?.isGroupDM() ? channel : undefined;
 };
 
-const NOTICES: Partial<Record<DmEvent | "failed", (name: string) => { title: string; body: string; }>> = {
+const NOTICES: Partial<Record<EngineEvent, (name: string) => { title: string; body: string; }>> = {
     warning: name => ({ title: `Key changed: ${name}`, body: "Nothing is sent in this chat until you decide. Click to see why" }),
     asked: name => ({ title: `${name} wants to start a secure chat`, body: "Click to answer" }),
-    established: name => ({ title: `Secure chat with ${name}`, body: "New messages are encrypted. Click to compare codes" })
+    established: name => ({ title: `Secure chat with ${name}`, body: "New messages are encrypted. Click to compare codes" }),
+    "group-secured": name => ({ title: `${name} is encrypted now`, body: "Only people who have the key can read new messages. Click to see who can't" })
 };
 
 const createPlatform = (userId: string): Platform => ({
@@ -75,10 +76,10 @@ const createPlatform = (userId: string): Platform => ({
     },
     onEvent(channelId, event) {
         // It was turned off for the time without a key
-        if (event === "established") disabledChannels.remove(channelId);
+        if (event === "established" || event === "secured") disabledChannels.remove(channelId);
         if (event === "failed") return showToast({ text: "A message of the key exchange couldn't be sent. EncryptDMs tries again later.", variant: "critical" });
         const notice = NOTICES[event]?.(getChannelLabel(channelId));
-        if (notice) showNotification({ ...notice, permanent: event !== "established", onClick: () => openChat(channelId) });
+        if (notice) showNotification({ ...notice, permanent: event === "warning" || event === "asked", onClick: () => openChat(channelId) });
     },
     onError: error => logger.error("Key exchange failed", error)
 });
@@ -120,13 +121,18 @@ function load(): Promise<Engine> {
             throw new Error("The account changed");
         }
         engine = loaded;
+        hasFailed = false;
         engine.subscribe(notify);
         notify();
         return loaded;
     });
     loading = current;
     // It can be tried again
-    current.catch(() => { if (loading === current) stopSecureChats(); });
+    current.catch(() => {
+        if (loading !== current) return;
+        hasFailed = true;
+        stopSecureChats();
+    });
     return current;
 }
 
@@ -140,6 +146,8 @@ export function startSecureChats(open: (channelId: string) => void) {
 export const connectIfStopped = () => { if (!loading && AuthenticationStore.getId()) connect(); };
 
 export const connect = () => {
+    // The tab that is used has the keys. This one gets them once it is in front
+    if (IS_WEB && document.hidden && !loading) return;
     load().then(loaded => loaded.onConnected()).catch(error => logger.error("Couldn't load the keys", error));
 };
 
@@ -154,6 +162,15 @@ export function stopSecureChats() {
 }
 
 export const getEngine = () => engine;
+export const hasLoadFailed = () => hasFailed;
+/** Resolves once messages can be read */
+export const waitForKeys = (): Promise<unknown> => load();
+
+/** Also handles what comes while the keys are still loading */
+const withEngine = (action: (loaded: Engine) => void) => {
+    if (engine) action(engine);
+    else loading?.then(action).catch(() => { });
+};
 
 /** Rerenders when a chat changes */
 export function useEngine() {
@@ -200,8 +217,11 @@ export function interceptEvent(event: any): boolean {
             case "MESSAGE_CREATE": {
                 const { channelId, message, optimistic } = event;
                 if (optimistic || !message?.author || !getPrivateChannel(channelId)) return false;
-                engine?.onMessage(channelId, toRaw(message));
-                engine?.onShown(channelId, [toRaw(message)]);
+                const raw = toRaw(message);
+                withEngine(loaded => {
+                    loaded.onMessage(channelId, raw);
+                    loaded.onShown(channelId, [raw]);
+                });
                 return isHidden(message.content ?? "");
             }
             case "LOAD_MESSAGES_SUCCESS":

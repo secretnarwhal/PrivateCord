@@ -27,6 +27,9 @@ private const val TIME_BYTES = 6
 /** All of it has to be in the memory at once */
 private const val MAX_BYTES = 64 * 1024 * 1024
 private val EXTENSION = Regex("[A-Za-z0-9]{1,8}")
+private val MEDIA_TYPE = Regex("(image/(?!svg)|video/|audio/)[\\w.+-]+")
+private val WAVEFORM = Regex("[A-Za-z0-9+/=]{1,400}")
+private const val MAX_VOICE_SECONDS = 24 * 60 * 60
 private val DISCORD_HOSTS = setOf("cdn.discordapp.com", "media.discordapp.net")
 
 class EncryptedFiles(private val context: Context, private val directory: File) {
@@ -93,7 +96,10 @@ class EncryptedFiles(private val context: Context, private val directory: File) 
         val start = metaStart + (ByteBuffer.wrap(plain).getShort(offset).toInt() and 0xffff)
         val meta = JSONObject(plain.decodeToString(metaStart, start))
         val name = meta.getString("filename")
-        val mimeType = meta.getString("mimeType")
+        // Others can write anything here
+        val mimeType = meta.getString("mimeType").takeIf(MEDIA_TYPE::matches) ?: "application/octet-stream"
+        val waveform = if (meta.has("waveform")) meta.getString("waveform").takeIf(WAVEFORM::matches) else null
+        val duration = if (meta.has("durationSecs")) meta.getDouble("durationSecs").takeIf { it > 0 && it < MAX_VOICE_SECONDS } else null
         val file = createFile(directory, name.substringAfterLast('.', "").takeIf(EXTENSION::matches) ?: "bin")
         file.outputStream().use { it.write(plain, start, plain.size - start) }
 
@@ -103,7 +109,7 @@ class EncryptedFiles(private val context: Context, private val directory: File) 
             "size" to plain.size - start,
         ) + when {
             // Only voice messages from a phone have these
-            meta.has("waveform") -> mapOf("waveform" to meta.getString("waveform"), "duration_secs" to meta.getDouble("durationSecs"))
+            waveform != null && duration != null -> mapOf("waveform" to waveform, "duration_secs" to duration)
             else -> emptyMap()
         }
     }

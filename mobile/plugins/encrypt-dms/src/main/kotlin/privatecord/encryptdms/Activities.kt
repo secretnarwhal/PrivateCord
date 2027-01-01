@@ -24,7 +24,7 @@ fun getActivity(): Activity? {
         .firstNotNullOfOrNull { XposedHelpers.getObjectField(it, "activity") as? Activity }
 }
 
-/** Android's file picker. [onPicked] gets null if nothing was picked */
+/** Android's file picker. [onPicked] gets null if nothing was picked, and nothing in it if the file can't be read */
 class FilePicker(private val maxBytes: Int, private val onPicked: (ByteArray?) -> Unit) {
     private var hooks: Set<XC_MethodHook.Unhook> = emptySet()
 
@@ -38,7 +38,7 @@ class FilePicker(private val maxBytes: Int, private val onPicked: (ByteArray?) -
                     param.result = null
                     stop()
                     onPicked(param.args.filterIsInstance<Intent>().firstOrNull()?.data?.let { uri ->
-                        runCatching { activity.contentResolver.openInputStream(uri)!!.use { it.readUpTo(maxBytes) } }.getOrNull()
+                        runCatching { activity.contentResolver.openInputStream(uri)!!.use { it.readUpTo(maxBytes) } }.getOrDefault(ByteArray(0))
                     })
                 }
             })

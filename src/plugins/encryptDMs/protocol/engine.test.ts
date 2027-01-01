@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { toSnowflake } from "./bytes";
+import { MAGIC, toBase64, toSnowflake } from "./bytes";
 import { hide } from "./carrier";
 import { createRandom } from "./createVectors";
 import { addQrCode, createQrCodes, readQrTransfer, writeTransfer } from "./devices";
@@ -404,8 +404,8 @@ test("a device without the key never sends unencrypted", async () => {
         const message = await discord.say(bob, channelId, "secret");
         assert(typeof message === "object");
         device.engine.onShown(channelId, [message]);
-        assert(device.engine.isSecure(channelId));
         assert(!["plain", "object"].includes(await discord.say(device, channelId, "hi").then(sent => typeof sent === "object" ? "object" : sent)));
+        assert(device.engine.isSecure(channelId));
         // It is remembered
         await device.restart();
         assert(device.engine.isSecure(channelId));
@@ -454,6 +454,129 @@ test("a stopped engine doesn't save", async () => {
     await assert.rejects(preparing);
     await discord.pass();
     assert.deepEqual(alice.disk, before);
+});
+
+/** What the QR codes of one device do on another one */
+const link = async (discord: ReturnType<typeof createDiscord>, from: Device, to: Device, ms?: number) => {
+    await from.engine.prepareLink();
+    let result: ReturnType<typeof addQrCode> | undefined;
+    for (const code of createQrCodes(writeTransfer(from.engine.getTransfer([], true)))) result = addQrCode(result?.progress, code);
+    await to.engine.importTransfer(readQrTransfer(result!.transfer!, from.userId, discord.getNow()));
+    await discord.pass(ms);
+};
+
+test("a linked device works if the other one's clock is wrong", async () => {
+    for (const difference of [300_000, 0, -300_000]) {
+        const discord = createDiscord();
+        const pc = discord.addDevice(ALICE, { now: () => discord.getNow() + difference });
+        const bob = discord.addDevice(BOB);
+        const dm = discord.getDm(ALICE, BOB);
+        await discord.connect(pc, bob);
+        const starting = pc.engine.start(GROUP);
+        await discord.pass(5000);
+        await starting;
+        const phone = discord.addDevice(ALICE);
+        await link(discord, pc, phone, 5000);
+        assert.equal(discord.see(bob, GROUP, await discord.say(phone, GROUP, "hi")), "hi");
+        assert.equal(discord.see(bob, dm, await discord.say(phone, dm, "hi")), "hi");
+        assert.deepEqual([phone, pc, bob].map(({ events }) => events.includes("warning")), [false, false, false]);
+
+        const { log } = discord.channels[dm];
+        const before = log.length;
+        await phone.engine.start(dm);
+        await discord.pass(120_000);
+        assert(log.length - before <= 5, `${log.length - before} posts`);
+    }
+});
+
+test("what never shows up in the chat isn't posted forever", async () => {
+    const discord = createDiscord();
+    let count = 0;
+    const alice = discord.addDevice(ALICE, { post: async () => { count++; } });
+    await alice.engine.start(discord.getDm(ALICE, BOB));
+    await discord.pass(3_600_000);
+    assert(count <= 3, `${count} posts`);
+});
+
+test("another device that isn't linked doesn't warn about the first exchange", async () => {
+    const discord = createDiscord();
+    const [pc, bob, phone] = [ALICE, BOB, ALICE].map(id => discord.addDevice(id));
+    phone.isOnline = false;
+    const dm = discord.getDm(ALICE, BOB);
+    await discord.connect(bob, pc);
+    const message = await discord.say(bob, dm, "hello");
+    assert(typeof message === "object");
+    phone.isOnline = true;
+    phone.engine.onShown(dm, [message]);
+    await discord.pass();
+    assert(!phone.events.includes("warning"));
+    assert.equal(await discord.say(phone, dm, "hi"), "blocked");
+    await link(discord, pc, phone);
+    assert.equal(discord.see(bob, dm, await discord.say(phone, dm, "hi")), "hi");
+});
+
+test("messages wait until the chat is loaded", async () => {
+    const discord = createDiscord();
+    const [pc, bob, phone] = [ALICE, BOB, ALICE].map(id => discord.addDevice(id));
+    const dm = discord.getDm(ALICE, BOB);
+    await link(discord, pc, phone);
+    phone.isOnline = false;
+    await discord.connect(pc, bob);
+    phone.isOnline = true;
+    const syncing = phone.engine.sync(dm);
+    assert.equal(typeof await phone.engine.prepareSend(dm), "object");
+    await syncing;
+});
+
+test("a slow load that fails doesn't hide a changed key", async () => {
+    const discord = createDiscord();
+    let fail: (() => void) | undefined;
+    let isSlow = false;
+    const alice = discord.addDevice(ALICE);
+    const dm = discord.getDm(ALICE, BOB);
+    const bob = discord.addDevice(BOB, {
+        fetch: (channelId, after, limit) => {
+            if (isSlow) return new Promise((_, reject) => { fail = () => reject(new Error("Timed out")); });
+            const log = discord.channels[channelId].log.filter(({ id }) => !after || BigInt(id) > BigInt(after));
+            return Promise.resolve((after ? log.slice(0, limit) : log.slice(-limit)).reverse());
+        }
+    });
+    await discord.connect(alice, bob);
+    alice.isOnline = false;
+    isSlow = true;
+    await discord.addDevice(ALICE).engine.start(dm);
+    for (let i = 0; i < 4; i++) {
+        await discord.pass(70_000);
+        discord.send(dm, ALICE, "plain");
+    }
+    isSlow = false;
+    fail!();
+    await discord.pass(300_000);
+    assert(bob.engine.getRecord(dm)!.dm!.offer);
+});
+
+test("encryption that was off is turned on again once", async () => {
+    const discord = createDiscord();
+    const [alice, bob, carol] = [ALICE, BOB, CAROL].map(id => discord.addDevice(id));
+    await discord.connect(alice, bob);
+    const starting = alice.engine.start(GROUP);
+    await discord.pass();
+    await starting;
+    const count = (device: Device, name: string) => device.events.filter(event => event === name).length;
+    assert.equal(count(bob, "secured"), 2);
+    assert.equal(count(bob, "group-secured"), 1);
+    assert.equal(count(alice, "group-secured"), 0);
+    assert.equal(count(carol, "secured"), 1);
+});
+
+test("a fake text doesn't make a chat secure", async () => {
+    const discord = createDiscord();
+    const alice = discord.addDevice(ALICE);
+    const dm = discord.getDm(ALICE, BOB);
+    const fake = toBase64(new Uint8Array([...MAGIC, 1, 0, 0, 0, 1, ...new Uint8Array(8), 1, 2]));
+    alice.engine.onShown(dm, [discord.send(dm, BOB, fake)]);
+    await discord.pass();
+    assert.equal(await discord.say(alice, dm, "hi"), "plain");
 });
 
 const runRandom = async (seed: number) => {

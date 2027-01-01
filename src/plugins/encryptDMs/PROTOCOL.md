@@ -214,8 +214,9 @@ Discord's order is the same for everybody, so both decide the same. A rule like 
 **Never unencrypted by accident.** These matter as much as the encryption itself:
 - If the keys aren't loaded yet or can't be read, nothing is sent in DMs and groups.
 - Load what was missed before sending. If that fails, don't send, and try again later. Until it worked, the position in the chat must not move past what wasn't loaded, because a key change could be in there.
-- Posting a hidden message again after an error is up to the plugin: try it again with longer and longer pauses, and after each connection.
-- A text with an unknown key id shows that somebody uses encryption here, for example an own device that this one isn't linked with. From then on this chat counts as one that had a key. The same goes for a group after a valid GROUP_KEY, also without a copy.
+- Posting a hidden message again after an error is up to the plugin: try it again with longer and longer pauses, and after each connection. Stop after 3 times if it was posted but never shows up in the chat.
+- Once a chat gets its first key, turn encryption on there, also if it was off in the time of passwords. Tell the user if somebody else encrypted a group.
+- A text with an unknown key id shows that somebody uses encryption here, for example an own device that this one isn't linked with. Load what was missed first, because the exchange may just not be loaded yet. If the key is still unknown, this chat counts as one that had a key from then on. Anybody can write such a text, so the user has to be able to turn encryption off there. The same goes for a group after a valid GROUP_KEY, also without a copy.
 - Discord may send a failed message again as it was. It goes through all checks like a new one, and is encrypted again if the key isn't the current one anymore.
 - Only one process may use the saved state. If there are several windows, the others have to stop first.
 
@@ -365,6 +366,10 @@ If there is more than one, they are shown one after the other in a loop, and can
 **The codes have private keys in them.** Warn before they are shown, hide them after 2 minutes, and never save or log them.
 
 Both devices then use the desktop's `LINK KEY`. The phone takes the entries with the rules for DEVICES below, and gives all keys that only it had to the desktop with DEVICES, in their chats. The time of the codes is used where a message's time would be. If both had a current key for the same chat, both show the `device` warning, and the user picks one on either of them. The phone only handles hidden messages that are newer than the transfer.
+
+The phone starts reading a chat where the transfer ends. Use the earliest of the transfer's time, the phone's time and the last message of the chat, because one of the clocks can be wrong. A CONFIRM from before the devices were linked has a box that can't be opened. It doesn't lead to the `unlinked` warning if its last MAC fits the current key.
+
+If there are very many keys, the codes only have the newest ones of each chat (about 400 in total), so that they can be scanned in time. A backup always has all of them.
 
 ### DEVICES
 

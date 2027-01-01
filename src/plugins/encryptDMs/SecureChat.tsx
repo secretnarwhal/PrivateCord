@@ -20,7 +20,7 @@ import { DmState } from "./protocol/dm";
 import { ChatRecord } from "./protocol/engine";
 import { getSafetyCode, NO_KEY_ID } from "./protocol/handshake";
 import { PASSWORD_TEXTS, WARNINGS } from "./protocol/texts";
-import { getEngine, useEngine } from "./secureChats";
+import { getEngine, hasLoadFailed, useEngine } from "./secureChats";
 import { cl } from "./utils";
 
 const logger = new Logger("EncryptDMs");
@@ -51,6 +51,18 @@ function DisabledWarning({ channelId }: { channelId: string; }) {
             <Paragraph className={Margins.bottom8}>You turned encryption off in this chat. Discord can read what you send.</Paragraph>
             <Button size="small" onClick={() => disabledChannels.remove(channelId)}>Turn on</Button>
         </ErrorCard>
+    );
+}
+
+/** For chats without a key, because anybody can write something that looks encrypted */
+function TurnOff({ channelId }: { channelId: string; }) {
+    disabledChannels.use();
+    if (disabledChannels.get(channelId)) return <DisabledWarning channelId={channelId} />;
+    return (
+        <section className={Margins.top16}>
+            <Paragraph className={Margins.bottom8}>Nothing is sent here without a key. If you don't want to encrypt this chat, you can turn that off.</Paragraph>
+            <Button variant="dangerSecondary" size="small" onClick={() => disabledChannels.set(channelId, true)}>Turn encryption off here</Button>
+        </section>
     );
 }
 
@@ -113,10 +125,11 @@ function DmSection({ channelId, record }: ChatProps) {
         <>
             <Paragraph className={Margins.bottom8}>
                 {state?.isSecure
-                    ? "Another device of yours has the key of this chat. Link this device or restore a backup in the EncryptDMs settings, or start again with a new key."
+                    ? "Somebody writes encrypted here, but this device doesn't have the key. If another device of yours does, link this one or restore a backup in the EncryptDMs settings. You can also start with a new key."
                     : `Agree on a key with ${name}, without sending a password. It's safe against quantum computers, and Discord can't read what you write.`}
             </Paragraph>
             <Button disabled={isBusy} onClick={start}>Start secure chat</Button>
+            {state?.isSecure && <TurnOff channelId={channelId} />}
         </>
     );
 
@@ -160,6 +173,7 @@ function GroupSection({ channelId, record }: ChatProps) {
             <Heading className={cl("encrypted")}>Encrypted</Heading>
             <DisabledWarning channelId={channelId} />
             <Paragraph>{session ? `Everybody uses key ${session.epoch}.` : "This device doesn't have the newest key. Others are asked for it, and a new one is made when you write."}</Paragraph>
+            {!session && <TurnOff channelId={channelId} />}
             {session && without.length > 0 && (
                 <ErrorCard className={cl("warning")}>
                     <Paragraph>Can't read new messages: {getNames(without)}. They need EncryptDMs and a secure chat with somebody in this group.</Paragraph>
@@ -176,7 +190,7 @@ function SecureChatModal({ rootProps, channelId }: { rootProps: RenderModalProps
     const Section = channel?.isGroupDM() ? GroupSection : DmSection;
     return (
         <Modal {...rootProps} title={`Secure chat: ${getChannelLabel(channelId)}`}>
-            {engine && channel ? <Section channelId={channelId} record={record} /> : <Paragraph>Loading…</Paragraph>}
+            {engine && channel ? <Section channelId={channelId} record={record} /> : <Paragraph>{hasLoadFailed() ? "Your keys couldn't be loaded, so nothing is sent in DMs and groups. Restart Discord to try again." : "Loading…"}</Paragraph>}
             <TextButton className={Margins.top16} onClick={() => { rootProps.onClose(); openEncryptDMsModal(); }}>Devices, backups and passwords</TextButton>
         </Modal>
     );

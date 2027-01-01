@@ -402,7 +402,9 @@ function handleReply(state: DmState, chat: Chat, bytes: Uint8Array, random: Rand
 /** An own device that isn't linked has a key */
 const noticeUnlinked = (state: DmState, epoch: number): Result => {
     if (state.session && epoch === 1) return warn(state, { kind: "unlinked" });
-    return unchanged({ ...state, isSecure: true }, "other-device");
+    // That device answered what the user would be asked about here
+    const offer = !state.session && state.offer?.kind === "new" ? undefined : state.offer;
+    return unchanged({ ...state, isSecure: true, offer }, "other-device");
 };
 
 function handleConfirm(state: DmState, chat: Chat, bytes: Uint8Array, messageId: string, now: number, random: Random): Result {
@@ -503,7 +505,11 @@ function handleOwn(state: DmState, chat: Chat, type: number, bytes: Uint8Array, 
     if (type === Type.Confirm) {
         const { epoch, replyHash } = readConfirm(bytes);
         const box = openDeviceBox(bytes, chat, epoch, chat.userId);
-        if (!box) return noticeUnlinked(state, epoch);
+        if (!box) {
+            // Posted before the devices were linked, and the key came with the codes
+            const isCurrent = state.session?.root && acceptConfirm(chat, state.session, bytes);
+            return isCurrent ? unchanged(state) : noticeUnlinked(state, epoch);
+        }
         return commit(state, chat, box.session, state.replyInits[toHex(replyHash)], messageId, now, { kind: "device", previous: box.previous, isConfirmedByPartner: false }, random);
     }
     if (type === Type.Devices && chat.linkKey) {

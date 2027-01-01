@@ -32,6 +32,8 @@ export const PROBLEMS: Record<Exclude<ReadResult["kind"], "text">, string> = {
 };
 
 export const PLAIN = "Not encrypted";
+/** Somebody who knows the password could have written it */
+export const PASSWORD_ONLY = "Password only";
 
 /** What is shown under a message or file of a secure chat */
 export function getLabel(result: { epoch: number; time: number; isOutdated: boolean; isWrongTime: boolean; isCopy?: boolean; }) {

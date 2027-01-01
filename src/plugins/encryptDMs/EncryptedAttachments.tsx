@@ -21,8 +21,8 @@ import { Message } from "@vencord/discord-types";
 import { useEffect, useMemo, useState } from "@webpack/common";
 
 import { decryptAttachmentBytes, decryptChatFile, ENCRYPTED_FILE_EXTENSION, hasMagic, isEncryptedAttachmentName } from "./encryptedAttachment";
-import { getLabel } from "./protocol/texts";
-import { isWrongTime, openChatFile, useEngine } from "./secureChats";
+import { getLabel, PASSWORD_ONLY } from "./protocol/texts";
+import { isSecureChat, isWrongTime, openChatFile, useEngine } from "./secureChats";
 import { cl } from "./utils";
 
 const Native = VencordNative.pluginHelpers.EncryptDMs as PluginNative<typeof import("./native")> | undefined;
@@ -75,7 +75,8 @@ async function decryptFile(message: Message, bytes: Uint8Array, keys: { key: str
         if (!keys.length) throw new AttachmentError("There is no password for this attachment.");
         for (const { key } of keys) {
             try {
-                return await decryptAttachmentBytes(bytes, key);
+                const file = await decryptAttachmentBytes(bytes, key);
+                return { ...file, label: isSecureChat(message.channel_id) ? PASSWORD_ONLY : undefined };
             } catch { /* another key may fit */ }
         }
         throw new AttachmentError("Wrong key — couldn't decrypt this attachment.");
@@ -130,7 +131,7 @@ export function EncryptedAttachments({ message, keys, enabled }: { message: Mess
                         filename: dec.filename,
                         mimeType: dec.mimeType,
                         objectUrl,
-                        label: "label" in dec ? dec.label : undefined,
+                        label: dec.label,
                     });
                 } catch (err) {
                     out.push({

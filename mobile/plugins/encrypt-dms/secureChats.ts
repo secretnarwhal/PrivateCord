@@ -6,8 +6,8 @@
 
 import { fromBase64, toBase64 } from "../../../src/plugins/encryptDMs/protocol/bytes";
 import { hide } from "../../../src/plugins/encryptDMs/protocol/carrier";
-import { DmEvent, getSendKey } from "../../../src/plugins/encryptDMs/protocol/dm";
-import { ACCOUNT, createEngine, Engine, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "../../../src/plugins/encryptDMs/protocol/engine";
+import { getSendKey } from "../../../src/plugins/encryptDMs/protocol/dm";
+import { ACCOUNT, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "../../../src/plugins/encryptDMs/protocol/engine";
 import { isHidden, MessageKey, parse } from "../../../src/plugins/encryptDMs/protocol/messages";
 import { Message, onModule, showToast } from "../../shared/discord";
 import { fromJson, toJson } from "./json";
@@ -17,19 +17,21 @@ interface Options {
     /** The password that both sides of a chat could know */
     getPassword(channelId: string): string | undefined;
     getCover(): string;
-    /** There is a new key, so encryption can be turned on again */
-    onEstablished(channelId: string): void;
+    /** There is a key now, so encryption has to be on again */
+    onSecured(channelId: string): void;
     /** Something changed */
     onChange(): void;
 }
 
 const SUPPRESS_NOTIFICATIONS = 1 << 12;
+const HTTP_TIMEOUT_MS = 60_000;
 const HTTP_UTILS = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
 
 let options: Options;
 let engine: Engine | undefined;
 let loading: Promise<Engine> | undefined;
 let loadingId: string | undefined;
+let hasFailed = false;
 const listeners = new Set<() => void>();
 
 const notify = () => {
@@ -47,6 +49,8 @@ const toRaw = ({ id, author, content }: { id: string; author: { id: string; }; c
     ({ id, senderId: author.id, text: content ?? "" });
 
 const withHttp = <T>(send: (http: any) => Promise<T>) => new Promise<T>((resolve, reject) => {
+    // Otherwise messages would wait forever if Discord moved this module
+    setTimeout(() => reject(new Error("Discord didn't answer")), HTTP_TIMEOUT_MS);
     onModule(HTTP_UTILS, ({ HTTP }) => { send(HTTP).then(resolve, reject); });
 });
 
@@ -67,18 +71,25 @@ export function getChatName(channelId: string): string {
     return channel?.name || (channel ? getNames(channel.recipients) : channelId);
 }
 
-const NOTICES: Partial<Record<DmEvent | "failed", (name: string) => string>> = {
+const NOTICES: Partial<Record<EngineEvent, (name: string) => string>> = {
     warning: name => `${name}'s key changed. Nothing is sent there until you decide, with Secure chat in the tray or /secure`,
     asked: name => `${name} wants to start a secure chat. Answer with Secure chat in the tray or /secure`,
     established: name => `New messages with ${name} are encrypted`,
+    "group-secured": name => `${name} is encrypted now. Secure chat in the tray shows who can't read new messages`,
     failed: () => "A message of the key exchange couldn't be sent. EncryptDMs tries again later"
 };
 
-const createPlatform = (userId: string): Platform => ({
+const createPlatform = (userId: string, saves = { last: Promise.resolve() as Promise<unknown> }): Platform => ({
     random,
     now: Date.now,
     wait: ms => new Promise(resolve => { setTimeout(resolve, ms); }),
-    save: (name, value) => callNative("save-keys", userId, name, toJson(value)),
+    save(name, value) {
+        // Native functions can run at the same time, but an older state must not replace a newer one
+        const json = toJson(value);
+        const result = saves.last.then(() => callNative("save-keys", userId, name, json));
+        saves.last = result.catch(() => { });
+        return result;
+    },
     post: (channelId, text) => withHttp(http => http.post({
         url: `/channels/${channelId}/messages`,
         body: { content: text, flags: SUPPRESS_NOTIFICATIONS, tts: false },
@@ -98,7 +109,7 @@ const createPlatform = (userId: string): Platform => ({
         return password ? callNative("password-key", password).then(fromBase64) : Promise.resolve(undefined);
     },
     onEvent(channelId, event) {
-        if (event === "established") options.onEstablished(channelId);
+        if (event === "established" || event === "secured") options.onSecured(channelId);
         const notice = NOTICES[event]?.(getChatName(channelId));
         if (notice) showToast(notice);
     },
@@ -113,7 +124,7 @@ function load(): Promise<Engine> {
 
     unload();
     loadingId = userId;
-    const current: Promise<Engine> = callNative("load-keys", userId).then((saved: Record<string, string>) => {
+    const current: Promise<Engine> = Promise.resolve().then(() => callNative("load-keys", userId)).then((saved: Record<string, string>) => {
         const { [ACCOUNT]: account = {}, ...chats } = Object.fromEntries(Object.entries(saved).map(([name, text]) => [name, fromJson(text)]));
         const loaded = createEngine(createPlatform(userId), userId, account, chats);
         if (loading !== current) {
@@ -121,13 +132,19 @@ function load(): Promise<Engine> {
             throw new Error("The account changed");
         }
         engine = loaded;
+        hasFailed = false;
         engine.subscribe(notify);
         notify();
         return loaded;
     });
     loading = current;
     // It can be tried again
-    current.catch(() => { if (loading === current) loading = undefined; });
+    current.catch(() => {
+        if (loading !== current) return;
+        loading = undefined;
+        hasFailed = true;
+        notify();
+    });
     return current;
 }
 
@@ -137,6 +154,12 @@ function unload() {
     loading = undefined;
     loadingId = undefined;
 }
+
+/** Also handles what comes while the keys are still loading */
+const withEngine = (action: (loaded: Engine) => void) => {
+    if (engine) action(engine);
+    else loading?.then(action).catch(() => { });
+};
 
 const sync = (channelId: string) => { load().then(loaded => loaded.sync(channelId)).catch(logError); };
 
@@ -154,8 +177,11 @@ function interceptEvent(event: any): boolean {
             case "MESSAGE_CREATE": {
                 const { channelId, message, optimistic } = event;
                 if (optimistic || !message?.author || !getPrivateChannel(channelId)) return false;
-                engine?.onMessage(channelId, toRaw(message));
-                engine?.onShown(channelId, [toRaw(message)]);
+                const raw = toRaw(message);
+                withEngine(loaded => {
+                    loaded.onMessage(channelId, raw);
+                    loaded.onShown(channelId, [raw]);
+                });
                 return isHidden(message.content ?? "");
             }
             case "MESSAGE_DELETE":
@@ -187,9 +213,14 @@ function interceptEvent(event: any): boolean {
 export function startSecureChats(newOptions: Options) {
     options = newOptions;
     const { Dispatcher } = valenced.discord.common.flux;
-    Dispatcher.addInterceptor(interceptEvent);
-    // Otherwise CONNECTION_OPEN does it
-    if (getStores().GatewayConnectionStore.isConnected()) load().then(loaded => loaded.onConnected()).catch(logError);
+    // Sending checks the keys by itself, so that has to go on working if Discord changed something here
+    try {
+        Dispatcher.addInterceptor(interceptEvent);
+        // Otherwise CONNECTION_OPEN does it
+        if (getStores().GatewayConnectionStore.isConnected()) load().then(loaded => loaded.onConnected()).catch(logError);
+    } catch (error) {
+        logError(error);
+    }
 
     return () => {
         Dispatcher._interceptors = Dispatcher._interceptors.filter((it: unknown) => it !== interceptEvent);
@@ -199,6 +230,9 @@ export function startSecureChats(newOptions: Options) {
 }
 
 export const getEngine = () => engine;
+export const hasLoadFailed = () => hasFailed;
+/** Resolves once messages can be read */
+export const waitForKeys = (): Promise<unknown> => load();
 
 /** Rerenders when a chat changes */
 export function useEngine() {

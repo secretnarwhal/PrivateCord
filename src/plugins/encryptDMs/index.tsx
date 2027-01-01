@@ -33,7 +33,7 @@ import { channelKeys, disabledChannels, getReceiveKeys, hasOwnKey, isChannelEncr
 import { SendKey } from "./protocol/engine";
 import { MAX_TEXT_BYTES, parse } from "./protocol/messages";
 import { openSecureChatModal } from "./SecureChat";
-import { connect, connectIfStopped, encryptForChat, getEngine, interceptEvent, isSecureChat, mayBeSecure, prepareSend, startSecureChats, stopSecureChats } from "./secureChats";
+import { connect, connectIfStopped, encryptForChat, getEngine, interceptEvent, isSecureChat, mayBeSecure, prepareSend, startSecureChats, stopSecureChats, waitForKeys } from "./secureChats";
 import { settings } from "./settings";
 import { decrypt, decryptWithKeys, encrypt } from "./utils";
 
@@ -197,6 +197,13 @@ interface EncodeOptions {
 async function computeOutgoingEncoding(channelId: string, content: string, { editedId }: EncodeOptions = {}): Promise<EncodeOutcome> {
     const channel = ChannelStore.getChannel(channelId);
     // Everything that Discord sends ends up here, so it may be encrypted already. Failed messages can be sent again much later
+    if (isEncryptedText(content) && !getEngine()) {
+        try {
+            await waitForKeys();
+        } catch {
+            return refuse("EncryptDMs couldn't load your keys. Try again in a moment.");
+        }
+    }
     const encrypted = isEncryptedText(content) ? getEngine()?.reopen(channelId, content, editedId) : undefined;
     const original = content;
     if (encrypted) content = encrypted.text;

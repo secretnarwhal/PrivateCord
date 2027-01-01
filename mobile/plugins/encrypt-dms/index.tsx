@@ -6,8 +6,9 @@
 
 import { DEFAULT_COVER, MAX_COVER } from "../../../src/plugins/encryptDMs/protocol/carrier";
 import { PasswordKind, Transfer } from "../../../src/plugins/encryptDMs/protocol/devices";
+import type { Engine } from "../../../src/plugins/encryptDMs/protocol/engine";
 import { MAX_TEXT_BYTES, parse } from "../../../src/plugins/encryptDMs/protocol/messages";
-import { getLabel, PLAIN, PROBLEMS } from "../../../src/plugins/encryptDMs/protocol/texts";
+import { getLabel, PASSWORD_ONLY, PLAIN, PROBLEMS } from "../../../src/plugins/encryptDMs/protocol/texts";
 import { addCommand, ENCRYPTED, Message, onModule, showChanges, showToast } from "../../shared/discord";
 import { openAlert } from "../../shared/sheets";
 import { addTrayButton } from "../../shared/tray";
@@ -15,7 +16,7 @@ import { Devices } from "./Devices";
 import { FileKey, hasSealedFiles, startMedia, withoutVoiceMessage } from "./media";
 import { callNativeSync } from "./native";
 import { openSecureChat } from "./SecureChat";
-import { encryptForChat, getEngine, isBlocked, isSecureChat, isUnexpectedlyPlain, prepareSend, readMessage, startSecureChats } from "./secureChats";
+import { encryptForChat, getEngine, isBlocked, isSecureChat, isUnexpectedlyPlain, prepareSend, readMessage, startSecureChats, waitForKeys } from "./secureChats";
 
 interface Settings {
     sharedKey: string;
@@ -25,7 +26,7 @@ interface Settings {
     /** What others see in place of the messages of secure chats */
     coverText: string;
     /** Chats with their own state, by channel id. Those without a key use the shared one */
-    chats: Record<string, { key: string; paused: boolean; }>;
+    chats: Record<string, { key: string; /** null if the user never used the switch */ paused: boolean | null; }>;
 }
 
 const defaultSettings: Settings = { sharedKey: "", encryptEverything: false, previewEverySite: false, coverText: DEFAULT_COVER, chats: {} };
@@ -96,7 +97,7 @@ export default plugin<Settings>({
 
         const isEncrypting = (channelId: string) => {
             const chat = getSettings().chats[channelId];
-            return chat ? !chat.paused : isSecureChat(channelId) || getSettings().encryptEverything;
+            return typeof chat?.paused === "boolean" ? !chat.paused : Boolean(chat?.key) || isSecureChat(channelId) || getSettings().encryptEverything;
         };
 
         const getProblem = (channelId: string) => {
@@ -126,11 +127,16 @@ export default plugin<Settings>({
                 jsonStorage.use();
                 return !isEncrypting(channelId);
             },
-            onTurnOn: () => turnOn(channelId)
+            onTurnOn: () => turnOn(channelId),
+            onTurnOff: () => toggle(channelId)
         });
 
         const turnOn = (channelId: string) => {
-            if (!isEncrypting(channelId)) jsonStorage.set({ chats: { [channelId]: { key: getSettings().chats[channelId]?.key ?? "", paused: false } } });
+            // The settings may still be loading
+            Promise.resolve(jsonStorage.cache ?? jsonStorage.get()).then(() => {
+                const chat = getSettings().chats[channelId];
+                if (chat?.paused) jsonStorage.set({ chats: { [channelId]: { key: chat.key, paused: false } } });
+            });
         };
 
         const showDecrypted = (message: Message) => {
@@ -169,7 +175,7 @@ export default plugin<Settings>({
         };
 
         const getStatus = (message: Message, isDecrypted: boolean) => {
-            if (isDecrypted) return Array.from(new Set([labels.get(message.id), media.getLabel(message)])).filter(Boolean).join(", ") || "encrypted";
+            if (isDecrypted) return Array.from(new Set([labels.get(message.id), media.getLabel(message)])).filter(Boolean).join(", ") || (isSecureChat(message.channel_id) ? PASSWORD_ONLY : "encrypted");
             const result = isSecureText(message.content) ? readMessage(message) : undefined;
             return result && result.kind !== "text" ? PROBLEMS[result.kind] : "not decrypted";
         };
@@ -191,12 +197,15 @@ export default plugin<Settings>({
                 throw new Error(problem);
             };
             // Discord sends failed messages again as they are
-            const sealed = isSecureText(content) ? getEngine()?.reopen(channelId, content, editedId) : undefined;
-            // An edit of an encrypted message stays encrypted, also if encryption is off now
-            const wasEncrypted = sealed !== undefined || editedId !== undefined && decrypted.has(editedId);
-            const text = sealed?.text ?? content;
+            let sealed: ReturnType<Engine["reopen"]>;
+            let text = content;
+            let wasEncrypted = false;
 
-            return Promise.resolve(jsonStorage.cache ?? jsonStorage.get()).then(() => {
+            return Promise.resolve(jsonStorage.cache ?? jsonStorage.get()).then(() => isSecureText(content) ? waitForKeys() : undefined).then(() => {
+                sealed = isSecureText(content) ? getEngine()?.reopen(channelId, content, editedId) : undefined;
+                text = sealed?.text ?? content;
+                // An edit of an encrypted message stays encrypted, also if encryption is off now
+                wasEncrypted = sealed !== undefined || editedId !== undefined && decrypted.has(editedId);
                 // Turned off here, so it doesn't matter whether there is a key
                 const isOff = getSettings().chats[channelId]?.paused;
                 return isOff && !wasEncrypted ? undefined : prepareSend(channelId);
@@ -233,9 +242,9 @@ export default plugin<Settings>({
         };
 
         const saveKey = (channelId: string, key: string) => {
-            const paused = !key && !getSettings().sharedKey && !isSecureChat(channelId);
-            jsonStorage.set({ chats: { [channelId]: { key, paused } } });
-            showToast(paused ? "Encryption is off in this chat" : "Messages in this chat are encrypted now");
+            // Without a key the chat is like any other one. Only the switch turns encryption off for good
+            jsonStorage.set({ chats: { [channelId]: { key, paused: key || getSettings().sharedKey ? false : null } } });
+            showToast(isEncrypting(channelId) ? "Messages in this chat are encrypted now" : "This chat isn't encrypted now");
         };
 
         const openKeyEditor = (channelId: string) => {
@@ -266,12 +275,6 @@ export default plugin<Settings>({
         cleanup(
             () => clearTimeout(retryTimer),
             jsonStorage.subscribe(retryFailed),
-            startSecureChats({
-                getPassword: channelId => getSettings().chats[channelId]?.key,
-                getCover: () => getSettings().coverText,
-                onEstablished: turnOn,
-                onChange: retryFailed
-            }),
             onModule("actions/MessageActionCreators.tsx", ({ default: actions }) => {
                 // Everything that sends a message ends up in this function
                 cleanup(valenced.patcher.instead(actions, "_sendMessage", ([channelId, message, options, ...rest], original) => {
@@ -346,6 +349,13 @@ export default plugin<Settings>({
                     const key = value?.trim();
                     return key ? saveKey(channelId, key) : toggle(channelId);
                 }
+            }),
+            // After the functions for sending, so nothing is sent unencrypted if this fails
+            startSecureChats({
+                getPassword: channelId => getSettings().chats[channelId]?.key,
+                getCover: () => getSettings().coverText,
+                onSecured: turnOn,
+                onChange: retryFailed
             })
         );
     },
