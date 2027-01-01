@@ -14,16 +14,16 @@ import { Margins } from "@utils/margins";
 import { RenderModalProps } from "@vencord/discord-types";
 import { ChannelStore, Modal, openModal, showToast, UserStore, useState } from "@webpack/common";
 
-import { openEncryptDMsModal } from "./EncryptDMsModal";
-import { disabledChannels, getChannelLabel } from "./keys";
 import { DmState } from "./protocol/dm";
 import { ChatRecord } from "./protocol/engine";
 import { getSafetyCode, NO_KEY_ID } from "./protocol/handshake";
-import { PASSWORD_TEXTS, WARNINGS } from "./protocol/texts";
+import { WARNINGS } from "./protocol/texts";
 import { getEngine, hasLoadFailed, useEngine } from "./secureChats";
+import { openSettingsModal } from "./SettingsModal";
+import { disabledChats, getChannelLabel } from "./store";
 import { cl } from "./utils";
 
-const logger = new Logger("EncryptDMs");
+const logger = new Logger("SecureChats");
 
 /** Buttons can't be pressed again while something is still going on */
 function useAction() {
@@ -44,24 +44,24 @@ interface ChatProps {
 }
 
 function DisabledWarning({ channelId }: { channelId: string; }) {
-    disabledChannels.use();
-    if (!disabledChannels.get(channelId)) return null;
+    disabledChats.use();
+    if (!disabledChats.get(channelId)) return null;
     return (
         <ErrorCard className={cl("warning")}>
             <Paragraph className={Margins.bottom8}>You turned encryption off in this chat. Discord can read what you send.</Paragraph>
-            <Button size="small" onClick={() => disabledChannels.remove(channelId)}>Turn on</Button>
+            <Button size="small" onClick={() => disabledChats.remove(channelId)}>Turn on</Button>
         </ErrorCard>
     );
 }
 
 /** For chats without a key, because anybody can write something that looks encrypted */
 function TurnOff({ channelId }: { channelId: string; }) {
-    disabledChannels.use();
-    if (disabledChannels.get(channelId)) return <DisabledWarning channelId={channelId} />;
+    disabledChats.use();
+    if (disabledChats.get(channelId)) return <DisabledWarning channelId={channelId} />;
     return (
         <section className={Margins.top16}>
             <Paragraph className={Margins.bottom8}>Nothing is sent here without a key. If you don't want to encrypt this chat, you can turn that off.</Paragraph>
-            <Button variant="dangerSecondary" size="small" onClick={() => disabledChannels.set(channelId, true)}>Turn encryption off here</Button>
+            <Button variant="dangerSecondary" size="small" onClick={() => disabledChats.set(channelId, true)}>Turn encryption off here</Button>
         </section>
     );
 }
@@ -89,8 +89,8 @@ function VerifySection({ channelId, state, name }: { channelId: string; state: D
 
 function DmSection({ channelId, record }: ChatProps) {
     const { isBusy, run } = useAction();
-    disabledChannels.use();
-    const isOff = disabledChannels.get(channelId);
+    disabledChats.use();
+    const isOff = disabledChats.get(channelId);
     const name = getChannelLabel(channelId);
     const engine = getEngine()!;
     const state = record?.dm;
@@ -114,7 +114,7 @@ function DmSection({ channelId, record }: ChatProps) {
     if (isStarting) return (
         <>
             <Paragraph className={Margins.bottom8}>
-                Waiting for {name}. Both of you need EncryptDMs, and this continues by itself once they are online.
+                Waiting for {name}. Both of you need SecureChats, and this continues by itself once they are online.
                 {state!.isSecure ? " Nothing is sent in this chat until then." : " Until then this chat works like before."}
             </Paragraph>
             {!state!.ready && <Button variant="secondary" disabled={isBusy} onClick={run(() => engine.decline(channelId, undefined))}>{state!.session ? "Keep the old key" : "Cancel"}</Button>}
@@ -125,7 +125,7 @@ function DmSection({ channelId, record }: ChatProps) {
         <>
             <Paragraph className={Margins.bottom8}>
                 {state?.isSecure
-                    ? "Somebody writes encrypted here, but this device doesn't have the key. If another device of yours does, link this one or restore a backup in the EncryptDMs settings. You can also start with a new key."
+                    ? "Somebody writes encrypted here, but this device doesn't have the key. If another device of yours does, link this one or restore a backup in the SecureChats settings. You can also start with a new key."
                     : `Agree on a key with ${name}, without sending a password. It's safe against quantum computers, and Discord can't read what you write.`}
             </Paragraph>
             <Button disabled={isBusy} onClick={start}>Start secure chat</Button>
@@ -133,13 +133,11 @@ function DmSection({ channelId, record }: ChatProps) {
         </>
     );
 
-    const { password } = state.session;
     return (
         <>
             <Heading className={cl(state.isVerified ? "verified" : "encrypted")}>{state.isVerified ? "Verified" : "Encrypted"}</Heading>
             <DisabledWarning channelId={channelId} />
             {!isOff && <Paragraph>{state.isRestored ? "This key is from a backup. Messages can be sent once there is a new one." : "New messages and files are encrypted. Keys are replaced by themselves every week."}</Paragraph>}
-            {password && !state.isVerified && <Paragraph className={Margins.top8}>{PASSWORD_TEXTS[password]}</Paragraph>}
             {record?.unsafe && <Paragraph className={Margins.top8}>A device that you unlinked can still read this chat until {name} is online and the key was replaced.</Paragraph>}
             <VerifySection channelId={channelId} state={state} name={name} />
             <section className={Margins.top16}>
@@ -176,7 +174,7 @@ function GroupSection({ channelId, record }: ChatProps) {
             {!session && <TurnOff channelId={channelId} />}
             {session && without.length > 0 && (
                 <ErrorCard className={cl("warning")}>
-                    <Paragraph>Can't read new messages: {getNames(without)}. They need EncryptDMs and a secure chat with somebody in this group.</Paragraph>
+                    <Paragraph>Can't read new messages: {getNames(without)}. They need SecureChats and a secure chat with somebody in this group.</Paragraph>
                 </ErrorCard>
             )}
         </>
@@ -191,7 +189,7 @@ function SecureChatModal({ rootProps, channelId }: { rootProps: RenderModalProps
     return (
         <Modal {...rootProps} title={`Secure chat: ${getChannelLabel(channelId)}`}>
             {engine && channel ? <Section channelId={channelId} record={record} /> : <Paragraph>{hasLoadFailed() ? "Your keys couldn't be loaded, so nothing is sent in DMs and groups. Restart Discord to try again." : "Loading…"}</Paragraph>}
-            <TextButton className={Margins.top16} onClick={() => { rootProps.onClose(); openEncryptDMsModal(); }}>Devices, backups and passwords</TextButton>
+            <TextButton className={Margins.top16} onClick={() => { rootProps.onClose(); openSettingsModal(); }}>Devices and backups</TextButton>
         </Modal>
     );
 }

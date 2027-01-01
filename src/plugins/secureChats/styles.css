@@ -1,0 +1,282 @@
+/* Flex row: padlock icon in its own column, decrypted text + meta stacked in the
+   second column. Giving the accessory its own block row keeps the message's
+   reaction row below the decrypted text instead of overlapping it. */
+.vc-secure-chats-accessory {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.375em;
+    margin-top: 0.25em;
+    color: inherit;
+    line-height: 1.375;
+}
+
+.vc-secure-chats-accessory-icon {
+    flex: 0 0 auto;
+
+    /* Nudge the icon down so it lines up with the first line of text (cap height),
+       instead of sitting on the descender line. */
+    margin-top: 0.2em;
+    opacity: 0.5;
+}
+
+.vc-secure-chats-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.vc-secure-chats-decoded-text {
+    color: inherit;
+}
+
+.vc-secure-chats-meta {
+    display: block;
+    margin-top: 0.125em;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    font-style: italic;
+}
+
+.vc-secure-chats-encoding-label {
+    color: var(--interactive-active);
+    font-weight: 600;
+    font-style: normal;
+}
+
+.vc-secure-chats-chat-button {
+    scale: 1.085;
+}
+
+.vc-secure-chats-secret-input {
+    flex: 1;
+    padding: 0.5em 0.75em;
+    background: var(--input-background);
+    border: 1px solid var(--input-background);
+    border-radius: 3px;
+    color: var(--text-normal);
+    font-size: 1rem;
+    outline: none;
+    box-sizing: border-box;
+    font-family: var(--font-code);
+}
+
+.vc-secure-chats-secret-input:focus {
+    border-color: var(--brand-experiment);
+}
+
+.vc-secure-chats-secret-input::placeholder {
+    color: var(--text-muted);
+}
+
+/* Decrypted attachments (EncryptedAttachments.tsx) */
+.vc-secure-chats-encrypted-attachments {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+    margin-top: 0.25em;
+}
+
+.vc-secure-chats-attachment-image {
+    max-width: min(100%, 400px);
+    max-height: 300px;
+    border-radius: 4px;
+    object-fit: contain;
+}
+
+.vc-secure-chats-attachment-video {
+    max-width: min(100%, 400px);
+    max-height: 300px;
+    border-radius: 4px;
+}
+
+.vc-secure-chats-attachment-audio {
+    max-width: min(100%, 400px);
+}
+
+.vc-secure-chats-attachment-download {
+    all: unset;
+    cursor: pointer;
+    padding: 0.5em 0.75em;
+    background: var(--button-secondary-background);
+    border-radius: 3px;
+    color: var(--text-normal);
+    font-size: 0.875rem;
+    width: fit-content;
+}
+
+.vc-secure-chats-attachment-download:hover {
+    background: var(--button-secondary-background-hover);
+    text-decoration: underline;
+}
+
+.vc-secure-chats-attachment-error {
+    color: var(--text-danger);
+    font-size: 0.8125rem;
+    font-style: italic;
+}
+
+.vc-secure-chats-attachment-loading {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    font-style: italic;
+}
+
+/* ─── Click-to-load link previews ──────────────────────────────────────────── */
+
+.vc-secure-chats-previews {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35em;
+    margin-top: 0.35em;
+}
+
+.vc-secure-chats-load-preview {
+    all: unset;
+    box-sizing: border-box;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    width: fit-content;
+    padding: 0.3em 0.7em;
+    border-radius: 4px;
+    background: var(--button-secondary-background);
+    color: var(--text-normal);
+    font-size: 0.8125rem;
+}
+
+.vc-secure-chats-load-preview:is(:hover, :focus-visible) {
+    background: var(--button-secondary-background-hover);
+}
+
+.vc-secure-chats-preview-loading {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    font-style: italic;
+}
+
+.vc-secure-chats-preview-error {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    font-style: italic;
+}
+
+.vc-secure-chats-preview-retry {
+    all: unset;
+    cursor: pointer;
+    color: var(--text-link);
+}
+
+.vc-secure-chats-preview-retry:is(:hover, :focus-visible) {
+    text-decoration: underline;
+}
+
+.vc-secure-chats-preview-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+    max-width: 432px;
+    padding: 0.6em 0.75em;
+    border-radius: 4px;
+    background: var(--background-secondary);
+    border-left: 4px solid var(--background-tertiary);
+}
+
+/* Text + side thumbnail row; gifv-style video renders full-width below it */
+.vc-secure-chats-preview-card-main {
+    display: flex;
+    gap: 0.75em;
+}
+
+.vc-secure-chats-preview-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15em;
+    min-width: 0;
+    flex: 1;
+}
+
+.vc-secure-chats-preview-site {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+.vc-secure-chats-preview-title {
+    color: var(--text-link);
+    font-weight: 600;
+    font-size: 0.9375rem;
+}
+
+.vc-secure-chats-preview-title:hover {
+    text-decoration: underline;
+}
+
+.vc-secure-chats-preview-desc {
+    color: var(--text-normal);
+    font-size: 0.8125rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.vc-secure-chats-preview-thumb-link {
+    flex: 0 0 auto;
+}
+
+.vc-secure-chats-preview-thumb {
+    max-width: 80px;
+    max-height: 80px;
+    border-radius: 4px;
+    object-fit: cover;
+}
+
+.vc-secure-chats-preview-media {
+    max-width: 400px;
+    max-height: 300px;
+    border-radius: 4px;
+}
+
+.vc-secure-chats-needs-answer {
+    color: var(--status-danger);
+}
+
+.vc-secure-chats-encrypted {
+    color: var(--text-default);
+}
+
+.vc-secure-chats-verified {
+    color: var(--status-positive);
+}
+
+.vc-secure-chats-warning {
+    margin-block: 8px;
+    padding: 16px;
+}
+
+.vc-secure-chats-code {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    justify-content: space-around;
+    padding: 12px;
+    border-radius: 8px;
+    background: var(--background-base-lowest);
+    color: var(--text-default);
+    font-family: var(--font-code);
+    font-size: 18px;
+    line-height: 1.6;
+    user-select: text;
+}
+
+.vc-secure-chats-qr {
+    display: block;
+    width: min(100%, 420px);
+    margin: 0 auto;
+    image-rendering: pixelated;
+}
+
+.vc-secure-chats-qr-text {
+    margin-top: 12px;
+    text-align: center;
+}
+
+.vc-secure-chats-is-on {
+    color: var(--green-360);
+}

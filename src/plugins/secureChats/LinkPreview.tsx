@@ -22,7 +22,7 @@ import { useEffect, useState } from "@webpack/common";
 import type { LinkPreviewResult } from "./native";
 import { cl } from "./utils";
 
-const Native = VencordNative.pluginHelpers.EncryptDMs as PluginNative<typeof import("./native")>;
+const Native = VencordNative.pluginHelpers.SecureChats as PluginNative<typeof import("./native")>;
 
 // Grab bare http(s) URLs; trailing sentence punctuation is trimmed so
 // "see https://x.com/foo." doesn't capture the period.

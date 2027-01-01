@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-// Makes vectors.json, which every platform tests against: pnpm tsx src/plugins/encryptDMs/protocol/createVectors.ts
+// Makes vectors.json, which every platform tests against: pnpm tsx src/plugins/secureChats/protocol/createVectors.ts
 
 import { pbkdf2Sync } from "node:crypto";
 import { writeFileSync } from "node:fs";

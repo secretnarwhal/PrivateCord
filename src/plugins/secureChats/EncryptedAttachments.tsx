@@ -20,12 +20,10 @@ import { PluginNative } from "@utils/types";
 import { Message } from "@vencord/discord-types";
 import { useEffect, useMemo, useState } from "@webpack/common";
 
-import { decryptAttachmentBytes, decryptChatFile, ENCRYPTED_FILE_EXTENSION, hasMagic, isEncryptedAttachmentName } from "./encryptedAttachment";
-import { getLabel, PASSWORD_ONLY } from "./protocol/texts";
-import { isSecureChat, isWrongTime, openChatFile, useEngine } from "./secureChats";
+import { DecryptedAttachment, ENCRYPTED_FILE_EXTENSION, isEncryptedAttachmentName } from "./encryptedAttachment";
 import { cl } from "./utils";
 
-const Native = VencordNative.pluginHelpers.EncryptDMs as PluginNative<typeof import("./native")> | undefined;
+const Native = VencordNative.pluginHelpers.SecureChats as PluginNative<typeof import("./native")> | undefined;
 
 interface DecryptedItem {
     id: string;
@@ -68,31 +66,20 @@ async function fetchAttachmentBytes(url: string): Promise<Uint8Array> {
     }
 }
 
-class AttachmentError extends Error { }
+/** The message is shown to the user */
+export class AttachmentError extends Error { }
 
-async function decryptFile(message: Message, bytes: Uint8Array, keys: { key: string; }[]) {
-    if (hasMagic(bytes)) {
-        if (!keys.length) throw new AttachmentError("There is no password for this attachment.");
-        for (const { key } of keys) {
-            try {
-                const file = await decryptAttachmentBytes(bytes, key);
-                return { ...file, label: isSecureChat(message.channel_id) ? PASSWORD_ONLY : undefined };
-            } catch { /* another key may fit */ }
-        }
-        throw new AttachmentError("Wrong key — couldn't decrypt this attachment.");
-    }
-    const fileKey = openChatFile(message, bytes);
-    if (!fileKey) throw new AttachmentError("Made by a newer version of EncryptDMs.");
-    if (fileKey === "missing") throw new AttachmentError("This device doesn't have the key of this attachment.");
-    const file = await decryptChatFile(bytes, fileKey);
-    const label = getLabel({ ...fileKey, time: file.time!, isWrongTime: isWrongTime(message, file.time!) });
-    return { ...file, label };
+interface Props {
+    message: Message;
+    /** Resolves with nothing if another plugin shows this file */
+    decrypt(bytes: Uint8Array): Promise<DecryptedAttachment & { label?: string; } | undefined>;
+    /** Tries again when it changes */
+    keysId: string;
+    enabled: boolean;
 }
 
-export function EncryptedAttachments({ message, keys, enabled }: { message: Message; keys: { key: string; }[]; enabled: boolean; }) {
+export function EncryptedAttachments({ message, decrypt, keysId, enabled }: Props) {
     const { id: messageId, attachments } = message;
-    const record = useEngine()?.getRecord(message.channel_id);
-    const keysId = JSON.stringify([keys.map(({ key }) => key), record?.dm?.session?.keyId, record?.group?.keys.length]);
     const encrypted = useMemo(
         () => (attachments ?? []).filter(a => isEncryptedAttachmentName(a.filename)),
         [attachments]
@@ -102,7 +89,7 @@ export function EncryptedAttachments({ message, keys, enabled }: { message: Mess
     const [forced, setForced] = useState(false);
     const active = enabled || forced;
 
-    const [items, setItems] = useState<Item[]>([]);
+    const [items, setItems] = useState<Item[] | undefined>();
 
     // Discord's CDN URLs are time-signed. We refetch whenever the URL list changes;
     // a stale URL just produces a one-shot error item, which is fine.
@@ -110,7 +97,7 @@ export function EncryptedAttachments({ message, keys, enabled }: { message: Mess
 
     useEffect(() => {
         if (!active || encrypted.length === 0) {
-            setItems([]);
+            setItems(undefined);
             return;
         }
 
@@ -122,7 +109,8 @@ export function EncryptedAttachments({ message, keys, enabled }: { message: Mess
             for (const att of encrypted) {
                 try {
                     const bytes = await fetchAttachmentBytes(att.url);
-                    const dec = await decryptFile(message, bytes, keys);
+                    const dec = await decrypt(bytes);
+                    if (!dec) continue;
                     const blob = new Blob([dec.bytes as BlobPart], { type: dec.mimeType });
                     const objectUrl = URL.createObjectURL(blob);
                     createdUrls.push(objectUrl);
@@ -156,7 +144,7 @@ export function EncryptedAttachments({ message, keys, enabled }: { message: Mess
     // Once at least one attachment decrypted, hide Discord's own cards for the
     // opaque .vcenc files — same best-effort DOM approach the accessory uses for
     // the encrypted message text.
-    const decryptedSome = items.some(i => !isFailed(i));
+    const decryptedSome = items?.some(i => !isFailed(i)) ?? false;
     useEffect(() => {
         if (!decryptedSome) return;
         const accessories = document.getElementById(`message-accessories-${messageId}`);
@@ -184,8 +172,10 @@ export function EncryptedAttachments({ message, keys, enabled }: { message: Mess
             </div>
         );
 
-    if (items.length === 0)
+    if (!items)
         return <div className={cl("attachment-loading")}>Decrypting attachment{encrypted.length > 1 ? "s" : ""}…</div>;
+
+    if (items.length === 0) return null;
 
     const labels = Array.from(new Set(items.flatMap(item => isFailed(item) || !item.label ? [] : [item.label])));
 

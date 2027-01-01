@@ -1,6 +1,6 @@
-# EncryptDMs protocol, version 2
+# SecureChats protocol
 
-How the EncryptDMs plugins agree on keys and encrypt messages. Every platform has to follow this exactly:
+How the SecureChats plugins agree on keys and encrypt messages. Every platform has to follow this exactly:
 
 | Platform | Code |
 | --- | --- |
@@ -9,6 +9,8 @@ How the EncryptDMs plugins agree on keys and encrypt messages. Every platform ha
 | iOS | Separate port, has to pass the same vectors |
 
 [`protocol/vectors.json`](protocol/vectors.json) has an example of everything, with all secrets. [`protocol/xwingVectors.json`](protocol/xwingVectors.json) are the official vectors of X-Wing. To write a port, start with [Porting](#porting) at the end.
+
+The messages are version 2 of what the EncryptDMs plugin sends. Version 1 is encrypted with a password that people share, and stays a plugin of its own. The labels for keys still have its name.
 
 ## What it protects
 
@@ -59,7 +61,7 @@ Every message is standard base64 with padding, at most 2000 characters. Decoding
 | `0x21` | GROUP_SHARE | Hidden |
 | `0x30` | DEVICES | Hidden |
 
-Everything from `0x10` is hidden, also unknown types, and is always posted as base64. If it comes with an invisible text instead, it still counts, but it is shown: people without the plugin see the text in front of it, so the user has to see it too. An unknown type below that is shown as "Made by a newer version of EncryptDMs". Extra or missing bytes, unknown flags, a password check that isn't zeros without its flag, and wrong MACs make a message invalid, and **an invalid message changes nothing**. The one exception is a GROUP_KEY whose copies can't be opened, see there.
+Everything from `0x10` is hidden, also unknown types, and is always posted as base64. If it comes with an invisible text instead, it still counts, but it is shown: people without the plugin see the text in front of it, so the user has to see it too. An unknown type below that is shown as "Made by a newer version of SecureChats". Extra or missing bytes, unknown flags, a password check that isn't zeros without its flag, and wrong MACs make a message invalid, and **an invalid message changes nothing**. The one exception is a GROUP_KEY whose copies can't be opened, see there.
 
 Anything that doesn't start with `PrivDMv2` is the password format of version 1, or not encrypted. Version 1 plugins see a version 2 message as base64 that they can't decrypt: Android 1.3.0 marks it "not decrypted", desktop shows the base64.
 
@@ -142,6 +144,8 @@ The new `ROOT` needs the old `ROOT` **and** the new shared secret, so a rotation
 
 ### Password check
 
+Optional, for plugins that also have passwords. SecureChats on desktop and Android doesn't: it sends zeros without the flag, and ignores the check of others.
+
 Only for a password (version 1) that belongs to this chat or this person. **Never the shared password**: the other side could use the check to find out whether a guess is right.
 
 Its AES key `P` = PBKDF2-HMAC-SHA-256(password, `"vencord-baseconv-v1"`, 100000 rounds, 32 bytes) is used for `MAC(KDF(ROOT, "password responder"), P)`, or `"password initiator"` in CONFIRM. Because of `ROOT`, somebody who only records the chat can't use it to guess the password. Somebody who took part in the exchange can try weak passwords with it.
@@ -207,7 +211,7 @@ Discord's order is the same for everybody, so both decide the same. A rule like 
 - The device that did it posts DEVICES as soon as it uses the new key, also after accepting a `device` or `confirmed` warning. That takes the warning away by itself, usually within seconds.
 - A confirmed box with an unknown `base` means that something is missing. Ask with REQUEST 4.
 
-**No way back to version 1.** After any device of the user had a key in a chat, the plugin never uses a password or no encryption in it by itself, also if this device doesn't have the key. Turning encryption off is a deliberate choice of the user. Received version 1 messages can be read, but have a "Password only" label.
+**No way back to version 1.** After any device of the user had a key in a chat, nothing is sent there with a password or unencrypted by itself, also if this device doesn't have the key. Turning encryption off is a deliberate choice of the user. Received version 1 messages can be read, but have a "Password only" label.
 
 **Old keys.** A message that was sent **or edited** more than 10 minutes after its key was replaced is shown with "Old key", because somebody who stole that key could have written it. For a key that the user gave up after a warning, this goes for everything after that.
 
@@ -215,7 +219,7 @@ Discord's order is the same for everybody, so both decide the same. A rule like 
 - If the keys aren't loaded yet or can't be read, nothing is sent in DMs and groups.
 - Load what was missed before sending. If that fails, don't send, and try again later. Until it worked, the position in the chat must not move past what wasn't loaded, because a key change could be in there.
 - Posting a hidden message again after an error is up to the plugin: try it again with longer and longer pauses, and after each connection. Stop after 3 times if it was posted but never shows up in the chat.
-- Once a chat gets its first key, turn encryption on there, also if it was off in the time of passwords. Tell the user if somebody else encrypted a group.
+- Once a chat gets its first key, turn encryption on there, also if it was off before. Tell the user if somebody else encrypted a group.
 - A text with an unknown key id shows that somebody uses encryption here, for example an own device that this one isn't linked with. Load what was missed first, because the exchange may just not be loaded yet. If the key is still unknown, this chat counts as one that had a key from then on. Anybody can write such a text, so the user has to be able to turn encryption off there. The same goes for a group after a valid GROUP_KEY, also without a copy.
 - Discord may send a failed message again as it was. It goes through all checks like a new one, and is encrypted again if the key isn't the current one anymore.
 - Only one process may use the saved state. If there are several windows, the others have to stop first.
@@ -281,7 +285,7 @@ Version 1 (`"VCENC" 01 00 00`) stays as it was.
 
 ## Groups
 
-Only group DMs, with up to 20 people including the user. Servers keep the password mode.
+Only group DMs, with up to 20 people including the user. Servers can only use passwords, with EncryptDMs.
 
 A group key is 32 random bytes. Its creator locks a copy for each member with the key of their 1:1 chat. All copies are in one message: 936 characters for 10 people, 1896 for 20.
 
@@ -350,7 +354,7 @@ Everything that a device needs. Used by QR codes and backups.
 | u48 | Time |
 | u16 | Number of chats |
 | each | `u64 channel \|\| u64 partner, 0 for a group \|\| u16 number of entries \|\| ENTRY...` |
-| u16 | Number of passwords of version 1 |
+| u16 | Number of passwords of version 1. SecureChats writes 0 and ignores them |
 | each | `u8 kind \|\| u64 id \|\| u16 length \|\| password as UTF-8`. Kinds: 0 shared (id 0), 1 user, 2 chat |
 
 `ENTRY`, 60 bytes: `u8 kind || u8 flags (1: verified) || u32 key number || key id [8] || PREVIOUS [8] || u48 until || secret [32]`. Kind 1 is the current key of a 1:1 chat with its `ROOT`. Kind 2 is a key that is only for reading, with its `HISTORY`. `PREVIOUS` is the key that it replaced, or zeros. `until` is when it was replaced, or 0 for the current one. Entries are in the order that the keys were used in.

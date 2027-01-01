@@ -1,104 +1,35 @@
-/* Flex row: padlock icon in its own column, decrypted text + meta stacked in the
-   second column. Giving the accessory its own block row keeps the message's
-   reaction row below the decrypted text instead of overlapping it. */
-.vc-encryptdms-accessory {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.375em;
-    margin-top: 0.25em;
-    color: inherit;
-    line-height: 1.375;
-}
-
-.vc-encryptdms-accessory-icon {
-    flex: 0 0 auto;
-
-    /* Nudge the icon down so it lines up with the first line of text (cap height),
-       instead of sitting on the descender line. */
-    margin-top: 0.2em;
-    opacity: 0.5;
-}
-
-.vc-encryptdms-content {
-    flex: 1;
-    min-width: 0;
-}
-
-.vc-encryptdms-decoded-text {
-    color: inherit;
-}
-
-.vc-encryptdms-meta {
-    display: block;
-    margin-top: 0.125em;
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-    font-style: italic;
-}
-
-.vc-encryptdms-encoding-label {
-    color: var(--interactive-active);
-    font-weight: 600;
-    font-style: normal;
-}
-
-.vc-encryptdms-toggle-original {
+.vc-secure-chats-toggle-original {
     all: unset;
     cursor: pointer;
     color: var(--text-link);
 }
 
-.vc-encryptdms-toggle-original:is(:hover, :focus) {
+.vc-secure-chats-toggle-original:is(:hover, :focus) {
     text-decoration: underline;
 }
 
-.vc-encryptdms-dismiss {
+.vc-secure-chats-dismiss {
     all: unset;
     cursor: pointer;
     color: var(--text-link);
 }
 
-.vc-encryptdms-dismiss:is(:hover, :focus) {
+.vc-secure-chats-dismiss:is(:hover, :focus) {
     text-decoration: underline;
 }
 
-.vc-encryptdms-auto-encode {
+.vc-secure-chats-auto-encode {
     color: var(--green-360);
 }
 
-.vc-encryptdms-chat-button {
-    scale: 1.085;
-}
-
 /* AES secret row */
-.vc-encryptdms-secret-row {
+.vc-secure-chats-secret-row {
     display: flex;
     gap: 0.5em;
     align-items: center;
 }
 
-.vc-encryptdms-secret-input {
-    flex: 1;
-    padding: 0.5em 0.75em;
-    background: var(--input-background);
-    border: 1px solid var(--input-background);
-    border-radius: 3px;
-    color: var(--text-normal);
-    font-size: 1rem;
-    outline: none;
-    box-sizing: border-box;
-    font-family: var(--font-code);
-}
-
-.vc-encryptdms-secret-input:focus {
-    border-color: var(--brand-experiment);
-}
-
-.vc-encryptdms-secret-input::placeholder {
-    color: var(--text-muted);
-}
-
-.vc-encryptdms-secret-toggle {
+.vc-secure-chats-secret-toggle {
     all: unset;
     cursor: pointer;
     padding: 0.5em 0.75em;
@@ -109,18 +40,18 @@
     white-space: nowrap;
 }
 
-.vc-encryptdms-secret-toggle:hover {
+.vc-secure-chats-secret-toggle:hover {
     background: var(--button-secondary-background-hover);
 }
 
 /* Per-user key modal actions */
-.vc-encryptdms-user-key-actions {
+.vc-secure-chats-user-key-actions {
     display: flex;
     gap: 0.5em;
     flex-wrap: wrap;
 }
 
-.vc-encryptdms-user-key-btn {
+.vc-secure-chats-user-key-btn {
     all: unset;
     cursor: pointer;
     padding: 0.45em 1em;
@@ -130,268 +61,58 @@
     white-space: nowrap;
 }
 
-.vc-encryptdms-user-key-save {
+.vc-secure-chats-user-key-save {
     background: var(--button-positive-background);
     color: #fff;
 }
 
-.vc-encryptdms-user-key-save:hover {
+.vc-secure-chats-user-key-save:hover {
     background: var(--button-positive-background-hover, var(--button-positive-background));
 }
 
-.vc-encryptdms-user-key-save:disabled {
+.vc-secure-chats-user-key-save:disabled {
     opacity: 0.4;
     cursor: not-allowed;
 }
 
-.vc-encryptdms-user-key-clear {
+.vc-secure-chats-user-key-clear {
     background: var(--button-danger-background);
     color: #fff;
 }
 
-.vc-encryptdms-user-key-clear:hover {
+.vc-secure-chats-user-key-clear:hover {
     background: var(--button-danger-background-hover, var(--button-danger-background));
 }
 
-.vc-encryptdms-user-key-cancel {
+.vc-secure-chats-user-key-cancel {
     background: var(--button-secondary-background);
     color: var(--text-normal);
 }
 
-.vc-encryptdms-user-key-cancel:hover {
+.vc-secure-chats-user-key-cancel:hover {
     background: var(--button-secondary-background-hover);
 }
 
-.vc-encryptdms-user-key-edit {
+.vc-secure-chats-user-key-edit {
     background: var(--button-secondary-background);
     color: var(--text-normal);
 }
 
-.vc-encryptdms-user-key-edit:hover {
+.vc-secure-chats-user-key-edit:hover {
     background: var(--button-secondary-background-hover);
 }
 
 /* Per-user key list rows in the main modal */
-.vc-encryptdms-user-key-row {
+.vc-secure-chats-user-key-row {
     display: flex;
     align-items: center;
     gap: 0.5em;
     margin-bottom: 0.5em;
 }
 
-.vc-encryptdms-user-key-name {
+.vc-secure-chats-user-key-name {
     flex: 1;
     font-family: var(--font-code);
     font-size: 0.875rem;
     color: var(--text-normal);
-}
-
-/* Decrypted attachments (EncryptedAttachments.tsx) */
-.vc-encryptdms-encrypted-attachments {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5em;
-    margin-top: 0.25em;
-}
-
-.vc-encryptdms-attachment-image {
-    max-width: min(100%, 400px);
-    max-height: 300px;
-    border-radius: 4px;
-    object-fit: contain;
-}
-
-.vc-encryptdms-attachment-video {
-    max-width: min(100%, 400px);
-    max-height: 300px;
-    border-radius: 4px;
-}
-
-.vc-encryptdms-attachment-audio {
-    max-width: min(100%, 400px);
-}
-
-.vc-encryptdms-attachment-download {
-    all: unset;
-    cursor: pointer;
-    padding: 0.5em 0.75em;
-    background: var(--button-secondary-background);
-    border-radius: 3px;
-    color: var(--text-normal);
-    font-size: 0.875rem;
-    width: fit-content;
-}
-
-.vc-encryptdms-attachment-download:hover {
-    background: var(--button-secondary-background-hover);
-    text-decoration: underline;
-}
-
-.vc-encryptdms-attachment-error {
-    color: var(--text-danger);
-    font-size: 0.8125rem;
-    font-style: italic;
-}
-
-.vc-encryptdms-attachment-loading {
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-    font-style: italic;
-}
-
-/* ─── Click-to-load link previews ──────────────────────────────────────────── */
-
-.vc-encryptdms-previews {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35em;
-    margin-top: 0.35em;
-}
-
-.vc-encryptdms-load-preview {
-    all: unset;
-    box-sizing: border-box;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35em;
-    width: fit-content;
-    padding: 0.3em 0.7em;
-    border-radius: 4px;
-    background: var(--button-secondary-background);
-    color: var(--text-normal);
-    font-size: 0.8125rem;
-}
-
-.vc-encryptdms-load-preview:is(:hover, :focus-visible) {
-    background: var(--button-secondary-background-hover);
-}
-
-.vc-encryptdms-preview-loading {
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-    font-style: italic;
-}
-
-.vc-encryptdms-preview-error {
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-    font-style: italic;
-}
-
-.vc-encryptdms-preview-retry {
-    all: unset;
-    cursor: pointer;
-    color: var(--text-link);
-}
-
-.vc-encryptdms-preview-retry:is(:hover, :focus-visible) {
-    text-decoration: underline;
-}
-
-.vc-encryptdms-preview-card {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5em;
-    max-width: 432px;
-    padding: 0.6em 0.75em;
-    border-radius: 4px;
-    background: var(--background-secondary);
-    border-left: 4px solid var(--background-tertiary);
-}
-
-/* Text + side thumbnail row; gifv-style video renders full-width below it */
-.vc-encryptdms-preview-card-main {
-    display: flex;
-    gap: 0.75em;
-}
-
-.vc-encryptdms-preview-body {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15em;
-    min-width: 0;
-    flex: 1;
-}
-
-.vc-encryptdms-preview-site {
-    color: var(--text-muted);
-    font-size: 0.75rem;
-}
-
-.vc-encryptdms-preview-title {
-    color: var(--text-link);
-    font-weight: 600;
-    font-size: 0.9375rem;
-}
-
-.vc-encryptdms-preview-title:hover {
-    text-decoration: underline;
-}
-
-.vc-encryptdms-preview-desc {
-    color: var(--text-normal);
-    font-size: 0.8125rem;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-}
-
-.vc-encryptdms-preview-thumb-link {
-    flex: 0 0 auto;
-}
-
-.vc-encryptdms-preview-thumb {
-    max-width: 80px;
-    max-height: 80px;
-    border-radius: 4px;
-    object-fit: cover;
-}
-
-.vc-encryptdms-preview-media {
-    max-width: 400px;
-    max-height: 300px;
-    border-radius: 4px;
-}
-
-.vc-encryptdms-needs-answer {
-    color: var(--status-danger);
-}
-
-.vc-encryptdms-encrypted {
-    color: var(--text-default);
-}
-
-.vc-encryptdms-verified {
-    color: var(--status-positive);
-}
-
-.vc-encryptdms-warning {
-    margin-block: 8px;
-    padding: 16px;
-}
-
-.vc-encryptdms-code {
-    display: grid;
-    grid-template-columns: repeat(4, auto);
-    justify-content: space-around;
-    padding: 12px;
-    border-radius: 8px;
-    background: var(--background-base-lowest);
-    color: var(--text-default);
-    font-family: var(--font-code);
-    font-size: 18px;
-    line-height: 1.6;
-    user-select: text;
-}
-
-.vc-encryptdms-qr {
-    display: block;
-    width: min(100%, 420px);
-    margin: 0 auto;
-    image-rendering: pixelated;
-}
-
-.vc-encryptdms-qr-text {
-    margin-top: 12px;
-    text-align: center;
 }

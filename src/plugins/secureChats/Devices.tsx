@@ -16,33 +16,15 @@ import { RenderModalProps } from "@vencord/discord-types";
 import { ConfirmModal, Modal, openModal, showToast, useEffect, useMemo, useRef, useState } from "@webpack/common";
 import createQrCode from "qrcode-generator";
 
-import { channelKeys, getChannelLabel, userKeys } from "./keys";
-import { createQrCodes, finishBackup, openBackup, PasswordKind, readBackupHeader, startBackup, Transfer, writeTransfer } from "./protocol/devices";
+import { createQrCodes, finishBackup, openBackup, readBackupHeader, startBackup, writeTransfer } from "./protocol/devices";
 import { getEngine, random, useEngine } from "./secureChats";
-import { settings } from "./settings";
+import { getChannelLabel } from "./store";
 import { cl } from "./utils";
 
 const MAX_VISIBLE_MS = 2 * 60 * 1000;
 const CODE_MS = 700;
 const MIN_PASSWORD_LENGTH = 12;
 const QUIET_ZONE = 4;
-
-const getPasswords = (): Transfer["passwords"] => [
-    ...settings.store.aesSecret ? [{ kind: PasswordKind.Shared, id: "0", password: settings.store.aesSecret }] : [],
-    ...Object.entries(userKeys.getAll()).map(([id, password]) => ({ kind: PasswordKind.User, id, password })),
-    ...Object.entries(channelKeys.getAll()).map(([id, password]) => ({ kind: PasswordKind.Chat, id, password }))
-];
-
-/** Passwords that are here already stay as they are */
-async function addPasswords(passwords: Transfer["passwords"]) {
-    for (const { kind, id, password } of passwords) {
-        if (kind === PasswordKind.Shared) settings.store.aesSecret ||= password;
-        else {
-            const store = kind === PasswordKind.User ? userKeys : channelKeys;
-            if (!store.get(id)) await store.set(id, password);
-        }
-    }
-}
 
 // Linking
 
@@ -69,7 +51,7 @@ function QrCode({ text }: { text: string; }) {
 function LinkModal({ rootProps }: { rootProps: RenderModalProps; }) {
     const [index, setIndex] = useState(0);
     // They have private keys in them, so they are only kept while this is open
-    const codes = useMemo(() => createQrCodes(writeTransfer(getEngine()!.getTransfer(getPasswords(), true))), []);
+    const codes = useMemo(() => createQrCodes(writeTransfer(getEngine()!.getTransfer([], true))), []);
 
     useEffect(() => {
         const interval = setInterval(() => setIndex(i => (i + 1) % codes.length), CODE_MS);
@@ -81,7 +63,7 @@ function LinkModal({ rootProps }: { rootProps: RenderModalProps; }) {
     }, []);
 
     return (
-        <Modal {...rootProps} title="Scan this with your phone" subtitle="In the settings of EncryptDMs on your phone, tap “Link with computer”">
+        <Modal {...rootProps} title="Scan this with your phone" subtitle="In the settings of SecureChats on your phone, tap “Link with computer”">
             <QrCode text={codes[index]} />
             <Paragraph className={cl("qr-text")}>
                 {codes.length > 1 && `Code ${index + 1} of ${codes.length}. They change by themselves, so keep the camera on them. `}
@@ -182,8 +164,8 @@ const openBackupModal = () => openModal(props => (
             const head = startBackup(random);
             const { salt, iterations } = readBackupHeader(head);
             const key = await deriveBackupKey(password, salt, iterations);
-            const backup = finishBackup(head, key, getEngine()!.getTransfer(getPasswords()), random);
-            saveFile(new File([backup as BlobPart], `encryptdms-${new Date().toISOString().slice(0, 10)}.vcbak`));
+            const backup = finishBackup(head, key, getEngine()!.getTransfer([]), random);
+            saveFile(new File([backup as BlobPart], `secure-chats-${new Date().toISOString().slice(0, 10)}.vcbak`));
         }}
     />
 ));
@@ -204,7 +186,6 @@ async function restoreBackup() {
                 const engine = getEngine()!;
                 if (transfer.userId !== engine.userId) throw new Error("This backup is from another account");
                 await engine.importTransfer(transfer);
-                await addPasswords(transfer.passwords);
                 showToast({ text: "Your keys are back" });
             }}
         />

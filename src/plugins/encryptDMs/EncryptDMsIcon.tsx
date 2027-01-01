@@ -18,16 +18,13 @@
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { TooltipContainer } from "@components/TooltipContainer";
+import { cl } from "@plugins/secureChats/utils";
 import { classes } from "@utils/misc";
 import { IconComponent } from "@utils/types";
-import { SelectedChannelStore, useEffect, useState, useStateFromStores } from "@webpack/common";
+import { useEffect, useState } from "@webpack/common";
 
-import { openFromChatBar } from "./EncryptDMsModal";
-import { disabledChannels } from "./keys";
-import { getSendKey } from "./protocol/dm";
-import { useEngine } from "./secureChats";
+import { openEncryptDMsModal } from "./EncryptDMsModal";
 import { settings } from "./settings";
-import { cl } from "./utils";
 
 /** Padlock icon, mirroring the Android plugin's ic_channel_text_locked indicator. */
 export const EncryptDMsIcon: IconComponent = ({ height = 20, width = 20, className }) => (
@@ -59,13 +56,6 @@ export function scheduleAutoEncodeTooltipHide(ms: number) {
 export const EncryptDMsChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
     const { autoEncodeOutgoing } = settings.use(["autoEncodeOutgoing"]);
 
-    const channelId = useStateFromStores([SelectedChannelStore], () => SelectedChannelStore.getChannelId());
-    const record = useEngine()?.getRecord(channelId);
-    disabledChannels.use();
-    const isOff = disabledChannels.get(channelId);
-    const isSecure = !isOff && (record?.dm?.isSecure || record?.group?.isSecure);
-    const needsAnswer = !isOff && record?.dm && (record.dm.offer || getSendKey(record.dm) === "blocked");
-
     const [shouldShowTooltip, setter] = useState(false);
     useEffect(() => {
         _setter = setter;
@@ -80,15 +70,15 @@ export const EncryptDMsChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
 
     const button = (
         <ChatBarButton
-            tooltip={needsAnswer ? "This chat needs your attention" : isSecure ? record?.dm?.isVerified ? "Verified secure chat" : "Secure chat" : autoEncodeOutgoing ? "Auto-Encrypt Enabled" : "EncryptDMs"}
+            tooltip={autoEncodeOutgoing ? "Auto-Encrypt Enabled" : "EncryptDMs"}
             onClick={e => {
                 if (e.shiftKey) return toggle();
-                openFromChatBar();
+                openEncryptDMsModal();
             }}
             onContextMenu={toggle}
             buttonProps={{ "aria-haspopup": "dialog" }}
         >
-            <EncryptDMsIcon className={cl({ "auto-encode": autoEncodeOutgoing || isSecure, "needs-answer": needsAnswer, "chat-button": true })} />
+            <EncryptDMsIcon className={cl({ "auto-encode": autoEncodeOutgoing, "chat-button": true })} />
         </ChatBarButton>
     );
 

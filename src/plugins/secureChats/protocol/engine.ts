@@ -61,7 +61,8 @@ export interface Platform {
     getDm(userId: string): string | undefined;
     /** Whether the user has to agree before a first secure chat with this person */
     mustAsk(channelId: string, partnerId: string): boolean;
-    getPasswordKey(channelId: string, partnerId: string): Promise<Uint8Array | undefined>;
+    /** For plugins that also have passwords */
+    getPasswordKey?(channelId: string, partnerId: string): Promise<Uint8Array | undefined>;
     onEvent(channelId: string, event: EngineEvent): void;
     onError(error: unknown): void;
 }
@@ -186,7 +187,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     const inBackground = (promise: Promise<unknown>) => { promise.catch(error => { if (!isStopped) platform.onError(error); }); };
 
     const getChat = (channelId: string, partnerId: string): Promise<Chat> =>
-        platform.getPasswordKey(channelId, partnerId).then(passwordKey =>
+        (platform.getPasswordKey?.(channelId, partnerId) ?? Promise.resolve(undefined)).then(passwordKey =>
             ({ channelId, userId, partnerId, linkKey, passwordKey, mustAsk: platform.mustAsk(channelId, partnerId) }));
 
     const getGroupsWith = (partnerId: string) => Object.keys(records).filter(id => records[id].group && platform.getChannel(id)?.userIds.includes(partnerId));

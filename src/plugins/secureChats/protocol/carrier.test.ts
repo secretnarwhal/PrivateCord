@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-// Run with: pnpm tsx --test src/plugins/encryptDMs/protocol/carrier.test.ts
+// Run with: pnpm tsx --test src/plugins/secureChats/protocol/carrier.test.ts
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

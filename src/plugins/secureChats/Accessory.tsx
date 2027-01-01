@@ -1,0 +1,86 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2027 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import { isPluginEnabled } from "@api/PluginManager";
+import { Message } from "@vencord/discord-types";
+import { MessageStore, useEffect, useMemo } from "@webpack/common";
+
+import { DecryptedText, rememberText, useDecryptedReply } from "./DecryptedMessage";
+import { decryptChatFile, hasMagic, isEncryptedAttachmentName } from "./encryptedAttachment";
+import { AttachmentError, EncryptedAttachments } from "./EncryptedAttachments";
+import { ShieldIcon } from "./Icon";
+import { LinkPreviews } from "./LinkPreview";
+import { getLabel, PLAIN, PROBLEMS } from "./protocol/texts";
+import { isSecureChat, isUnexpectedlyPlain, isWrongTime, openChatFile, readMessage, useEngine } from "./secureChats";
+import { settings } from "./settings";
+import { cl } from "./utils";
+
+/** Encrypted with a password by EncryptDMs */
+const PASSWORD_MESSAGE = /^[\w+/=-]{38,}$/;
+
+const readReference = ({ messageReference }: Message) => {
+    const message = messageReference && MessageStore.getMessage(messageReference.channel_id, messageReference.message_id!);
+    const result = message && readMessage(message);
+    return result?.kind === "text" ? result.text : undefined;
+};
+
+async function decryptFile(message: Message, bytes: Uint8Array) {
+    if (hasMagic(bytes)) {
+        if (isPluginEnabled("EncryptDMs")) return;
+        throw new AttachmentError("Encrypted with a password. Turn on the EncryptDMs plugin to see it.");
+    }
+    const fileKey = openChatFile(message, bytes);
+    if (!fileKey) throw new AttachmentError("Made by a newer version of SecureChats.");
+    if (fileKey === "missing") throw new AttachmentError("This device doesn't have the key of this attachment.");
+    const file = await decryptChatFile(bytes, fileKey);
+    return { ...file, label: getLabel({ ...fileKey, time: file.time, isWrongTime: isWrongTime(message, file.time) }) };
+}
+
+export function Accessory({ message }: { message: Message; }) {
+    const { linkPreviews } = settings.use(["linkPreviews"]);
+    const engine = useEngine();
+    const record = engine?.getRecord(message.channel_id);
+    const result = useMemo(() => readMessage(message), [engine, record?.dm?.session, record?.dm?.history, record?.dm?.replies, record?.group?.keys, message.id, message.content, message.editedTimestamp]);
+    const text = result?.kind === "text" ? result.text : undefined;
+
+    useDecryptedReply(message, () => readReference(message));
+    useEffect(() => {
+        if (text !== undefined) rememberText(message.id, text);
+    }, [text, message.id]);
+
+    const hasFiles = isSecureChat(message.channel_id) && (message.attachments ?? []).some(a => isEncryptedAttachmentName(a.filename));
+
+    if (!result && !hasFiles) {
+        const isPlain = (message.content || message.attachments?.length) && !PASSWORD_MESSAGE.test(message.content) && isUnexpectedlyPlain(message);
+        return isPlain ? <span className={cl("meta")}>{PLAIN}</span> : null;
+    }
+
+    const files = hasFiles && (
+        <EncryptedAttachments
+            message={message}
+            decrypt={bytes => decryptFile(message, bytes)}
+            keysId={JSON.stringify([record?.dm?.session?.keyId, record?.group?.keys.length])}
+            enabled
+        />
+    );
+    if (!result) return files;
+
+    return (
+        <div className={cl("accessory")}>
+            <ShieldIcon width={16} height={16} className={cl("accessory-icon")} />
+            <div className={cl("content")}>
+                {result.kind === "text"
+                    ? <>
+                        <DecryptedText message={message} text={result.text} />
+                        <span className={cl("meta")}><span className={cl("encoding-label")}>{getLabel(result)}</span></span>
+                    </>
+                    : <div className={cl("attachment-error")}>{PROBLEMS[result.kind]}</div>}
+                {files}
+                {text !== undefined && linkPreviews && <LinkPreviews text={text} />}
+            </div>
+        </div>
+    );
+}

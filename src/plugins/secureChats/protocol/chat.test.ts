@@ -5,7 +5,7 @@
  */
 
 // Key exchanges between simulated devices in a simulated chat, with a fuzzer and attacks by Discord.
-// Run with: pnpm tsx --test src/plugins/encryptDMs/protocol/chat.test.ts
+// Run with: pnpm tsx --test src/plugins/secureChats/protocol/chat.test.ts
 // For more runs: SECONDS=50 SEED=1000000 pnpm tsx --test ...
 
 import assert from "node:assert/strict";

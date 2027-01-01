@@ -49,6 +49,12 @@ export function parse(content: string): { type: number; bytes: Uint8Array; } | u
     }
 }
 
+/** Messages that users wrote, unlike those of exchanges */
+export const isEncryptedText = (content: string) => {
+    const message = parse(content);
+    return message !== undefined && message.type < 0x10;
+};
+
 /**
  * Everything that isn't a text is hidden in the chat, also types that don't exist yet.
  * Except with a cover, because others would see that text without the plugin and the user wouldn't

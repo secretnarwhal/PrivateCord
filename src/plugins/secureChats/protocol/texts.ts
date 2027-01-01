@@ -18,16 +18,10 @@ export const WARNINGS: Record<Offer["kind"], (name: string, isNew: boolean) => {
     unlinked: () => ({ text: "A device of yours that isn't linked started a secure chat here. If that wasn't you, change your Discord password.", accept: "Make a new key" })
 };
 
-export const PASSWORD_TEXTS = {
-    matches: "You both have the same password for this chat. That's a good sign, but only comparing the codes makes sure.",
-    differs: "Your passwords for this chat are different. Compare the codes before you trust this chat.",
-    missing: "You have a password for this chat, but the other side doesn't. Compare the codes before you trust this chat."
-};
-
 export const PROBLEMS: Record<Exclude<ReadResult["kind"], "text">, string> = {
     missing: "This device doesn't have the key of this message",
     invalid: "This message couldn't be decrypted. It may have been changed or moved from another chat",
-    newer: "Made by a newer version of EncryptDMs",
+    newer: "Made by a newer version of SecureChats",
     hidden: "Part of a key exchange, with a text that others can see"
 };
 

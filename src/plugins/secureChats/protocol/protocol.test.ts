@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-// Run with: pnpm tsx --test src/plugins/encryptDMs/protocol/protocol.test.ts
+// Run with: pnpm tsx --test src/plugins/secureChats/protocol/protocol.test.ts
 
 import assert from "node:assert/strict";
 import { createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, decapsulate, diffieHellman, hkdfSync } from "node:crypto";
