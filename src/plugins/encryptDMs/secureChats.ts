@@ -12,11 +12,11 @@ import { Logger } from "@utils/Logger";
 import { Message } from "@vencord/discord-types";
 import { AuthenticationStore, ChannelStore, Constants, MessageStore, RelationshipStore, RestAPI, showToast, useEffect, useReducer } from "@webpack/common";
 
-import { channelKeys, getChannelLabel, userKeys } from "./keys";
+import { channelKeys, disabledChannels, getChannelLabel, userKeys } from "./keys";
 import { hide } from "./protocol/carrier";
 import { DmEvent } from "./protocol/dm";
-import { ACCOUNT, Account, ChatRecord, createEngine, Engine, Platform, RawMessage, SendKey } from "./protocol/engine";
-import { isHidden, MessageKey } from "./protocol/messages";
+import { ACCOUNT, Account, ChatRecord, createEngine, Engine, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "./protocol/engine";
+import { isHidden, MessageKey, parse } from "./protocol/messages";
 import { settings } from "./settings";
 import { derivePasswordKey } from "./utils";
 
@@ -24,7 +24,9 @@ const logger = new Logger("EncryptDMs");
 const SUPPRESS_NOTIFICATIONS = 1 << 12;
 
 let engine: Engine | undefined;
-let loading: Promise<Engine | undefined> = Promise.resolve(undefined);
+let loading: Promise<Engine> | undefined;
+let loadingId: string | undefined;
+let unlockTab = () => { };
 let openChat: (channelId: string) => void = () => { };
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach(listener => listener());
@@ -72,6 +74,8 @@ const createPlatform = (userId: string): Platform => ({
         return password ? derivePasswordKey(password) : undefined;
     },
     onEvent(channelId, event) {
+        // It was turned off for the time without a key
+        if (event === "established") disabledChannels.remove(channelId);
         if (event === "failed") return showToast({ text: "A message of the key exchange couldn't be sent. EncryptDMs tries again later.", variant: "critical" });
         const notice = NOTICES[event]?.(getChannelLabel(channelId));
         if (notice) showNotification({ ...notice, permanent: event !== "established", onClick: () => openChat(channelId) });
@@ -81,7 +85,7 @@ const createPlatform = (userId: string): Platform => ({
 
 const getStoreKey = (userId: string, name: string) => `encryptDMs_v2_${userId}_${name}`;
 
-async function load(userId: string) {
+async function createFromStore(userId: string) {
     const prefix = getStoreKey(userId, "");
     const keys = (await DataStore.keys<string>()).filter(key => typeof key === "string" && key.startsWith(prefix));
     const values = await DataStore.getMany(keys);
@@ -89,33 +93,63 @@ async function load(userId: string) {
     return createEngine(createPlatform(userId), userId, account as Account, chats as Record<string, ChatRecord>);
 }
 
-export function startSecureChats(open: (channelId: string) => void) {
-    openChat = open;
+/** In the browser only one tab may change the keys. The one that was used last takes over */
+const lockTab = (onLost: () => void) => new Promise<() => void>((resolve, reject) => {
+    navigator.locks.request("EncryptDMs", { steal: true }, () => new Promise<void>(unlock => resolve(unlock))).catch(error => {
+        reject(error);
+        onLost();
+    });
+});
+
+/** Rejects if the keys can't be loaded, so that nothing is sent without them by accident */
+function load(): Promise<Engine> {
     const userId = AuthenticationStore.getId();
-    if (userId) connect(userId);
+    if (!userId) return Promise.reject(new Error("Nobody is logged in"));
+    if (loading && loadingId === userId) return loading;
+
+    stopSecureChats();
+    loadingId = userId;
+    const locked = IS_WEB ? lockTab(() => { if (loading === current) stopSecureChats(); }) : Promise.resolve(() => { });
+    const current: Promise<Engine> = locked.then(unlock => {
+        if (loading === current) unlockTab = unlock;
+        else unlock();
+        return createFromStore(userId);
+    }).then(loaded => {
+        if (loading !== current) {
+            loaded.stop();
+            throw new Error("The account changed");
+        }
+        engine = loaded;
+        engine.subscribe(notify);
+        notify();
+        return loaded;
+    });
+    loading = current;
+    // It can be tried again
+    current.catch(() => { if (loading === current) stopSecureChats(); });
+    return current;
 }
 
-export function connect(userId = AuthenticationStore.getId()) {
-    if (engine?.userId !== userId) {
-        stopSecureChats();
-        const current = loading = load(userId).then(loaded => {
-            if (loading !== current) {
-                loaded.stop();
-                return undefined;
-            }
-            engine = loaded;
-            engine.subscribe(notify);
-            notify();
-            return engine;
-        });
-    }
-    loading.then(loaded => loaded?.onConnected()).catch(error => logger.error("Couldn't load the keys", error));
+export function startSecureChats(open: (channelId: string) => void) {
+    openChat = open;
+    if (IS_WEB) window.addEventListener("focus", connectIfStopped);
+    connectIfStopped();
 }
+
+/** If nobody is logged in yet, CONNECTION_OPEN does it */
+export const connectIfStopped = () => { if (!loading && AuthenticationStore.getId()) connect(); };
+
+export const connect = () => {
+    load().then(loaded => loaded.onConnected()).catch(error => logger.error("Couldn't load the keys", error));
+};
 
 export function stopSecureChats() {
     engine?.stop();
+    unlockTab();
+    unlockTab = () => { };
     engine = undefined;
-    loading = Promise.resolve(undefined);
+    loading = undefined;
+    loadingId = undefined;
     notify();
 }
 
@@ -137,17 +171,24 @@ export const mayBeSecure = (channelId: string) =>
 
 export const isSecureChat = (channelId: string) => engine?.isSecure(channelId) ?? false;
 
-/** Rejects if the keys couldn't be loaded, so that nothing is sent without them by accident */
+/** Rejects if nothing may be sent now */
 export const prepareSend = (channelId: string): Promise<SendKey> =>
-    getPrivateChannel(channelId) ? loading.then(loaded => loaded?.prepareSend(channelId)) : Promise.resolve(undefined);
+    getPrivateChannel(channelId) || isSecureChat(channelId) ? load().then(loaded => loaded.prepareSend(channelId)) : Promise.resolve(undefined);
 
 export const encryptForChat = (channelId: string, text: string, key: MessageKey, editedId?: string) =>
     hide(engine!.encrypt(channelId, text, key, editedId), settings.store.coverText);
+
+/** Whether others could have read this message, although the chat is encrypted */
+export const isUnexpectedlyPlain = (message: Message) =>
+    // Calls, pins and the like are also messages
+    (message.type === 0 || message.type === 19) && !parse(message.content) && (engine?.isUnexpectedlyPlain(message.channel_id, getMessageTime(message)) ?? false);
 
 const getMessageTime = ({ editedTimestamp, timestamp }: Message) => Number(editedTimestamp ?? timestamp);
 
 export const readMessage = (message: Message) =>
     engine?.read(message.channel_id, toRaw(message), getMessageTime(message));
+
+export const isWrongTime = (message: Message, time: number) => Math.abs(getMessageTime(message) - time) > WRONG_TIME_MS;
 
 export const openChatFile = (message: Message, head: Uint8Array) =>
     engine?.openFile(message.channel_id, message.author.id, head, getMessageTime(message));
@@ -160,18 +201,22 @@ export function interceptEvent(event: any): boolean {
                 const { channelId, message, optimistic } = event;
                 if (optimistic || !message?.author || !getPrivateChannel(channelId)) return false;
                 engine?.onMessage(channelId, toRaw(message));
+                engine?.onShown(channelId, [toRaw(message)]);
                 return isHidden(message.content ?? "");
             }
             case "LOAD_MESSAGES_SUCCESS":
             case "LOCAL_MESSAGES_LOADED": {
                 const { channelId, messages } = event;
                 if (!Array.isArray(messages) || !getPrivateChannel(channelId)) return false;
+                // Later, because this changes what is shown
+                const raw = messages.map(toRaw);
+                loading?.then(loaded => loaded.onShown(channelId, raw)).catch(() => { });
                 const hidden = messages.filter(({ content }) => isHidden(content ?? ""));
                 if (!hidden.length) return false;
                 event.messages = messages.filter(message => !hidden.includes(message));
                 const cursor = engine?.getRecord(channelId)?.cursor;
                 if (hidden.some(({ id }) => !cursor || BigInt(id) > BigInt(cursor))) {
-                    loading.then(loaded => loaded?.sync(channelId)).catch(error => logger.error("Couldn't read the key exchange", error));
+                    loading?.then(loaded => loaded.sync(channelId)).catch(error => logger.error("Couldn't read the key exchange", error));
                 }
                 return false;
             }

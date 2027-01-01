@@ -23,6 +23,7 @@ import { IconComponent } from "@utils/types";
 import { SelectedChannelStore, useEffect, useState, useStateFromStores } from "@webpack/common";
 
 import { openFromChatBar } from "./EncryptDMsModal";
+import { disabledChannels } from "./keys";
 import { getSendKey } from "./protocol/dm";
 import { useEngine } from "./secureChats";
 import { settings } from "./settings";
@@ -60,8 +61,10 @@ export const EncryptDMsChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
 
     const channelId = useStateFromStores([SelectedChannelStore], () => SelectedChannelStore.getChannelId());
     const record = useEngine()?.getRecord(channelId);
-    const isSecure = record?.dm?.isSecure || record?.group?.isSecure;
-    const needsAnswer = record?.dm && (record.dm.offer || getSendKey(record.dm) === "blocked");
+    disabledChannels.use();
+    const isOff = disabledChannels.get(channelId);
+    const isSecure = !isOff && (record?.dm?.isSecure || record?.group?.isSecure);
+    const needsAnswer = !isOff && record?.dm && (record.dm.offer || getSendKey(record.dm) === "blocked");
 
     const [shouldShowTooltip, setter] = useState(false);
     useEffect(() => {

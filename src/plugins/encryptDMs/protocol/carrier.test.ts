@@ -54,7 +54,9 @@ test("what doesn't fit stays base64", () => {
     assert.equal(hide(handshake.init, DEFAULT_COVER), handshake.init);
     assert.notEqual(hide(handshake.confirm, DEFAULT_COVER), handshake.confirm);
     assert.deepEqual(parse(hide(handshake.confirm, "x")), parse(handshake.confirm));
-    assert(isHidden(hide(handshake.confirm, "x")));
+    assert(isHidden(handshake.confirm));
+    // Others would see the cover, so the user has to see it too
+    assert(!isHidden(hide(handshake.confirm, "x")));
     assert.notEqual(hide(texts[0].message, DEFAULT_COVER), texts[0].message);
 });
 

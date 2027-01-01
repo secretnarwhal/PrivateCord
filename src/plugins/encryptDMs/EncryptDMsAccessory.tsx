@@ -26,8 +26,8 @@ import { isEncryptedAttachmentName } from "./encryptedAttachment";
 import { EncryptedAttachments } from "./EncryptedAttachments";
 import { channelKeys, getReceiveKeys, userKeys } from "./keys";
 import { LinkPreviews } from "./LinkPreview";
-import { ReadResult } from "./protocol/engine";
-import { isSecureChat, readMessage, useEngine } from "./secureChats";
+import { getLabel, PLAIN, PROBLEMS } from "./protocol/texts";
+import { isSecureChat, isUnexpectedlyPlain, readMessage, useEngine } from "./secureChats";
 import { settings } from "./settings";
 import { AES_LABEL, cl, ConversionResult, decryptWithKeys } from "./utils";
 
@@ -95,24 +95,10 @@ function findMessageContentElAsync(messageId: string, signal: AbortSignal): Prom
     });
 }
 
+/** Encrypted with a password, which may be one that isn't set here */
+const OLD_MESSAGE = /^[\w+/=-]{38,}$/;
+
 const hideRefcounts = new WeakMap<HTMLElement, number>();
-
-const PROBLEMS: Record<Exclude<ReadResult["kind"], "text">, string> = {
-    missing: "This device doesn't have the key of this message",
-    invalid: "This message couldn't be decrypted. It may have been changed or moved from another chat",
-    newer: "Made by a newer version of EncryptDMs",
-    hidden: "Part of a key exchange"
-};
-
-/** What is shown under a message of a secure chat */
-function getLabel(result: ReadResult & { kind: "text"; }) {
-    return [
-        `Encrypted with key ${result.epoch}`,
-        result.isOutdated && "Old key: somebody who stole it could have written this",
-        result.isWrongTime && `Written on ${new Date(result.time).toLocaleString()}`,
-        result.isCopy && "Copy of an earlier message"
-    ].filter(Boolean).join(" · ");
-}
 
 const readReference = ({ messageReference }: Message): ConversionResult | undefined => {
     const message = messageReference && MessageStore.getMessage(messageReference.channel_id, messageReference.message_id!);
@@ -260,7 +246,10 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
 
     const problem = secure && secure.kind !== "text" ? PROBLEMS[secure.kind] : undefined;
 
-    if (!result && !hasEncryptedAttachments && !problem) return null;
+    if (!result && !hasEncryptedAttachments && !problem) {
+        const isPlain = (message.content || message.attachments?.length) && !OLD_MESSAGE.test(message.content) && isUnexpectedlyPlain(message);
+        return isPlain ? <span className={cl("meta")}>{PLAIN}</span> : null;
+    }
 
     return (
         <div ref={containerRef} className={cl("accessory")}>

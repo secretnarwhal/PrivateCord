@@ -21,7 +21,8 @@ import { Message } from "@vencord/discord-types";
 import { useEffect, useMemo, useState } from "@webpack/common";
 
 import { decryptAttachmentBytes, decryptChatFile, ENCRYPTED_FILE_EXTENSION, hasMagic, isEncryptedAttachmentName } from "./encryptedAttachment";
-import { openChatFile, useEngine } from "./secureChats";
+import { getLabel } from "./protocol/texts";
+import { isWrongTime, openChatFile, useEngine } from "./secureChats";
 import { cl } from "./utils";
 
 const Native = VencordNative.pluginHelpers.EncryptDMs as PluginNative<typeof import("./native")> | undefined;
@@ -31,6 +32,7 @@ interface DecryptedItem {
     filename: string;
     mimeType: string;
     objectUrl: string;
+    label?: string;
 }
 
 interface FailedItem {
@@ -81,7 +83,9 @@ async function decryptFile(message: Message, bytes: Uint8Array, keys: { key: str
     const fileKey = openChatFile(message, bytes);
     if (!fileKey) throw new AttachmentError("Made by a newer version of EncryptDMs.");
     if (fileKey === "missing") throw new AttachmentError("This device doesn't have the key of this attachment.");
-    return decryptChatFile(bytes, fileKey);
+    const file = await decryptChatFile(bytes, fileKey);
+    const label = getLabel({ ...fileKey, time: file.time!, isWrongTime: isWrongTime(message, file.time!) });
+    return { ...file, label };
 }
 
 export function EncryptedAttachments({ message, keys, enabled }: { message: Message; keys: { key: string; }[]; enabled: boolean; }) {
@@ -126,6 +130,7 @@ export function EncryptedAttachments({ message, keys, enabled }: { message: Mess
                         filename: dec.filename,
                         mimeType: dec.mimeType,
                         objectUrl,
+                        label: "label" in dec ? dec.label : undefined,
                     });
                 } catch (err) {
                     out.push({
@@ -181,6 +186,8 @@ export function EncryptedAttachments({ message, keys, enabled }: { message: Mess
     if (items.length === 0)
         return <div className={cl("attachment-loading")}>Decrypting attachment{encrypted.length > 1 ? "s" : ""}…</div>;
 
+    const labels = Array.from(new Set(items.flatMap(item => isFailed(item) || !item.label ? [] : [item.label])));
+
     return (
         <div className={cl("encrypted-attachments")}>
             {items.map(item => {
@@ -234,6 +241,7 @@ export function EncryptedAttachments({ message, keys, enabled }: { message: Mess
                     </a>
                 );
             })}
+            {labels.map(label => <span key={label} className={cl("meta")}>{label}</span>)}
         </div>
     );
 }

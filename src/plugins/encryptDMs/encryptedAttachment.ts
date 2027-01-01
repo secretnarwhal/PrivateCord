@@ -16,7 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { concat, uint } from "./protocol/bytes";
+import { concat, read, uint } from "./protocol/bytes";
 import { FILE_HEADER_BYTES, startFile } from "./protocol/messages";
 import { aesDecryptBytes, aesEncryptBytes } from "./utils";
 
@@ -28,6 +28,7 @@ const MAGIC = new Uint8Array([0x56, 0x43, 0x45, 0x4e, 0x43, 0x01, 0x00, 0x00]);
 export const ENCRYPTED_FILE_EXTENSION = ".vcenc";
 
 const MIME_FALLBACK = "application/octet-stream";
+const MEDIA_TYPE = /^(?:image\/(?!svg)|video\/|audio\/)[\w.+-]+$/;
 
 interface FileMeta {
     filename: string;
@@ -48,7 +49,10 @@ function unpackMeta(bytes: Uint8Array): { meta: FileMeta; payload: Uint8Array; }
     if (bytes.length < 2) throw new Error("Invalid encrypted payload");
     const len = (bytes[0] << 8) | bytes[1];
     if (bytes.length < 2 + len) throw new Error("Invalid encrypted payload");
-    const meta = JSON.parse(new TextDecoder().decode(bytes.slice(2, 2 + len))) as FileMeta;
+    const { filename, mimeType } = JSON.parse(new TextDecoder().decode(bytes.slice(2, 2 + len)));
+    if (typeof filename !== "string" || typeof mimeType !== "string") throw new Error("Invalid encrypted payload");
+    // Others can write any type here, and a page could run scripts as Discord
+    const meta = { filename, mimeType: MEDIA_TYPE.test(mimeType) ? mimeType : MIME_FALLBACK };
     return { meta, payload: bytes.slice(2 + len) };
 }
 
@@ -119,10 +123,12 @@ export async function decryptChatFile(bytes: Uint8Array, fileKey: FileKey): Prom
     const sealed = bytes.subarray(FILE_HEADER_BYTES + NONCE_BYTES);
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: fileKey.aad as BufferSource }, await importFileKey(fileKey, "decrypt"), sealed as BufferSource);
     const { meta, payload } = unpackMeta(new Uint8Array(plain).subarray(TIME_BYTES));
-    return { bytes: payload, filename: meta.filename, mimeType: meta.mimeType };
+    return { bytes: payload, filename: meta.filename, mimeType: meta.mimeType, time: read(new Uint8Array(plain)).number(TIME_BYTES) };
 }
 
 export interface DecryptedAttachment {
+    /** When it was encrypted */
+    time?: number;
     bytes: Uint8Array;
     filename: string;
     mimeType: string;

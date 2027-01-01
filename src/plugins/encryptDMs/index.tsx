@@ -29,11 +29,11 @@ import { EncryptDMsAccessory, handleDecode } from "./EncryptDMsAccessory";
 import { EncryptDMsChatBarIcon, EncryptDMsIcon, scheduleAutoEncodeTooltipHide, setAutoEncodeTooltip } from "./EncryptDMsIcon";
 import { encryptChatFile, encryptFile } from "./encryptedAttachment";
 import { openChannelKeyModal, openUserKeyModal } from "./KeyModal";
-import { channelKeys, getReceiveKeys, hasOwnKey, isChannelEncrypted, resolveSendKey, toggleChannelEncryption } from "./keys";
+import { channelKeys, disabledChannels, getReceiveKeys, hasOwnKey, isChannelEncrypted, keysReady, resolveSendKey, toggleChannelEncryption } from "./keys";
 import { SendKey } from "./protocol/engine";
-import { parse } from "./protocol/messages";
+import { MAX_TEXT_BYTES, parse } from "./protocol/messages";
 import { openSecureChatModal } from "./SecureChat";
-import { connect, encryptForChat, getEngine, interceptEvent, isSecureChat, mayBeSecure, prepareSend, startSecureChats, stopSecureChats } from "./secureChats";
+import { connect, connectIfStopped, encryptForChat, getEngine, interceptEvent, isSecureChat, mayBeSecure, prepareSend, startSecureChats, stopSecureChats } from "./secureChats";
 import { settings } from "./settings";
 import { decrypt, decryptWithKeys, encrypt } from "./utils";
 
@@ -163,8 +163,6 @@ type EncodeOutcome =
     | { kind: "refuse"; }
     | { kind: "warn-attachment-only"; };
 
-const MAX_TEXT_BYTES = 1446;
-
 const refuse = (text: string): EncodeOutcome => {
     showToast({ text: `Message not sent: ${text}`, variant: "critical" });
     return { kind: "refuse" };
@@ -200,24 +198,28 @@ async function computeOutgoingEncoding(channelId: string, content: string, { edi
     const channel = ChannelStore.getChannel(channelId);
     // Everything that Discord sends ends up here, so it may be encrypted already. Failed messages can be sent again much later
     const encrypted = isEncryptedText(content) ? getEngine()?.reopen(channelId, content, editedId) : undefined;
-    if (encrypted?.isCurrent) return { kind: "encoded", content };
+    const original = content;
     if (encrypted) content = encrypted.text;
+    // An edit of an encrypted message stays encrypted, also if encryption is off now
+    const edited = editedId ? MessageStore.getMessage(channelId, editedId)?.content : undefined;
+    const wasEncrypted = encrypted !== undefined || edited !== undefined && isEncryptedText(edited);
 
     let key: SendKey;
     try {
+        await keysReady();
+        if (disabledChannels.get(channelId) && !wasEncrypted) return { kind: "skip" };
         key = await prepareSend(channelId);
     } catch (e) {
         logger.error("Couldn't prepare the key", e);
         return refuse("EncryptDMs couldn't get the key of this chat. Try again in a moment.");
     }
-    // An edit of an encrypted message stays encrypted, also if encryption is off now
-    const edited = editedId ? MessageStore.getMessage(channelId, editedId)?.content : undefined;
-    const wasEncrypted = encrypted !== undefined || edited !== undefined && isEncryptedText(edited);
-    if (!isChannelEncrypted(channel) && !wasEncrypted) return { kind: "skip" };
+    // The key decides, because the engine could have stopped in the meantime
+    if (!key && !isChannelEncrypted(channel) && !wasEncrypted) return { kind: "skip" };
 
     const problem = getProblem(channelId, key);
     if (problem) return refuse(problem);
     if (typeof key === "object") {
+        if (encrypted?.keyId === key.keyId) return { kind: "encoded", content: original };
         if (!content) return { kind: "warn-attachment-only" };
         if (new TextEncoder().encode(content).length > MAX_TEXT_BYTES) return refuse("it's too long to encrypt. Split it into shorter ones.");
         showEncodeTooltip();
@@ -240,14 +242,13 @@ const commandUploads = new WeakSet<CloudUpload>();
 const encryptedUploads = new WeakSet<CloudUpload>();
 
 // Voice messages need their waveform and duration in cleartext, so encrypting them would just break them
-const shouldEncryptUpload = (upload: CloudUpload) =>
-    isChannelEncrypted(ChannelStore.getChannel(upload.channelId))
-    && (isSecureChat(upload.channelId) || settings.store.encryptAttachments && upload.waveform == null)
+const shouldEncryptUpload = (upload: CloudUpload, isSecure = isSecureChat(upload.channelId)) =>
+    (isSecure && !disabledChannels.get(upload.channelId) || isChannelEncrypted(ChannelStore.getChannel(upload.channelId)))
+    && (isSecure || settings.store.encryptAttachments && upload.waveform == null)
     && !commandUploads.has(upload)
     && !encryptedUploads.has(upload);
 
-async function encryptUploadFile({ channelId, item: { file }, waveform }: CloudUpload) {
-    const key = await prepareSend(channelId);
+async function encryptUploadFile({ channelId, item: { file }, waveform }: CloudUpload, key: SendKey) {
     if (typeof key === "object") {
         if (waveform != null) throw new Error("Voice messages can't be encrypted on desktop");
         return encryptChatFile(file, getEngine()!.startFile(channelId, key));
@@ -259,8 +260,8 @@ async function encryptUploadFile({ channelId, item: { file }, waveform }: CloudU
     return encryptFile(file, password);
 }
 
-async function encryptUpload(upload: CloudUpload) {
-    const encrypted = await encryptUploadFile(upload);
+async function encryptUpload(upload: CloudUpload, key: SendKey) {
+    const encrypted = await encryptUploadFile(upload, key);
     // Spoiler status lives in the filename prefix, which must stay readable —
     // the original filename is sealed inside the ciphertext either way.
     const isSpoiler = upload.spoiler || upload.filename.startsWith("SPOILER_");
@@ -315,8 +316,15 @@ async function handleBeforeEdit(channelId: string, messageId: string, message: M
     }
 }
 
+/** Vencord would send the message anyway after an error */
+function cancel(error: unknown) {
+    logger.error("Couldn't encrypt a message", error);
+    refuse("it couldn't be encrypted.");
+    return { cancel: true };
+}
+
 let unpatchActions: (() => void) | undefined;
-let hasStickerWarning = false;
+const stickerWarnSeen = new Set<string>();
 
 /** GIFs, stickers, commands and other plugins don't go through the text box, but everything ends up in these functions */
 function patchActions() {
@@ -325,8 +333,8 @@ function patchActions() {
     MessageActions._sendMessage = async function (channelId: string, message: MessageObject, options: any, ...rest: unknown[]) {
         const outcome = await computeOutgoingEncoding(channelId, message.content);
         if (outcome.kind === "refuse") throw new Error("EncryptDMs didn't send this message");
-        if (outcome.kind !== "skip" && (options?.stickerIds?.length || options?.poll) && !hasStickerWarning) {
-            hasStickerWarning = true;
+        if (outcome.kind !== "skip" && (options?.stickerIds?.length || options?.poll) && !stickerWarnSeen.has(channelId)) {
+            stickerWarnSeen.add(channelId);
             showToast({ text: "Stickers and polls can't be encrypted. Discord can see them." });
         }
         return _sendMessage.call(this, channelId, outcome.kind === "encoded" ? { ...message, content: outcome.content } : message, options, ...rest);
@@ -375,9 +383,9 @@ export default definePlugin({
     /** Every upload goes through this, so nothing is uploaded unencrypted by accident */
     async prepareUpload(upload: CloudUpload) {
         try {
-            // Waits until the keys are loaded
-            if (!getEngine()) await prepareSend(upload.channelId);
-            if (shouldEncryptUpload(upload)) await encryptUpload(upload);
+            await keysReady();
+            const key = disabledChannels.get(upload.channelId) ? undefined : await prepareSend(upload.channelId);
+            if (shouldEncryptUpload(upload, key !== undefined || isSecureChat(upload.channelId))) await encryptUpload(upload, key);
             return true;
         } catch (e) {
             logger.error("Failed to encrypt an attachment", e);
@@ -417,13 +425,8 @@ export default definePlugin({
         },
     },
 
-    async onBeforeMessageSend(channelId, message, _options, props) {
-        return await handleBeforeSend(channelId, message, props);
-    },
-
-    async onBeforeMessageEdit(channelId, messageId, message) {
-        return await handleBeforeEdit(channelId, messageId, message);
-    },
+    onBeforeMessageSend: (channelId, message, _options, props) => handleBeforeSend(channelId, message, props).catch(cancel),
+    onBeforeMessageEdit: (channelId, messageId, message) => handleBeforeEdit(channelId, messageId, message).catch(cancel),
 
     flux: {
         CONNECTION_OPEN: () => connect(),
@@ -441,6 +444,7 @@ export default definePlugin({
     stop() {
         unpatchActions?.();
         FluxDispatcher._interceptors = FluxDispatcher._interceptors.filter((it: unknown) => it !== interceptEvent);
+        window.removeEventListener("focus", connectIfStopped);
         stopSecureChats();
     },
 });

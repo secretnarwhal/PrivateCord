@@ -59,7 +59,7 @@ Every message is standard base64 with padding, at most 2000 characters. Decoding
 | `0x21` | GROUP_SHARE | Hidden |
 | `0x30` | DEVICES | Hidden |
 
-Everything from `0x10` is hidden, also unknown types. An unknown type below that is shown as "Made by a newer version of EncryptDMs". Extra or missing bytes, unknown flags, a password check that isn't zeros without its flag, and wrong MACs make a message invalid, and **an invalid message changes nothing**. The one exception is a GROUP_KEY whose copies can't be opened, see there.
+Everything from `0x10` is hidden, also unknown types, and is always posted as base64. If it comes with an invisible text instead, it still counts, but it is shown: people without the plugin see the text in front of it, so the user has to see it too. An unknown type below that is shown as "Made by a newer version of EncryptDMs". Extra or missing bytes, unknown flags, a password check that isn't zeros without its flag, and wrong MACs make a message invalid, and **an invalid message changes nothing**. The one exception is a GROUP_KEY whose copies can't be opened, see there.
 
 Anything that doesn't start with `PrivDMv2` is the password format of version 1, or not encrypted. Version 1 plugins see a version 2 message as base64 that they can't decrypt: Android 1.3.0 marks it "not decrypted", desktop shows the base64.
 
@@ -71,7 +71,7 @@ So that the chat isn't full of base64, a message can be hidden behind a text tha
 
 A byte below 16 is `U+FE00 + byte`, others are `U+E0100 + byte - 16`. The cover has 1 to 100 code points and no characters from `U+E0100` to `U+E01EF`.
 
-- The result has to have at most 2000 UTF-16 units. Most bytes need two, so about 950 bytes of text fit. Otherwise the message is posted as base64. INIT and REPLY always are, because of their size.
+- The result has to have at most 2000 UTF-16 units. Most bytes need two, so about 950 bytes of text fit. Otherwise the message is posted as base64. Only texts are posted like this.
 - To read one, search for the first place with the 6 selectors of the magic bytes. Everything from there to the end has to be selectors, otherwise it is a normal text. The cover can have selectors too, as in many emojis.
 - The cover isn't encrypted or protected. Once the message is decrypted, don't show it.
 - Hashes and everything else are about the bytes, so it makes no difference for the protocol how a message was posted. Receivers have to accept both.
@@ -211,6 +211,14 @@ Discord's order is the same for everybody, so both decide the same. A rule like 
 
 **Old keys.** A message that was sent **or edited** more than 10 minutes after its key was replaced is shown with "Old key", because somebody who stole that key could have written it. For a key that the user gave up after a warning, this goes for everything after that.
 
+**Never unencrypted by accident.** These matter as much as the encryption itself:
+- If the keys aren't loaded yet or can't be read, nothing is sent in DMs and groups.
+- Load what was missed before sending. If that fails, don't send, and try again later. Until it worked, the position in the chat must not move past what wasn't loaded, because a key change could be in there.
+- Posting a hidden message again after an error is up to the plugin: try it again with longer and longer pauses, and after each connection.
+- A text with an unknown key id shows that somebody uses encryption here, for example an own device that this one isn't linked with. From then on this chat counts as one that had a key. The same goes for a group after a valid GROUP_KEY, also without a copy.
+- Discord may send a failed message again as it was. It goes through all checks like a new one, and is encrypted again if the key isn't the current one anymore.
+- Only one process may use the saved state. If there are several windows, the others have to stop first.
+
 **Something is missing.**
 
 | What | What happens |
@@ -264,6 +272,9 @@ The extension is `.vcenc`, the name is random. Version 1 plugins show that they 
 | 28 + n | `SEAL(KDF(HISTORY, "file", u64 sender), PLAIN, the 20 bytes before \|\| u64 channel \|\| u64 sender)` |
 
 `PLAIN` = `u48 time || u16 length of META || META || file`. `META` is JSON as in version 1: `filename`, `mimeType`, and for voice messages `waveform` and `durationSecs`.
+
+- Others can write anything into `META`. Check the types, and only show images (not SVG), videos and audio. Everything else is `application/octet-stream`.
+- Files get the same labels as texts: "Old key", and the time if it is more than 10 minutes off.
 
 Version 1 (`"VCENC" 01 00 00`) stays as it was.
 

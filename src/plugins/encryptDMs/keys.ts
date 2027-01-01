@@ -48,10 +48,9 @@ function createKeyedStore<T>(storeKey: string): KeyedStore<T> {
         cache = v ?? {};
         loaded = true;
         notify();
-    }).catch(e => {
-        loaded = true;
-        console.error(`[EncryptDMs] Failed to load ${storeKey} from DataStore:`, e);
     });
+    // Nothing is sent then, because it could need one of these keys
+    ready.catch(e => console.error(`[EncryptDMs] Failed to load ${storeKey} from DataStore:`, e));
 
     return {
         ready,
@@ -77,7 +76,7 @@ function createKeyedStore<T>(storeKey: string): KeyedStore<T> {
                 let active = true;
                 const fn = () => { if (active) setTick(v => v + 1); };
                 subscribers.add(fn);
-                if (!loaded) ready.then(fn);
+                if (!loaded) ready.then(fn, () => { });
                 return () => {
                     active = false;
                     subscribers.delete(fn);
@@ -94,6 +93,9 @@ export const userKeys = createKeyedStore<string>("encryptDMs_userKeys_v1");
 export const channelKeys = createKeyedStore<string>("encryptDMs_channelKeys_v1");
 /** channelId -> true when sending with that channel's own key is toggled off. */
 export const disabledChannels = createKeyedStore<true>("encryptDMs_disabledChannels_v1");
+
+/** Rejects if they couldn't be loaded */
+export const keysReady = () => Promise.all([userKeys.ready, channelKeys.ready, disabledChannels.ready]);
 
 function getDmPartnerId(channel: Channel | undefined | null): string | undefined {
     const recipients = channel?.recipients ?? [];

@@ -28,6 +28,8 @@ export interface Place {
 }
 
 export const MAX_LENGTH = 2000;
+/** The longest text that fits in a message, in UTF-8 */
+export const MAX_TEXT_BYTES = 1446;
 
 export const toText = (bytes: Uint8Array) => {
     const text = toBase64(bytes);
@@ -47,10 +49,13 @@ export function parse(content: string): { type: number; bytes: Uint8Array; } | u
     }
 }
 
-/** Everything that isn't a text is hidden in the chat, also types that don't exist yet */
-export const isHidden = (text: string) => {
-    const message = parse(text);
-    return message !== undefined && message.type >= 0x10;
+/**
+ * Everything that isn't a text is hidden in the chat, also types that don't exist yet.
+ * Except with a cover, because others would see that text without the plugin and the user wouldn't
+ */
+export const isHidden = (content: string) => {
+    const message = parse(content);
+    return message !== undefined && message.type >= 0x10 && reveal(content) === content;
 };
 
 export const header = (type: number) => concat(MAGIC, uint(type, 1));

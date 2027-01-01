@@ -347,6 +347,115 @@ test("nothing is posted before it is saved", async () => {
 });
 
 /** People write, go offline, restart and delete messages in DMs and a group. In the end everybody can read what the others write */
+test("a failed load is tried again, so a changed key isn't missed", async () => {
+    const discord = createDiscord();
+    let isBroken = false;
+    const alice = discord.addDevice(ALICE);
+    const bob = discord.addDevice(BOB, {
+        fetch: async (channelId, after, limit) => {
+            if (isBroken) throw new Error("Failed to load");
+            const log = discord.channels[channelId].log.filter(({ id }) => !after || BigInt(id) > BigInt(after));
+            return (after ? log.slice(0, limit) : log.slice(-limit)).reverse();
+        }
+    });
+    const dm = discord.getDm(ALICE, BOB);
+    await discord.connect(alice, bob);
+    alice.isOnline = false;
+    const other = discord.addDevice(ALICE);
+    isBroken = true;
+    await other.engine.start(dm);
+    await discord.pass(10_000);
+    assert.equal(await discord.say(bob, dm, "hi").catch(() => "failed"), "failed");
+    isBroken = false;
+    for (let i = 0; i < 5; i++) {
+        discord.send(dm, ALICE, "plain");
+        await discord.pass(60_000);
+    }
+    assert(bob.engine.getRecord(dm)!.dm!.offer);
+    assert.equal(await discord.say(bob, dm, "hi"), "blocked");
+});
+
+test("a failed post is tried again", async () => {
+    const discord = createDiscord();
+    const [alice, bob] = [discord.addDevice(ALICE), discord.addDevice(BOB)];
+    const dm = discord.getDm(ALICE, BOB);
+    alice.isOnline = false;
+    await alice.engine.start(dm);
+    await discord.pass(5000);
+    assert.equal(discord.channels[dm].log.length, 0);
+    alice.isOnline = true;
+    await discord.pass(600_000);
+    assert(getKeyId(alice, dm));
+    assert.equal(getKeyId(alice, dm), getKeyId(bob, dm));
+    assert.equal(alice.events.filter(event => event === "failed").length, 1);
+});
+
+test("a device without the key never sends unencrypted", async () => {
+    const discord = createDiscord();
+    const [alice, bob, carol] = [ALICE, BOB, CAROL].map(id => discord.addDevice(id));
+    const dm = discord.getDm(ALICE, BOB);
+    await discord.connect(alice, bob);
+    const starting = alice.engine.start(GROUP);
+    await discord.pass();
+    await starting;
+    const other = discord.addDevice(ALICE);
+
+    for (const [device, channelId] of [[other, dm], [carol, GROUP]] as const) {
+        const message = await discord.say(bob, channelId, "secret");
+        assert(typeof message === "object");
+        device.engine.onShown(channelId, [message]);
+        assert(device.engine.isSecure(channelId));
+        assert(!["plain", "object"].includes(await discord.say(device, channelId, "hi").then(sent => typeof sent === "object" ? "object" : sent)));
+        // It is remembered
+        await device.restart();
+        assert(device.engine.isSecure(channelId));
+    }
+});
+
+test("a linked device that missed the start finds the key", async () => {
+    const discord = createDiscord();
+    const [pc, phone, bob] = [ALICE, ALICE, BOB].map(id => discord.addDevice(id));
+    const dm = discord.getDm(ALICE, BOB);
+    await pc.engine.prepareLink();
+    let result: ReturnType<typeof addQrCode> | undefined;
+    for (const code of createQrCodes(writeTransfer(pc.engine.getTransfer([])))) result = addQrCode(result?.progress, code);
+    await phone.engine.importTransfer(readQrTransfer(result!.transfer!, ALICE, discord.getNow()));
+
+    phone.isOnline = false;
+    await discord.connect(pc, bob);
+    for (let i = 0; i < 250; i++) await discord.say(i % 2 ? pc : bob, dm, `${i}`);
+    phone.isOnline = true;
+    const message = await discord.say(bob, dm, "now");
+    assert(typeof message === "object");
+    phone.engine.onShown(dm, [message]);
+    await discord.pass();
+    assert.equal(getKeyId(phone, dm), getKeyId(pc, dm));
+    assert.equal(discord.see(phone, dm, message), "now");
+    assert.equal(discord.see(bob, dm, await discord.say(phone, dm, "hi")), "hi");
+});
+
+test("nothing is sent if a secure chat isn't loaded", async () => {
+    const discord = createDiscord();
+    const [alice, bob] = [discord.addDevice(ALICE), discord.addDevice(BOB)];
+    const dm = discord.getDm(ALICE, BOB);
+    await discord.connect(alice, bob);
+    delete discord.channels[dm];
+    await assert.rejects(alice.engine.prepareSend(dm));
+});
+
+test("a stopped engine doesn't save", async () => {
+    const discord = createDiscord();
+    const [alice, bob] = [discord.addDevice(ALICE), discord.addDevice(BOB)];
+    const dm = discord.getDm(ALICE, BOB);
+    await discord.connect(alice, bob);
+    const before = structuredClone(alice.disk);
+    const preparing = alice.engine.prepareSend(dm);
+    alice.engine.stop();
+    await assert.rejects(preparing);
+    await discord.pass();
+    assert.deepEqual(alice.disk, before);
+});
+
 const runRandom = async (seed: number) => {
     const random = createRandom(`run ${seed}`);
     const next = (max: number) => (random(2)[0] * 256 + random(2)[1]) % max;
