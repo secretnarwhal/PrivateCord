@@ -43,17 +43,21 @@ function bundle(directory) {
 }
 
 function dex(directory) {
-    execFileSync(join(root, "gradlew"), ["-q", `:plugins:${directory}:bundleLibRuntimeToJarRelease`], { cwd: root, stdio: "inherit" });
+    execFileSync(join(root, "gradlew"), ["-q", `:plugins:${directory}:bundleLibRuntimeToJarRelease`, `:plugins:${directory}:copyLibraries`], { cwd: root, stdio: "inherit" });
 
     const sdk = process.env.ANDROID_HOME;
     const newest = folder => readdirSync(join(sdk, folder)).sort().at(-1);
+    const build = join(root, "plugins", directory, "build");
+    const libraries = join(build, "libraries");
     const out = mkdtempSync(join(tmpdir(), "privatecord-"));
     execFileSync(join(sdk, "build-tools", newest("build-tools"), "d8"), [
         "--release",
         "--min-api", "24",
         "--lib", join(sdk, "platforms", newest("platforms"), "android.jar"),
         "--output", out,
-        join(root, "plugins", directory, "build/intermediates/runtime_library_classes_jar/release/bundleLibRuntimeToJarRelease/classes.jar")
+        join(build, "intermediates/runtime_library_classes_jar/release/bundleLibRuntimeToJarRelease/classes.jar"),
+        // Doesn't exist without libraries
+        ...existsSync(libraries) ? readdirSync(libraries).map(file => join(libraries, file)) : []
     ], { stdio: "inherit" });
 
     const classes = readFileSync(join(out, "classes.dex"));
