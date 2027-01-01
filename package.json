@@ -44,7 +44,8 @@
         "@vap/shiki": "catalog:",
         "@vencord/monaco-editor": "catalog:",
         "fflate": "catalog:",
-        "gifenc": "catalog:"
+        "gifenc": "catalog:",
+        "qrcode-generator": "catalog:"
     },
     "devDependencies": {
         "@stylistic/eslint-plugin": "catalog:",

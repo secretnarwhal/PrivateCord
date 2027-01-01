@@ -25,9 +25,11 @@ import * as DataStore from "@api/DataStore";
 import { Channel, Message } from "@vencord/discord-types";
 import { ChannelStore, useEffect, UserStore, useState } from "@webpack/common";
 
+import { isSecureChat } from "./secureChats";
 import { settings } from "./settings";
 
 export interface KeyedStore<T> {
+    ready: Promise<void>;
     get(id: string): T | undefined;
     getAll(): Record<string, T>;
     set(id: string, value: T): Promise<void>;
@@ -52,6 +54,7 @@ function createKeyedStore<T>(storeKey: string): KeyedStore<T> {
     });
 
     return {
+        ready,
         get: id => cache[id],
         getAll: () => cache,
         async set(id, value) {
@@ -111,17 +114,14 @@ export function resolveSendKey(channel: Channel | undefined | null): { key: stri
     return { key: settings.store.aesSecret, source: "shared" };
 }
 
-/** The key used to decrypt a message: channel key > author's (or, for own DM messages, partner's) key > shared secret. */
-export function resolveReceiveKey(message: Message, channel: Channel | undefined | null): { key: string; source: KeySource; } {
-    const channelKey = channelKeys.get(message.channel_id);
-    if (channelKey) return { key: channelKey, source: "channel" };
-
-    const authorId = message.author?.id;
-    const keyOwner = authorId === UserStore.getCurrentUser()?.id ? getDmPartnerId(channel) : authorId;
-    const userKey = keyOwner && userKeys.get(keyOwner);
-    if (userKey) return { key: userKey, source: "user" };
-
-    return { key: settings.store.aesSecret, source: "shared" };
+/** The keys to try on a message, in this order. In 1:1 DMs: channel key > partner's key > shared secret. Everywhere else: channel key > shared secret > author's key. */
+export function getReceiveKeys(message: Message, channel: Channel | undefined | null): { key: string; source: KeySource; }[] {
+    const partnerId = getDmPartnerId(channel);
+    const channelKey = { key: channelKeys.get(message.channel_id) ?? "", source: "channel" as const };
+    const userKey = { key: userKeys.get(partnerId ?? message.author?.id) ?? "", source: "user" as const };
+    const sharedKey = { key: settings.store.aesSecret, source: "shared" as const };
+    const keys = partnerId ? [channelKey, userKey, sharedKey] : [channelKey, sharedKey, userKey];
+    return keys.filter(({ key }) => key);
 }
 
 /** Whether this channel has its own key (a channel key, or the DM partner's per-user key) that can be toggled. */
@@ -136,7 +136,7 @@ export function hasOwnKey(channel: Channel | undefined | null): boolean {
  */
 export function isChannelEncrypted(channel: Channel | undefined | null): boolean {
     if (!channel) return false;
-    return hasOwnKey(channel)
+    return hasOwnKey(channel) || isSecureChat(channel.id)
         ? !disabledChannels.get(channel.id)
         : settings.store.autoEncodeOutgoing;
 }

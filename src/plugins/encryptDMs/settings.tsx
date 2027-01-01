@@ -21,6 +21,7 @@ import { Button } from "@components/Button";
 import { OptionType } from "@utils/types";
 
 import { openEncryptDMsModal } from "./EncryptDMsModal";
+import { DEFAULT_COVER, MAX_COVER } from "./protocol/carrier";
 
 export const settings = definePluginSettings({
     autoDecodeReceived: {
@@ -43,6 +44,12 @@ export const settings = definePluginSettings({
         description: "Shared AES-256-GCM secret key — both users must use the same value. Stored in your Vencord settings (synced to cloud if you have settings sync enabled).",
         default: "",
         hidden: true,
+    },
+    coverText: {
+        type: OptionType.STRING,
+        description: "What people without the plugin see instead of your message in secure chats. It can be any text or emoji",
+        default: DEFAULT_COVER,
+        isValid: (value: string) => Array.from(value.trim()).length <= MAX_COVER || `At most ${MAX_COVER} characters`,
     },
     linkPreviews: {
         type: OptionType.BOOLEAN,

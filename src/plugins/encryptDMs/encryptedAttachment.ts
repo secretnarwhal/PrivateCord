@@ -16,6 +16,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { concat, uint } from "./protocol/bytes";
+import { FILE_HEADER_BYTES, startFile } from "./protocol/messages";
 import { aesDecryptBytes, aesEncryptBytes } from "./utils";
 
 // 8-byte magic: "VCENC" + version(1) + reserved(0,0). Present in cleartext so
@@ -92,6 +94,32 @@ export async function encryptFile(file: File, secret: string): Promise<File> {
 
     const encryptedName = `${randomFileBase()}${ENCRYPTED_FILE_EXTENSION}`;
     return new File([out], encryptedName, { type: MIME_FALLBACK });
+}
+
+type FileKey = ReturnType<typeof startFile>;
+const NONCE_BYTES = 12;
+const TIME_BYTES = 6;
+
+const importFileKey = ({ key }: FileKey, use: "encrypt" | "decrypt") => crypto.subtle.importKey("raw", key as BufferSource, "AES-GCM", false, [use]);
+
+/** For chats with a key of their own. The format is in PROTOCOL.md */
+export async function encryptChatFile(file: File, fileKey: FileKey): Promise<File> {
+    const plain = concat(
+        uint(Date.now(), TIME_BYTES),
+        packMeta({ filename: file.name, mimeType: file.type || MIME_FALLBACK }),
+        new Uint8Array(await file.arrayBuffer())
+    );
+    const iv = crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
+    const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: fileKey.aad as BufferSource }, await importFileKey(fileKey, "encrypt"), plain as BufferSource);
+    return new File([fileKey.head as BlobPart, iv, sealed], `${randomFileBase()}${ENCRYPTED_FILE_EXTENSION}`, { type: MIME_FALLBACK });
+}
+
+export async function decryptChatFile(bytes: Uint8Array, fileKey: FileKey): Promise<DecryptedAttachment> {
+    const iv = bytes.slice(FILE_HEADER_BYTES, FILE_HEADER_BYTES + NONCE_BYTES);
+    const sealed = bytes.subarray(FILE_HEADER_BYTES + NONCE_BYTES);
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: fileKey.aad as BufferSource }, await importFileKey(fileKey, "decrypt"), sealed as BufferSource);
+    const { meta, payload } = unpackMeta(new Uint8Array(plain).subarray(TIME_BYTES));
+    return { bytes: payload, filename: meta.filename, mimeType: meta.mimeType };
 }
 
 export interface DecryptedAttachment {

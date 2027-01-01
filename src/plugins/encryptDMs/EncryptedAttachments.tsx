@@ -17,10 +17,11 @@
 */
 
 import { PluginNative } from "@utils/types";
-import { MessageAttachment } from "@vencord/discord-types";
+import { Message } from "@vencord/discord-types";
 import { useEffect, useMemo, useState } from "@webpack/common";
 
-import { decryptAttachmentBytes, ENCRYPTED_FILE_EXTENSION, isEncryptedAttachmentName } from "./encryptedAttachment";
+import { decryptAttachmentBytes, decryptChatFile, ENCRYPTED_FILE_EXTENSION, hasMagic, isEncryptedAttachmentName } from "./encryptedAttachment";
+import { openChatFile, useEngine } from "./secureChats";
 import { cl } from "./utils";
 
 const Native = VencordNative.pluginHelpers.EncryptDMs as PluginNative<typeof import("./native")> | undefined;
@@ -65,17 +66,28 @@ async function fetchAttachmentBytes(url: string): Promise<Uint8Array> {
     }
 }
 
-export function EncryptedAttachments({
-    messageId,
-    attachments,
-    secret,
-    enabled,
-}: {
-    messageId: string;
-    attachments: MessageAttachment[] | undefined;
-    secret: string;
-    enabled: boolean;
-}) {
+class AttachmentError extends Error { }
+
+async function decryptFile(message: Message, bytes: Uint8Array, keys: { key: string; }[]) {
+    if (hasMagic(bytes)) {
+        if (!keys.length) throw new AttachmentError("There is no password for this attachment.");
+        for (const { key } of keys) {
+            try {
+                return await decryptAttachmentBytes(bytes, key);
+            } catch { /* another key may fit */ }
+        }
+        throw new AttachmentError("Wrong key — couldn't decrypt this attachment.");
+    }
+    const fileKey = openChatFile(message, bytes);
+    if (!fileKey) throw new AttachmentError("Made by a newer version of EncryptDMs.");
+    if (fileKey === "missing") throw new AttachmentError("This device doesn't have the key of this attachment.");
+    return decryptChatFile(bytes, fileKey);
+}
+
+export function EncryptedAttachments({ message, keys, enabled }: { message: Message; keys: { key: string; }[]; enabled: boolean; }) {
+    const { id: messageId, attachments } = message;
+    const record = useEngine()?.getRecord(message.channel_id);
+    const keysId = JSON.stringify([keys.map(({ key }) => key), record?.dm?.session?.keyId, record?.group?.keys.length]);
     const encrypted = useMemo(
         () => (attachments ?? []).filter(a => isEncryptedAttachmentName(a.filename)),
         [attachments]
@@ -92,7 +104,7 @@ export function EncryptedAttachments({
     const urlsKey = encrypted.map(a => a.url).join("|");
 
     useEffect(() => {
-        if (!active || !secret || encrypted.length === 0) {
+        if (!active || encrypted.length === 0) {
             setItems([]);
             return;
         }
@@ -105,7 +117,7 @@ export function EncryptedAttachments({
             for (const att of encrypted) {
                 try {
                     const bytes = await fetchAttachmentBytes(att.url);
-                    const dec = await decryptAttachmentBytes(bytes, secret);
+                    const dec = await decryptFile(message, bytes, keys);
                     const blob = new Blob([dec.bytes as BlobPart], { type: dec.mimeType });
                     const objectUrl = URL.createObjectURL(blob);
                     createdUrls.push(objectUrl);
@@ -116,12 +128,9 @@ export function EncryptedAttachments({
                         objectUrl,
                     });
                 } catch (err) {
-                    const isWrongKey = err instanceof Error && err.name === "OperationError";
                     out.push({
                         id: att.id,
-                        error: isWrongKey
-                            ? "Wrong key — couldn't decrypt this attachment."
-                            : "Failed to decrypt attachment.",
+                        error: err instanceof AttachmentError ? err.message : "Failed to decrypt attachment.",
                     });
                 }
             }
@@ -136,7 +145,7 @@ export function EncryptedAttachments({
             cancelled = true;
             createdUrls.forEach(URL.revokeObjectURL);
         };
-    }, [urlsKey, secret, active]);
+    }, [urlsKey, keysId, active]);
 
     // Once at least one attachment decrypted, hide Discord's own cards for the
     // opaque .vcenc files — same best-effort DOM approach the accessory uses for
@@ -158,7 +167,7 @@ export function EncryptedAttachments({
         return () => hidden.forEach(el => { el.style.display = ""; });
     }, [decryptedSome, messageId, urlsKey]);
 
-    if (encrypted.length === 0 || !secret) return null;
+    if (encrypted.length === 0) return null;
 
     if (!active)
         return (

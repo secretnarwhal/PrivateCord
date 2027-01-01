@@ -352,3 +352,46 @@
     max-height: 300px;
     border-radius: 4px;
 }
+
+.vc-encryptdms-needs-answer {
+    color: var(--status-danger);
+}
+
+.vc-encryptdms-encrypted {
+    color: var(--text-default);
+}
+
+.vc-encryptdms-verified {
+    color: var(--status-positive);
+}
+
+.vc-encryptdms-warning {
+    margin-block: 8px;
+    padding: 16px;
+}
+
+.vc-encryptdms-code {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    justify-content: space-around;
+    padding: 12px;
+    border-radius: 8px;
+    background: var(--background-base-lowest);
+    color: var(--text-default);
+    font-family: var(--font-code);
+    font-size: 18px;
+    line-height: 1.6;
+    user-select: text;
+}
+
+.vc-encryptdms-qr {
+    display: block;
+    width: min(100%, 420px);
+    margin: 0 auto;
+    image-rendering: pixelated;
+}
+
+.vc-encryptdms-qr-text {
+    margin-top: 12px;
+    text-align: center;
+}

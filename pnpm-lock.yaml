@@ -254,6 +254,9 @@ catalogs:
     puppeteer-core:
       specifier: ^25.16.0
       version: 25.16.0
+    qrcode-generator:
+      specifier: 2.0.4
+      version: 2.0.4
     standalone-electron-types:
       specifier: ^41.2.1
       version: 41.2.1
@@ -316,6 +319,9 @@ importers:
       gifenc:
         specifier: 'catalog:'
         version: https://codeload.github.com/mattdesl/gifenc/tar.gz/64842fca317b112a8590f8fef2bf3825da8f6fe3
+      qrcode-generator:
+        specifier: 'catalog:'
+        version: 2.0.4
     devDependencies:
       '@stylistic/eslint-plugin':
         specifier: 'catalog:'
@@ -1586,6 +1592,9 @@ packages:
 
       (For a CapTP with native promises, see @endo/eventual-send and @endo/captp)
 
+  qrcode-generator@2.0.4:
+    resolution: {integrity: sha512-mZSiP6RnbHl4xL2Ap5HfkjLnmxfKcPWpWe/c+5XxCuetEenqmNFf1FH/ftXPCtFG5/TDobjsjz6sSNL0Sr8Z9g==}
+
   regex-not@1.0.2:
     resolution: {integrity: sha512-J6SDjUgDxQj5NusnOtdFxDwN/+HWykR8GELwctJ7mdqhcyy1xEc4SRFHUXvxTp661YaVKAjfRLZ9cCqS6tn32A==}
     engines: {node: '>=0.10.0'}
@@ -2761,6 +2770,8 @@ snapshots:
       - yauzl
 
   q@1.5.1: {}
+
+  qrcode-generator@2.0.4: {}
 
   regex-not@1.0.2:
     dependencies:

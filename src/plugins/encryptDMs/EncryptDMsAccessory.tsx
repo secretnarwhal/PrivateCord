@@ -19,15 +19,17 @@
 import { classes } from "@utils/misc";
 import { Message } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
-import { ChannelStore, Parser, useEffect, useRef, useState } from "@webpack/common";
+import { ChannelStore, MessageStore, Parser, useEffect, useMemo, useRef, useState } from "@webpack/common";
 
 import { EncryptDMsIcon } from "./EncryptDMsIcon";
 import { isEncryptedAttachmentName } from "./encryptedAttachment";
 import { EncryptedAttachments } from "./EncryptedAttachments";
-import { channelKeys, resolveReceiveKey, userKeys } from "./keys";
+import { channelKeys, getReceiveKeys, userKeys } from "./keys";
 import { LinkPreviews } from "./LinkPreview";
+import { ReadResult } from "./protocol/engine";
+import { isSecureChat, readMessage, useEngine } from "./secureChats";
 import { settings } from "./settings";
-import { cl, ConversionResult, decryptMessage } from "./utils";
+import { AES_LABEL, cl, ConversionResult, decryptWithKeys } from "./utils";
 
 // Discord's real message-content markup classes — applying them to our decrypted
 // text makes bold/italic/code/spoilers/headers/custom-emoji render exactly like a
@@ -95,25 +97,58 @@ function findMessageContentElAsync(messageId: string, signal: AbortSignal): Prom
 
 const hideRefcounts = new WeakMap<HTMLElement, number>();
 
+const PROBLEMS: Record<Exclude<ReadResult["kind"], "text">, string> = {
+    missing: "This device doesn't have the key of this message",
+    invalid: "This message couldn't be decrypted. It may have been changed or moved from another chat",
+    newer: "Made by a newer version of EncryptDMs",
+    hidden: "Part of a key exchange"
+};
+
+/** What is shown under a message of a secure chat */
+function getLabel(result: ReadResult & { kind: "text"; }) {
+    return [
+        `Encrypted with key ${result.epoch}`,
+        result.isOutdated && "Old key: somebody who stole it could have written this",
+        result.isWrongTime && `Written on ${new Date(result.time).toLocaleString()}`,
+        result.isCopy && "Copy of an earlier message"
+    ].filter(Boolean).join(" · ");
+}
+
+const readReference = ({ messageReference }: Message): ConversionResult | undefined => {
+    const message = messageReference && MessageStore.getMessage(messageReference.channel_id, messageReference.message_id!);
+    const result = message && readMessage(message);
+    return result?.kind === "text" ? { text: result.text, encoding: AES_LABEL } : undefined;
+};
+
 export function EncryptDMsAccessory({ message }: { message: Message; }) {
     const { autoDecodeReceived, linkPreviews } = settings.use(["autoDecodeReceived", "aesSecret", "linkPreviews"]);
     userKeys.use();
     channelKeys.use();
     const channel = ChannelStore.getChannel(message.channel_id);
 
-    const { key: effectiveKey, source } = resolveReceiveKey(message, channel);
+    const keys = getReceiveKeys(message, channel);
     // A channel or per-user key forces auto-decrypt regardless of the autoDecodeReceived toggle.
-    const hasOwnKey = source !== "shared";
+    const autoKeys = keys.filter(({ source }) => autoDecodeReceived || source !== "shared");
+    const keysId = JSON.stringify(autoKeys);
 
-    const [result, setResult] = useState<ConversionResult | undefined>();
+    const engine = useEngine();
+    const record = engine?.getRecord(message.channel_id);
+    const secure = useMemo(() => readMessage(message), [engine, record?.dm?.session, record?.dm?.history, record?.dm?.replies, record?.group?.keys, message.id, message.content, message.editedTimestamp]);
+
+    const [decoded, setResult] = useState<ConversionResult | undefined>();
+    const result = useMemo(() => secure?.kind === "text" ? { text: secure.text, encoding: getLabel(secure) } : secure ? undefined : decoded, [secure, decoded]);
     const [showOriginal, setShowOriginal] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
 
     const referencedMessageId = message.messageReference?.message_id;
 
     const [referenceResult, setReferenceResult] = useState<ConversionResult | undefined>(
-        () => referencedMessageId ? DecodedMessages.get(referencedMessageId) : undefined
+        () => referencedMessageId ? DecodedMessages.get(referencedMessageId) ?? readReference(message) : undefined
     );
+
+    useEffect(() => {
+        if (secure && result) notifyDecode(message.id, result);
+    }, [secure, result, message.id]);
 
     useEffect(() => {
         if (!referencedMessageId) return;
@@ -134,12 +169,12 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
         set.add(setResult);
         ConversionSetters.set(message.id, set);
 
-        if ((autoDecodeReceived || hasOwnKey) && message.content) {
-            decryptMessage(message.content, effectiveKey)
-                .then(decoded => {
-                    if (decoded) {
-                        setResult(decoded);
-                        notifyDecode(message.id, decoded);
+        if (autoKeys.length && message.content && !secure) {
+            decryptWithKeys(message.content, autoKeys)
+                .then(found => {
+                    if (found) {
+                        setResult(found);
+                        notifyDecode(message.id, found);
                     }
                 })
                 .catch(() => { /* silent — auto-decrypt is best-effort */ });
@@ -149,7 +184,7 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
             set.delete(setResult);
             if (!set.size) ConversionSetters.delete(message.id);
         };
-    }, [message.id, message.content, autoDecodeReceived, hasOwnKey, effectiveKey]);
+    }, [message.id, message.content, keysId, secure]);
 
     // Hide the original encrypted message content when decrypted; show when toggled
     useEffect(() => {
@@ -223,12 +258,15 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
 
     const hasEncryptedAttachments = (message.attachments ?? []).some(a => isEncryptedAttachmentName(a.filename));
 
-    if (!result && !hasEncryptedAttachments) return null;
+    const problem = secure && secure.kind !== "text" ? PROBLEMS[secure.kind] : undefined;
+
+    if (!result && !hasEncryptedAttachments && !problem) return null;
 
     return (
         <div ref={containerRef} className={cl("accessory")}>
             <EncryptDMsIcon width={16} height={16} className={cl("accessory-icon")} />
             <div className={cl("content")}>
+                {problem && <div className={cl("attachment-error")}>{problem}</div>}
                 {result && (
                     <div className={classes(MarkupClasses.markup, MessageContentClasses.messageContent, cl("decoded-text"))}>
                         {Parser.parse(result.text, true, {
@@ -243,25 +281,26 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
                 )}
                 {result && (
                     <span className={cl("meta")}>
-                        <span className={cl("encoding-label")}>{result.encoding}</span>
-                        {" — "}
-                        <button type="button" className={cl("toggle-original")} onClick={() => setShowOriginal(v => !v)}>
-                            {showOriginal ? "Hide original" : "Show original"}
-                        </button>
-                        {" — "}
-                        <button type="button" className={cl("dismiss")} onClick={() => { setResult(undefined); setShowOriginal(false); }}>
-                            Dismiss
-                        </button>
+                        <span className={cl("encoding-label")}>{result.encoding}{!secure && isSecureChat(message.channel_id) && " · Password only"}</span>
+                        {!secure && " — "}
+                        {!secure && <>
+                            <button type="button" className={cl("toggle-original")} onClick={() => setShowOriginal(v => !v)}>
+                                {showOriginal ? "Hide original" : "Show original"}
+                            </button>
+                            {" — "}
+                            <button type="button" className={cl("dismiss")} onClick={() => { setResult(undefined); setShowOriginal(false); }}>
+                                Dismiss
+                            </button>
+                        </>}
                     </span>
                 )}
                 {hasEncryptedAttachments && (
                     <EncryptedAttachments
-                        messageId={message.id}
-                        attachments={message.attachments}
-                        secret={effectiveKey}
+                        message={message}
+                        keys={keys}
                         // A manual text decrypt (result set) is also a clear signal the
                         // user wants this message's attachments decrypted.
-                        enabled={autoDecodeReceived || hasOwnKey || !!result}
+                        enabled={autoKeys.length > 0 || !!result || isSecureChat(message.channel_id)}
                     />
                 )}
                 {result && linkPreviews && <LinkPreviews text={result.text} />}

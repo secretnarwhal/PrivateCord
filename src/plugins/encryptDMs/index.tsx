@@ -23,15 +23,19 @@ import { MessageObject, SendMessageProps } from "@api/MessageEvents";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import { Channel, CloudUpload, Message, User } from "@vencord/discord-types";
-import { ChannelStore, DraftType, Menu, showToast, UploadAttachmentStore } from "@webpack/common";
+import { ChannelStore, DraftType, FluxDispatcher, Menu, MessageActions, MessageStore, showToast, UploadAttachmentStore } from "@webpack/common";
 
 import { EncryptDMsAccessory, handleDecode } from "./EncryptDMsAccessory";
 import { EncryptDMsChatBarIcon, EncryptDMsIcon, scheduleAutoEncodeTooltipHide, setAutoEncodeTooltip } from "./EncryptDMsIcon";
-import { encryptFile } from "./encryptedAttachment";
+import { encryptChatFile, encryptFile } from "./encryptedAttachment";
 import { openChannelKeyModal, openUserKeyModal } from "./KeyModal";
-import { channelKeys, hasOwnKey, isChannelEncrypted, resolveReceiveKey, resolveSendKey, toggleChannelEncryption } from "./keys";
+import { channelKeys, getReceiveKeys, hasOwnKey, isChannelEncrypted, resolveSendKey, toggleChannelEncryption } from "./keys";
+import { SendKey } from "./protocol/engine";
+import { parse } from "./protocol/messages";
+import { openSecureChatModal } from "./SecureChat";
+import { connect, encryptForChat, getEngine, interceptEvent, isSecureChat, mayBeSecure, prepareSend, startSecureChats, stopSecureChats } from "./secureChats";
 import { settings } from "./settings";
-import { decryptMessage, encrypt } from "./utils";
+import { decrypt, decryptWithKeys, encrypt } from "./utils";
 
 function getMessageContent(message: Message): string {
     // When the auto_moderation_message branch fires, the content is what AutoMod
@@ -45,8 +49,7 @@ function getMessageContent(message: Message): string {
 
 async function triggerManualDecode(message: Message) {
     const content = getMessageContent(message);
-    const { key } = resolveReceiveKey(message, ChannelStore.getChannel(message.channel_id));
-    const result = await decryptMessage(content, key);
+    const result = await decryptWithKeys(content, getReceiveKeys(message, ChannelStore.getChannel(message.channel_id)));
     if (result) {
         handleDecode(message.id, result);
     } else {
@@ -56,7 +59,8 @@ async function triggerManualDecode(message: Message) {
 
 const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { message: Message; }) => {
     const content = getMessageContent(message);
-    if (!content) return;
+    // Messages of secure chats are always decrypted
+    if (!content || parse(content)) return;
 
     const group = findGroupChildrenByChildId("copy-text", children);
     if (!group) return;
@@ -71,14 +75,27 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
     ));
 };
 
+function renderSecureChatItem(channel: Channel | undefined) {
+    if (!channel?.isDM() && !channel?.isGroupDM()) return null;
+    return (
+        <Menu.MenuItem
+            key="vc-encryptdms-secure-chat"
+            id="vc-encryptdms-secure-chat"
+            label="Secure Chat"
+            icon={EncryptDMsIcon}
+            action={() => openSecureChatModal(channel.id)}
+        />
+    );
+}
+
 // Only channels with their own key get a toggle; the rest follow the global chat bar button.
 function renderChannelToggle(channel: Channel | undefined) {
-    if (!channel || !hasOwnKey(channel)) return null;
+    if (!channel || !hasOwnKey(channel) && !isSecureChat(channel.id)) return null;
     return (
         <Menu.MenuCheckboxItem
             key="vc-encryptdms-toggle-channel"
             id="vc-encryptdms-toggle-channel"
-            label="Encrypt With Secret Key"
+            label={isSecureChat(channel.id) ? "Encrypt Messages" : "Encrypt With Secret Key"}
             checked={isChannelEncrypted(channel)}
             action={() => toggleChannelEncryption(channel.id)}
         />
@@ -89,7 +106,9 @@ const userContextPatch: NavContextMenuPatchCallback = (children, { user }: { use
     if (!user) return;
 
     const dmChannelId = ChannelStore.getDMFromUserId(user.id);
+    const dm = dmChannelId ? ChannelStore.getChannel(dmChannelId) : undefined;
     const items = [
+        renderSecureChatItem(dm),
         <Menu.MenuItem
             key="vc-encryptdms-set-user-key"
             id="vc-encryptdms-set-user-key"
@@ -97,7 +116,7 @@ const userContextPatch: NavContextMenuPatchCallback = (children, { user }: { use
             icon={EncryptDMsIcon}
             action={() => openUserKeyModal(user.id, user.username)}
         />,
-        renderChannelToggle(dmChannelId ? ChannelStore.getChannel(dmChannelId) : undefined),
+        renderChannelToggle(dm),
     ];
 
     // In DM sidebar: insert before "Close DM" so the items are in the visible section.
@@ -121,6 +140,7 @@ const channelContextPatch: NavContextMenuPatchCallback = (children, { channel }:
 
     children.push(
         <Menu.MenuGroup>
+            {renderSecureChatItem(channel)}
             <Menu.MenuItem
                 id="vc-encryptdms-set-channel-key"
                 label={channelKeys.get(channel.id) ? "Edit AES Secret Key" : "Set AES Secret Key"}
@@ -143,28 +163,75 @@ type EncodeOutcome =
     | { kind: "refuse"; }
     | { kind: "warn-attachment-only"; };
 
-async function computeOutgoingEncoding(channelId: string, content: string): Promise<EncodeOutcome> {
-    const channel = ChannelStore.getChannel(channelId);
-    if (!isChannelEncrypted(channel)) return { kind: "skip" };
+const MAX_TEXT_BYTES = 1446;
 
-    // Encryption is on for this channel, so never fall back to sending plaintext.
-    const { key } = resolveSendKey(channel);
-    if (!key) {
-        showToast({
-            text: "Message not sent: auto-encrypt is on but no shared secret is set. Set one in EncryptDMs settings, set a key for this channel, or turn auto-encrypt off.",
-            variant: "critical"
-        });
-        return { kind: "refuse" };
+const refuse = (text: string): EncodeOutcome => {
+    showToast({ text: `Message not sent: ${text}`, variant: "critical" });
+    return { kind: "refuse" };
+};
+
+/** Explains why nothing can be sent. Returns undefined if the key can be used, or if this chat has none */
+function getProblem(channelId: string, key: SendKey) {
+    if (key === "blocked") {
+        openSecureChatModal(channelId);
+        return "this chat is waiting for a new key, or for you to decide about one.";
     }
+    if (key === "no-members") return "nobody in this group has a secure chat with you. Start one with somebody here, or turn encryption off for this group.";
+}
 
-    if (!content) return { kind: "warn-attachment-only" };
-
+const showEncodeTooltip = () => {
     setAutoEncodeTooltip(true);
     if (tooltipTimeout) clearTimeout(tooltipTimeout);
     const t = scheduleAutoEncodeTooltipHide(2000);
     if (t) tooltipTimeout = t;
+};
 
-    return { kind: "encoded", content: await encrypt(content, key) };
+const isEncryptedText = (content: string) => {
+    const message = parse(content);
+    return message !== undefined && message.type < 0x10;
+};
+
+interface EncodeOptions {
+    /** The message that is edited */
+    editedId?: string;
+}
+
+async function computeOutgoingEncoding(channelId: string, content: string, { editedId }: EncodeOptions = {}): Promise<EncodeOutcome> {
+    const channel = ChannelStore.getChannel(channelId);
+    // Everything that Discord sends ends up here, so it may be encrypted already. Failed messages can be sent again much later
+    const encrypted = isEncryptedText(content) ? getEngine()?.reopen(channelId, content, editedId) : undefined;
+    if (encrypted?.isCurrent) return { kind: "encoded", content };
+    if (encrypted) content = encrypted.text;
+
+    let key: SendKey;
+    try {
+        key = await prepareSend(channelId);
+    } catch (e) {
+        logger.error("Couldn't prepare the key", e);
+        return refuse("EncryptDMs couldn't get the key of this chat. Try again in a moment.");
+    }
+    // An edit of an encrypted message stays encrypted, also if encryption is off now
+    const edited = editedId ? MessageStore.getMessage(channelId, editedId)?.content : undefined;
+    const wasEncrypted = encrypted !== undefined || edited !== undefined && isEncryptedText(edited);
+    if (!isChannelEncrypted(channel) && !wasEncrypted) return { kind: "skip" };
+
+    const problem = getProblem(channelId, key);
+    if (problem) return refuse(problem);
+    if (typeof key === "object") {
+        if (!content) return { kind: "warn-attachment-only" };
+        if (new TextEncoder().encode(content).length > MAX_TEXT_BYTES) return refuse("it's too long to encrypt. Split it into shorter ones.");
+        showEncodeTooltip();
+        return { kind: "encoded", content: encryptForChat(channelId, content, key, editedId) };
+    }
+
+    // Encryption is on for this channel, so never fall back to sending plaintext.
+    const { key: password } = resolveSendKey(channel);
+    if (!password) return refuse("auto-encrypt is on but no shared secret is set. Set one in EncryptDMs settings, set a key for this channel, or turn auto-encrypt off.");
+    if (!content) return { kind: "warn-attachment-only" };
+    if (await decrypt(content, password) != null) return { kind: "encoded", content };
+
+    showEncodeTooltip();
+    return { kind: "encoded", content: await encrypt(content, password) };
 }
 
 // Files for commands go to a bot, which can't decrypt them
@@ -174,17 +241,26 @@ const encryptedUploads = new WeakSet<CloudUpload>();
 
 // Voice messages need their waveform and duration in cleartext, so encrypting them would just break them
 const shouldEncryptUpload = (upload: CloudUpload) =>
-    settings.store.encryptAttachments
-    && isChannelEncrypted(ChannelStore.getChannel(upload.channelId))
-    && upload.waveform == null
+    isChannelEncrypted(ChannelStore.getChannel(upload.channelId))
+    && (isSecureChat(upload.channelId) || settings.store.encryptAttachments && upload.waveform == null)
     && !commandUploads.has(upload)
     && !encryptedUploads.has(upload);
 
-async function encryptUpload(upload: CloudUpload) {
-    const { key } = resolveSendKey(ChannelStore.getChannel(upload.channelId));
-    if (!key) throw new Error("No shared secret is set");
+async function encryptUploadFile({ channelId, item: { file }, waveform }: CloudUpload) {
+    const key = await prepareSend(channelId);
+    if (typeof key === "object") {
+        if (waveform != null) throw new Error("Voice messages can't be encrypted on desktop");
+        return encryptChatFile(file, getEngine()!.startFile(channelId, key));
+    }
+    if (key) throw new Error(getProblem(channelId, key));
 
-    const encrypted = await encryptFile(upload.item.file, key);
+    const { key: password } = resolveSendKey(ChannelStore.getChannel(channelId));
+    if (!password) throw new Error("No shared secret is set");
+    return encryptFile(file, password);
+}
+
+async function encryptUpload(upload: CloudUpload) {
+    const encrypted = await encryptUploadFile(upload);
     // Spoiler status lives in the filename prefix, which must stay readable —
     // the original filename is sealed inside the ciphertext either way.
     const isSpoiler = upload.spoiler || upload.filename.startsWith("SPOILER_");
@@ -218,7 +294,7 @@ async function handleBeforeSend(channelId: string, message: MessageObject, props
     const encryptionIntent = outcome.kind === "encoded" || outcome.kind === "warn-attachment-only";
     if (!encryptionIntent || !props.hasAttachments) return;
 
-    if (settings.store.encryptAttachments) {
+    if (settings.store.encryptAttachments || isSecureChat(channelId)) {
         const uploads = UploadAttachmentStore.getUploads(channelId, props.type?.drafts?.type ?? DraftType.ChannelMessage);
         if (uploads.some(upload => shouldEncryptUpload(upload) && upload.status !== "NOT_STARTED")) {
             showToast({ text: "Message not sent: a file was attached before encryption was on, so Discord already has it. Attach it again to encrypt it.", variant: "critical" });
@@ -230,18 +306,42 @@ async function handleBeforeSend(channelId: string, message: MessageObject, props
     }
 }
 
-async function handleBeforeEdit(channelId: string, message: MessageObject) {
+async function handleBeforeEdit(channelId: string, messageId: string, message: MessageObject) {
     if (!message.content) return;
-    const outcome = await computeOutgoingEncoding(channelId, message.content);
+    const outcome = await computeOutgoingEncoding(channelId, message.content, { editedId: messageId });
     if (outcome.kind === "refuse") return { cancel: true };
     if (outcome.kind === "encoded") {
         message.content = outcome.content;
     }
 }
 
+let unpatchActions: (() => void) | undefined;
+let hasStickerWarning = false;
+
+/** GIFs, stickers, commands and other plugins don't go through the text box, but everything ends up in these functions */
+function patchActions() {
+    const { _sendMessage, editMessage } = MessageActions;
+
+    MessageActions._sendMessage = async function (channelId: string, message: MessageObject, options: any, ...rest: unknown[]) {
+        const outcome = await computeOutgoingEncoding(channelId, message.content);
+        if (outcome.kind === "refuse") throw new Error("EncryptDMs didn't send this message");
+        if (outcome.kind !== "skip" && (options?.stickerIds?.length || options?.poll) && !hasStickerWarning) {
+            hasStickerWarning = true;
+            showToast({ text: "Stickers and polls can't be encrypted. Discord can see them." });
+        }
+        return _sendMessage.call(this, channelId, outcome.kind === "encoded" ? { ...message, content: outcome.content } : message, options, ...rest);
+    };
+    MessageActions.editMessage = async function (channelId: string, messageId: string, message: MessageObject, ...rest: unknown[]) {
+        const outcome = message.content ? await computeOutgoingEncoding(channelId, message.content, { editedId: messageId }) : undefined;
+        if (outcome?.kind === "refuse") throw new Error("EncryptDMs didn't send this edit");
+        return editMessage.call(this, channelId, messageId, outcome?.kind === "encoded" ? { ...message, content: outcome.content } : message, ...rest);
+    };
+    return () => Object.assign(MessageActions, { _sendMessage, editMessage });
+}
+
 export default definePlugin({
     name: "EncryptDMs",
-    description: "End-to-end encrypt DMs, group DMs and channels with AES-256-GCM — text and attachments, with shared, per-user or per-channel keys and per-channel toggles.",
+    description: "End-to-end encrypt DMs, group DMs and channels with AES-256-GCM. Secure chats agree on their keys by themselves, safe against quantum computers. Shared, per-user and per-channel passwords work too.",
     tags: ["Chat", "Utility", "Privacy"],
     // TODO: replace with your contributor entry from @utils/constants Devs before upstreaming
     authors: [{ name: "YourName", id: 0n }],
@@ -268,17 +368,20 @@ export default definePlugin({
 
     startUpload(upload: CloudUpload, draftType: number) {
         if (COMMAND_DRAFTS.includes(draftType)) commandUploads.add(upload);
-        if (!shouldEncryptUpload(upload)) upload.upload();
+        const isUnsure = !getEngine() && mayBeSecure(upload.channelId);
+        if (!isUnsure && !shouldEncryptUpload(upload)) upload.upload();
     },
 
     /** Every upload goes through this, so nothing is uploaded unencrypted by accident */
     async prepareUpload(upload: CloudUpload) {
         try {
+            // Waits until the keys are loaded
+            if (!getEngine()) await prepareSend(upload.channelId);
             if (shouldEncryptUpload(upload)) await encryptUpload(upload);
             return true;
         } catch (e) {
             logger.error("Failed to encrypt an attachment", e);
-            showToast({ text: "Message not sent: an attachment couldn't be encrypted.", variant: "critical" });
+            showToast({ text: `Message not sent: ${upload.waveform == null ? "an attachment couldn't be encrypted" : "voice messages can't be encrypted on desktop"}.`, variant: "critical" });
             return false;
         }
     },
@@ -302,7 +405,7 @@ export default definePlugin({
         icon: EncryptDMsIcon,
         render(message: Message) {
             const content = getMessageContent(message);
-            if (!content) return null;
+            if (!content || parse(content)) return null;
 
             return {
                 label: "Decrypt Message",
@@ -318,7 +421,26 @@ export default definePlugin({
         return await handleBeforeSend(channelId, message, props);
     },
 
-    async onBeforeMessageEdit(channelId, _messageId, message) {
-        return await handleBeforeEdit(channelId, message);
+    async onBeforeMessageEdit(channelId, messageId, message) {
+        return await handleBeforeEdit(channelId, messageId, message);
+    },
+
+    flux: {
+        CONNECTION_OPEN: () => connect(),
+        LOGOUT: () => stopSecureChats(),
+        MESSAGE_DELETE: ({ channelId, id }: { channelId: string; id: string; }) => getEngine()?.onDeleted(channelId, id),
+        MESSAGE_DELETE_BULK: ({ channelId, ids }: { channelId: string; ids: string[]; }) => ids.forEach(id => getEngine()?.onDeleted(channelId, id))
+    },
+
+    start() {
+        unpatchActions = patchActions();
+        FluxDispatcher.addInterceptor(interceptEvent);
+        startSecureChats(openSecureChatModal);
+    },
+
+    stop() {
+        unpatchActions?.();
+        FluxDispatcher._interceptors = FluxDispatcher._interceptors.filter((it: unknown) => it !== interceptEvent);
+        stopSecureChats();
     },
 });
