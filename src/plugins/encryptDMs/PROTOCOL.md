@@ -8,7 +8,7 @@ How the EncryptDMs plugins agree on keys and encrypt messages. Every platform ha
 | Aliucord | Kotlin, has to pass the same vectors |
 | iOS | Separate port, has to pass the same vectors |
 
-[`protocol/vectors.json`](protocol/vectors.json) has an example of everything, with all secrets. [`protocol/xwingVectors.json`](protocol/xwingVectors.json) are the official vectors of X-Wing. A port is done when it can open everything in `vectors.json`, and when the [format tests](protocol/protocol.test.ts) and [chat tests](protocol/chat.test.ts) pass on it too. The rules of 1:1 chats are easy to get subtly wrong, so port [`protocol/dm.ts`](protocol/dm.ts) function by function instead of writing them again from this text.
+[`protocol/vectors.json`](protocol/vectors.json) has an example of everything, with all secrets. [`protocol/xwingVectors.json`](protocol/xwingVectors.json) are the official vectors of X-Wing. To write a port, start with [Porting](#porting) at the end.
 
 ## What it protects
 
@@ -59,7 +59,7 @@ Every message is standard base64 with padding, at most 2000 characters. Decoding
 | `0x21` | GROUP_SHARE | Hidden |
 | `0x30` | DEVICES | Hidden |
 
-Everything from `0x10` is hidden, also unknown types. An unknown type below that is shown as "Made by a newer version of EncryptDMs". Extra or missing bytes, unknown flags, a password check that isn't zeros without its flag, and wrong MACs make a message invalid, and **an invalid message changes nothing**.
+Everything from `0x10` is hidden, also unknown types. An unknown type below that is shown as "Made by a newer version of EncryptDMs". Extra or missing bytes, unknown flags, a password check that isn't zeros without its flag, and wrong MACs make a message invalid, and **an invalid message changes nothing**. The one exception is a GROUP_KEY whose copies can't be opened, see there.
 
 Anything that doesn't start with `PrivDMv2` is the password format of version 1, or not encrypted. Version 1 plugins see a version 2 message as base64 that they can't decrypt: Android 1.3.0 marks it "not decrypted", desktop shows the base64.
 
@@ -162,11 +162,11 @@ The code depends on every exchange so far, and changes with each rotation. Show 
 
 ## Rules of a 1:1 chat
 
-**The order of the chat decides.** Each device handles all hidden messages of a chat once, in the order of their message ids, including its own once they are in the chat. After being offline it loads what it missed first, and only then posts anything. That way all devices of both people end up with the same key.
+**The order of the chat decides.** Each device handles all hidden messages of a chat once, in the order of their message ids, including its own once they are in the chat. After being offline it loads what it missed first, and only then posts anything. The state is saved **before** something is posted, otherwise a crash can lose a private key that the other side already answered. That way all devices of both people end up with the same key.
 
 A key is used from its CONFIRM on, and **a CONFIRM only counts if its key replaces exactly the one that is in use at that point of the chat**. That also goes for the one who posted it: it switches when it sees its own CONFIRM in the chat. Everything else, like a CONFIRM for an older key, is ignored.
 
-**First exchange.** "Start secure chat" posts a fresh INIT. The other side answers by itself with REPLY, if nobody has a key for this chat yet and the user has written in this DM before or is a friend. Otherwise it asks first. The INIT's sender posts CONFIRM. The REPLY's sender also switches if it could decrypt a message with the new key. Until then the chat works like before, and the UI shows "Waiting for X". "Start secure chat" isn't offered again while a CONFIRM is waiting to be posted.
+**First exchange.** "Start secure chat" posts a fresh INIT. The other side answers by itself with REPLY, if nobody has a key for this chat yet and the user has written in this DM before or is a friend. Otherwise it asks first, and the chat works like before until then. The INIT's sender posts CONFIRM. The REPLY's sender also switches if it could decrypt a message with the new key. Until then the chat works like before, and the UI shows "Waiting for X". "Start secure chat" isn't offered again while a CONFIRM is waiting to be posted.
 
 **Private key.** Deleted as soon as REPLY is valid, or the INIT isn't needed anymore.
 
@@ -174,31 +174,41 @@ A key is used from its CONFIRM on, and **a CONFIRM only counts if its key replac
 
 **Both at once.** For the same `base`, **the INIT that is later in the chat wins**:
 - An own INIT is already in the chat, and another one comes: drop the own one and answer the other one.
-- The own one isn't in the chat yet: it will be the later one, so ignore the other one. But remember it. If exactly that one is posted again (because it was deleted), it is the later one after all, and is answered.
+- A REPLY that wasn't in the chat yet when a newer INIT came isn't posted anymore. But its key is remembered, because it may have been sent just then, and its CONFIRM still counts.
+- The own one isn't in the chat yet: it will be the later one, so ignore the other one. But remember it. If exactly that one is posted again (because it was deleted), or its sender asks for the REPLY, it is answered after all.
 
 Discord's order is the same for everybody, so both decide the same. A rule like "lowest user id wins" needs both INITs to arrive: if one of them is deleted or hidden, or a linked device is offline, both can wait for each other forever.
 
-**An INIT was handled already** (by its hash): ignore it, except for the case above. This stops replays. A fresh INIT from before the current key never counts either.
+**An INIT was handled already** (by its hash): ignore it, except for the last one that couldn't be answered. This stops replays. A fresh INIT from before the current key never counts either.
+
+**A CONFIRM can't be taken back.** Once REPLY is valid, CONFIRM is posted and counts, whatever the user presses after that. The other side may have it already. Nothing else from the same device is posted before it.
 
 **Key changed.** These lead to a warning:
 
 | Warning | When | If the user accepts |
 | --- | --- | --- |
 | `new`: "X's key changed" | A fresh INIT while there is a key | It is answered |
-| `old`: "X uses an old key, maybe from a backup" | An INIT with a `base` from the history | A fresh INIT is posted |
-| `device`: "Another device of yours has another key" | A linked device has a fresh key that replaces another one than the current one here | That key is used |
+| `old`: "X uses an old key, maybe from a backup" | An INIT with a `base` from the history. If `base` is the key right before the current one, it may just have been late, or its sender misses the CONFIRM: post that again when they ask for the REPLY, and only warn when they ask a second time | A fresh INIT is posted |
+| `device`: "Another device of yours has another key" | See "Linked devices" | That key is used |
+| `confirmed`: "X uses the key that you took back" | A CONFIRM for a REPLY after the user chose to keep the old key | That key is used |
 | `unlinked`: "A device of yours that isn't linked started a secure chat" | An own first CONFIRM whose box can't be opened | A fresh INIT is posted |
 
 - Nothing can be sent, **not with the old key, a password or unencrypted**, until the user decides and, after accepting, until the new key is confirmed. Received messages can still be read.
 - After accepting, the chat isn't verified anymore. Only what the user was asked about can be accepted. If another INIT comes in the meantime they're asked again.
-- Keep the old key: what the warning was about is ignored, and the old key is used again. This is also possible while waiting for the new one.
-- A rotation that finishes in the meantime doesn't take back the warning.
+- Keep the old key: what the warning was about is ignored, and the old key is used again. This is also possible while waiting for the new one. REPLYs that are already posted are remembered, for the `confirmed` warning.
+- A rotation that finishes in the meantime doesn't take back the warning, and doesn't stop the start from the beginning.
 - Starting from the beginning while there is a key works like accepting: nothing can be sent until the new key is confirmed.
-- If the user accepted on a linked device, the box there has the current key as `PREVIOUS`. Then the new key is used here too, and the warning is gone, as long as it was about the same INIT.
+
+**Linked devices.** They follow rotations by themselves, with the device boxes. For a fresh start, one device needs to know that the user accepted it on the other one, and didn't take it back:
+- Without a key here, a confirmed box is used.
+- The CONFIRM is from an own device, and the box has the current key as `PREVIOUS`: use the new key. That device can't take it back anymore.
+- The CONFIRM is from the other person, for a REPLY of an own device: `device` warning, unless the user accepted the same INIT here.
+- The device that did it posts DEVICES as soon as it uses the new key. That takes the warning away by itself, usually within seconds.
+- A confirmed box with an unknown `base` means that something is missing. Ask with REQUEST 4.
 
 **No way back to version 1.** After any device of the user had a key in a chat, the plugin never uses a password or no encryption in it by itself, also if this device doesn't have the key. Turning encryption off is a deliberate choice of the user. Received version 1 messages can be read, but have a "Password only" label.
 
-**Old keys.** A message with a key that was replaced more than 10 minutes before is shown with "Old key", because somebody who stole that key could have written it. For a key that the user gave up after a warning, this goes for everything after that.
+**Old keys.** A message that was sent **or edited** more than 10 minutes after its key was replaced is shown with "Old key", because somebody who stole that key could have written it. For a key that the user gave up after a warning, this goes for everything after that.
 
 **Something is missing.**
 
@@ -210,7 +220,7 @@ Discord's order is the same for everybody, so both decide the same. A rule like 
 | A message has an unknown key id | Load older messages first, then REQUEST 3 (group) or 4 (own device). Otherwise show "This device doesn't have this key" |
 | The private key or all keys are lost | "Start secure chat" again. The other side sees "X's key changed" |
 
-**Limits**, so that nobody can make a device post or save without end: 5 REPLYs until a key is confirmed, 3 repeats of the same message, 8 open REPLYs, 500 remembered INITs.
+**Limits**, so that nobody can make a device post or save without end: 5 posted REPLYs until a key is confirmed or a day has passed, 3 repeats of the same message, 8 open REPLYs. Hashes that are remembered: 500 INITs, 50 own messages, 50 REPLYs of the other side.
 
 ### REQUEST
 
@@ -221,9 +231,9 @@ Discord's order is the same for everybody, so both decide the same. A rule like 
 | 8 | Start of `HASH("init", INIT)`, start of `HASH("reply", REPLY)`, or key id |
 
 At most one per minute and three per missing thing. Who gets an answer:
-- 1 and 2: only the other person of the chat. They get the same bytes as before. If their INIT lost against a newer one that they didn't see, they get that one.
+- 1 and 2: only the other person of the chat. They get the same bytes as before. If their INIT lost against a newer one that they didn't see, they get that one. If it couldn't be answered before, it is now.
 - 3: only somebody who is in the member list **of that key** and has a secure chat with the one who answers. They get a GROUP_SHARE. To avoid many answers, member number n of the list waits n × 3 seconds and checks that nobody else answered.
-- 4: only the user's own account. Linked devices answer with DEVICES, which only they can open.
+- 4: only the user's own account. Linked devices that have or had this key answer with DEVICES, which only they can open.
 
 ## Texts
 
@@ -299,9 +309,11 @@ For members that the creator has no secure chat with. Anybody who has the key an
 ### Rules
 
 - **Before every message**, the sender compares the member list of the current key with who is in the group now. If they differ, it makes a new key first. So people who left never get a new message, and new people can't read old ones.
-- **The newest GROUP_KEY in the chat is the current one**, also for those who have no copy of it. The same rule as in 1:1 chats, so two at once are no problem. Only those whose sender is in the group now count. All keys that could be opened are kept to read messages.
+- **The newest GROUP_KEY in the chat is the current one**, also for those who have no copy of it. The same rule as in 1:1 chats, so two at once are no problem. Only those whose sender is in the group now count. A copy that can't be opened is like none. All keys that could be opened are kept to read messages.
+- **A GROUP_KEY or GROUP_SHARE is invalid if it has a copy for somebody who isn't in its member list**, for its sender, or two for the same person. Otherwise somebody outside could make a key with a copy for themselves, and Discord could show it as the user's own.
+- A key id that was the newest before never becomes that again, so repeating an old message does nothing. Remember the last 500.
 - The number is the current one + 1, at most 2^31. It is only for people, and never decides anything.
-- **A group key is only used to send if its copy was locked with the current 1:1 key**, and that chat has no warning. Somebody with an old 1:1 key could have made it otherwise. With an older 1:1 key it can only be used to read. If the current key can't be used to send, ask for a share, or make a new one.
+- **A group key is only used to send if its copy was locked with the 1:1 key that was current when it was opened**, and that chat had no warning. After the user accepted a new key of a member, make a new group key. Somebody with an old 1:1 key could have made it otherwise. With an older 1:1 key it can only be used to read. If the current key can't be used to send, ask for a share, or make a new one.
 - Everybody can open the key from the chat later, so it is used right away. No CONFIRM is needed.
 - When somebody joins or leaves, member number n waits n × 3 seconds and then makes a new key, if nobody else did. The same goes for a rotation after 7 days or 300 messages.
 - Each copy counts as a message of its 1:1 chat. 1:1 keys that are due are rotated first, also in chats where nobody writes. Otherwise an old stolen 1:1 key would open new group keys.
@@ -339,13 +351,16 @@ If there is more than one, they are shown one after the other in a loop, and can
 
 **The codes have private keys in them.** Warn before they are shown, hide them after 2 minutes, and never save or log them.
 
-Both devices then use the desktop's `LINK KEY`. The phone gives keys that only it had to the desktop with DEVICES, in their chats. If both had a current key for the same chat, the desktop's stays and the phone's is kept for reading. The phone only handles hidden messages that are newer than the transfer.
+Both devices then use the desktop's `LINK KEY`. The phone takes the entries with the rules for DEVICES below, and gives all keys that only it had to the desktop with DEVICES, in their chats. If both had a current key for the same chat, that leads to the `device` warning and the user picks one. The phone only handles hidden messages that are newer than the transfer.
 
 ### DEVICES
 
-`magic [6] || 0x30 || SEAL(KDF(LINK KEY, "devices", u64 user || u64 channel), u8 number || ENTRY..., the 7 bytes before)`, with up to 23 entries of this chat. Used after linking, to answer REQUEST 4, and when a chat was verified on one device.
+`magic [6] || 0x30 || SEAL(KDF(LINK KEY, "devices", u64 user || u64 channel), u8 number || ENTRY..., the 7 bytes before)`, with up to 23 entries of this chat, the newest last. Posted after linking, after a fresh start, to answer REQUEST 4, and when a chat was verified on one device. A `LINK KEY` of only zeros is an error here too.
 
-Entries only lead **forward**: the current key changes only if the entries are an unbroken chain of `PREVIOUS` from the current key to the new one. Everything else that is newer leads to the `device` warning, and keys from the history never come back. So Discord can't bring back an old key by repeating an old message.
+- Entries only lead **forward**: the current key changes only if the entries are an unbroken chain of `PREVIOUS` from the current key to the new one. Another newest key leads to the `device` warning. Keys from the history never come back. So Discord can't bring back an old key by repeating an old message.
+- If a key in that chain has the number 1, the user started from the beginning on the other device, and that replaces what the user was asked about here. Otherwise a warning or start here goes on.
+- Without a key here, the newest one is used.
+- Older keys are always added for reading, and any entry means that there was a key, so there is no way back to version 1.
 
 ### Unlinking
 
@@ -357,7 +372,7 @@ The remaining devices get a new `LINK KEY` by linking them again. The unlinked d
 
 The key is PBKDF2-HMAC-SHA-256(password as UTF-8, salt, rounds, 32 bytes), with 1000000 rounds. Accept 600000 to 10000000. The password has at least 12 characters, and the UI offers to make one. PBKDF2 and not Argon2, because every platform has a fast, established version of it.
 
-A backup has no `LINK KEY`, so that a stolen old backup can't be used to read newer keys. If keys were rotated after it was made, the other side sees "X's key changed" at the next exchange.
+A backup has no `LINK KEY`, so that a stolen old backup can't be used to read newer keys. Its entries are taken with the rules for DEVICES. If keys were rotated after it was made, the other side sees "X's key changed" at the next exchange.
 
 ## Libraries
 
@@ -366,3 +381,26 @@ A backup has no `LINK KEY`, so that a stolen old backup can't be used to read ne
 | Desktop, Android (Valenced) | `@noble/post-quantum` | `@noble/hashes`, `@noble/ciphers`. Files and PBKDF2 with the system's |
 | Aliucord | Bouncy Castle | `javax.crypto` |
 | iOS | CryptoKit (iOS 26) or a library with ML-KEM-768 | CryptoKit, CommonCrypto for PBKDF2 |
+
+## Porting
+
+A port is done when it reads and writes the same bytes as the other platforms, and follows the same rules. This order works well:
+
+1. **X-Wing.** Check the library against [`xwingVectors.json`](protocol/xwingVectors.json): key from seed, encapsulation with fixed randomness, decapsulation.
+2. **Basics.** `LABEL`, `HASH`, `KDF`, `SEAL`, base64, invisible text. Everything after this depends on them.
+3. **Reading.** Open each text, file, handshake, group key, DEVICES message, transfer and backup in [`vectors.json`](protocol/vectors.json). It has all secrets and results in between, so a difference can be found step by step. This alone is enough to read messages.
+4. **Writing.** What the port makes can be checked by reading it again, and by sending it to somebody with the desktop plugin.
+5. **The rules of 1:1 chats.** Port [`dm.ts`](protocol/dm.ts) function by function. It has no network or UI code: messages go in, and the new state and what to post come out. Writing it again from the text above isn't a good idea, because the difficult cases are in the order of events.
+6. **Groups and linked devices.** Linked devices can come later. A port without them fills device boxes with random bytes.
+
+Worth porting too: [`protocol.test.ts`](protocol/protocol.test.ts) for the formats, and [`chat.test.ts`](protocol/chat.test.ts), which simulates chats with devices that are offline, deleted messages and attacks. Its random runs found most of the mistakes in this code.
+
+Easy to get wrong:
+
+- Ids are unsigned 64-bit numbers. Don't put them into a `Double`, and not into a JSON number.
+- Salts and contexts that are empty or zeros still have to be given to HKDF as written above.
+- The hash of an INIT or REPLY is about the whole message as bytes, not its text.
+- Compare MACs in constant time, and check lengths before reading.
+- `dm.ts` also needs its own messages, once they are in the chat. That is when a new key starts to count.
+- Save the state before posting.
+- Never log keys, and keep them out of anything that syncs or is backed up without encryption.

@@ -6,9 +6,9 @@
 
 import { utf8ToBytes } from "@noble/hashes/utils.js";
 
-import { concat, fromBase64, id, isEqual, read, Reader, toBase64, toHex, toUtf8, uint } from "./bytes";
-import { derive, open, Random, seal, sha256 } from "./crypto";
-import { header, MAGIC, startReading, toText, Type } from "./messages";
+import { concat, fromBase64, id, isEqual, MAGIC, read, Reader, toBase64, toHex, toUtf8, uint } from "./bytes";
+import { checkLinkKey, derive, open, Random, seal, sha256 } from "./crypto";
+import { header, startReading, toText, Type } from "./messages";
 
 export const EntryKind = { Current: 1, ReadOnly: 2 } as const;
 export const PasswordKind = { Shared: 0, User: 1, Chat: 2 } as const;
@@ -51,7 +51,7 @@ const readEntry = (reader: Reader): Entry => {
     };
 };
 
-const deviceKey = (linkKey: Uint8Array, userId: string, channelId: string) => derive(linkKey, "devices", concat(id(userId), id(channelId)));
+const deviceKey = (linkKey: Uint8Array, userId: string, channelId: string) => derive(checkLinkKey(linkKey), "devices", concat(id(userId), id(channelId)));
 
 /** Gives keys of a chat to the user's other devices, in that chat */
 export function createDevicesMessage(linkKey: Uint8Array, userId: string, channelId: string, entries: Entry[], random: Random) {

@@ -184,8 +184,8 @@ test("group keys can't be moved, changed, replaced or sent by others", () => {
     const { bytes, type } = parse(text)!;
     const open = (message: ReturnType<typeof readGroupKey>) => openGroupKey(message, BOB, (partner, keyId) => partner === ALICE && keyId === aliceBob.keyId ? current(aliceBob) : undefined);
     assert.deepEqual(open(readGroupKey(bytes, type, GROUP, ALICE)), session);
-    assert.throws(() => open(readGroupKey(bytes, type, DM, ALICE)));
-    assert.throws(() => openGroupKey(readGroupKey(bytes, type, GROUP, CAROL), BOB, () => current(aliceBob)));
+    assert.equal(open(readGroupKey(bytes, type, DM, ALICE)), undefined);
+    assert.equal(openGroupKey(readGroupKey(bytes, type, GROUP, CAROL), BOB, () => current(aliceBob)), undefined);
     assert.throws(() => readGroupKey(bytes, type, GROUP, BOB_CAROL_DM));
     for (let i = 7; i < bytes.length; i++) {
         const changed = bytes.slice();
@@ -194,8 +194,13 @@ test("group keys can't be moved, changed, replaced or sent by others", () => {
         try { opened = open(readGroupKey(changed, type, GROUP, ALICE)); } catch { }
         assert.equal(opened, undefined, `Byte ${i}`);
     }
+    // Bob was in the group. He makes a copy for himself, and Discord shows it as sent by Alice
+    const outsider = createGroupKey(GROUP, ALICE, [BOB, CAROL], { [BOB]: aliceBob }, undefined, random);
+    const forged = parse(outsider.text)!.bytes.slice();
+    const withoutBob = new Uint8Array([...forged.slice(0, 43), 2, ...forged.slice(44, 52), ...forged.slice(60)]);
+    assert.throws(() => readGroupKey(withoutBob, type, GROUP, ALICE), /Invalid copy/);
     const fake = shareGroupKey(GROUP, BOB, { ...session, key: random(32) }, { [CAROL]: bobCarol });
-    assert.throws(() => openGroupKey(readGroup(fake, BOB), CAROL, () => current(bobCarol)));
+    assert.equal(openGroupKey(readGroup(fake, BOB), CAROL, () => current(bobCarol)), undefined);
 });
 
 test("everybody uses the newest group key, and only sends if it is safe", () => {
@@ -210,10 +215,12 @@ test("everybody uses the newest group key, and only sends if it is safe", () => 
     const b = create(BOB, ALICE);
     const state = handleGroupKey(handleGroupKey(undefined, a.message, a.open(true), false, members), b.message, b.open(true), false, members)!;
     assert.equal(getGroupSendKey(state, members)!.creatorId, BOB);
+    // Repeating an old one doesn't bring it back
+    assert.equal(handleGroupKey(state, a.message, a.open(true), false, members), state);
     assert.equal(getGroupSendKey(state, [...members, CAROL]), undefined);
     assert.equal(getGroupSendKey(state, [ALICE]), undefined);
     // Somebody with an old 1:1 key could have made it
-    assert.equal(getGroupSendKey(handleGroupKey(state, a.message, a.open(false), false, members), members), undefined);
+    assert.equal(getGroupSendKey(handleGroupKey(undefined, a.message, a.open(false), false, members), members), undefined);
     assert.equal(handleGroupKey(state, a.message, a.open(true), false, [BOB]), state);
     // The number can't be used up
     const last = { ...state, epoch: 2 ** 31 };

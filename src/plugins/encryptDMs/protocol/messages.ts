@@ -6,11 +6,10 @@
 
 import { utf8ToBytes } from "@noble/hashes/utils.js";
 
-import { concat, fromBase64, id, read, toBase64, toHex, toUtf8, uint } from "./bytes";
+import { concat, fromBase64, id, MAGIC, read, toBase64, toHex, toUtf8, uint } from "./bytes";
+import { reveal } from "./carrier";
 import { derive, hash, open, Random, seal } from "./crypto";
 
-/** "PrivDMv2" as base64, so every message of this version starts with that text */
-export const MAGIC = new Uint8Array([0x3e, 0xb8, 0xaf, 0x0c, 0xcb, 0xf6]);
 const MAGIC_TEXT = toBase64(MAGIC);
 
 export const Type = { Text: 0x01, Init: 0x10, Reply: 0x11, Confirm: 0x12, Request: 0x13, GroupKey: 0x20, GroupShare: 0x21, Devices: 0x30 } as const;
@@ -36,8 +35,9 @@ export const toText = (bytes: Uint8Array) => {
     return text;
 };
 
-/** Returns undefined if the text isn't a message of this version */
-export function parse(text: string): { type: number; bytes: Uint8Array; } | undefined {
+/** Returns undefined if the text isn't a message of this version. It can be base64 or invisible */
+export function parse(content: string): { type: number; bytes: Uint8Array; } | undefined {
+    const text = reveal(content);
     if (!text.startsWith(MAGIC_TEXT)) return;
     try {
         const bytes = fromBase64(text);

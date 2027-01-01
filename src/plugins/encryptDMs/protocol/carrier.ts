@@ -6,8 +6,7 @@
 
 // Hides a message in invisible characters behind a text that the sender chose, so the chat isn't full of base64
 
-import { fromBase64, toBase64 } from "./bytes";
-import { MAGIC } from "./messages";
+import { fromBase64, MAGIC, toBase64 } from "./bytes";
 
 export const DEFAULT_COVER = "Encrypted message";
 export const MAX_COVER = 100;

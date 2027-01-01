@@ -13,7 +13,7 @@ import { test } from "node:test";
 
 import { fromBase64, toBase64 } from "./bytes";
 import { ALICE, BOB, createRandom, deriveKey, DM } from "./createVectors";
-import { accept, confirmByUse, createState, decline, DeviceKey, DmEvent, DmState, findKey, getOutbox, getRequests, getSendKey, handle, handleDeleted, handleDeviceKeys, rotate, ROTATE_AFTER_MS, shouldRotate, start, verify } from "./dm";
+import { accept, confirmByUse, createState, decline, DmEvent, DmState, findKey, getEntries, getOutbox, getRequests, getSendKey, handle, handleDeleted, handleDeviceKeys, rotate, ROTATE_AFTER_MS, shouldRotate, start, verify } from "./dm";
 import { Chat, getSafetyCode } from "./handshake";
 import { MAX_LENGTH, toText } from "./messages";
 
@@ -92,7 +92,7 @@ const settleWithRequests = (server: Server, ...devices: Device[]) => {
 const begin = (device: Device) => { device.state = start(device.state, device.chat, device.random); };
 const renew = (device: Device) => { device.state = rotate(device.state, device.chat, device.random); };
 const acceptOffer = (server: Server, device: Device) => {
-    device.state = accept(device.state, device.chat, device.state.offer!, server.log.at(-1)?.id ?? "0", server.now, device.random);
+    device.state = accept(device.state, device.chat, device.state.offer!, server.now, device.random);
 };
 
 const assertSame = (...devices: Device[]) => {
@@ -250,8 +250,8 @@ test("a message with the new key makes up for a deleted confirmation", () => {
     confirm.text = "";
     read(server, bob);
     const { keyId } = alice.state.session!;
-    assert(findKey(bob.state, keyId, confirm.id));
-    bob.state = confirmByUse(bob.state, keyId, confirm.id, server.now).state;
+    assert(findKey(bob.state, keyId, server.now));
+    bob.state = confirmByUse(bob.state, bob.chat, keyId, confirm.id, server.now, bob.random).state;
     assertSame(alice, bob);
 });
 
@@ -265,7 +265,7 @@ test("a new key of the partner blocks everything until it is accepted", () => {
     assert.equal(alice.state.offer?.kind, "new");
     assert.equal(getSendKey(alice.state), "blocked");
     assert.equal(bob.state.session, undefined);
-    assert.equal(accept(alice.state, alice.chat, { kind: "unlinked" }, "0", 0, alice.random), alice.state);
+    assert.equal(accept(alice.state, alice.chat, { kind: "unlinked" }, 0, alice.random), alice.state);
 
     acceptOffer(server, alice);
     assert.equal(getSendKey(alice.state), "blocked");
@@ -273,9 +273,8 @@ test("a new key of the partner blocks everything until it is accepted", () => {
     assertSame(alice, bob);
     assertCanSend(alice, bob);
     assert(!alice.state.isVerified);
-    const later = String(BigInt(server.now + 1000) << 22n);
-    assert.equal(findKey(alice.state, old.keyId, later)!.isOutdated, true);
-    assert.equal(findKey(alice.state, old.keyId, server.log[0].id)!.isOutdated, false);
+    assert.equal(findKey(alice.state, old.keyId, server.now + 1000)!.isOutdated, true);
+    assert.equal(findKey(alice.state, old.keyId, START)!.isOutdated, false);
 });
 
 test("a declined key keeps the old one, also after accepting one that nobody finishes", () => {
@@ -489,21 +488,18 @@ test("a device that was offline can't bring back an old key", () => {
 
 test("devices catch up with keys from a linked device, but only forwards", () => {
     const { server, devices: [phone, pc, bob] } = connect(2, 1);
-    const keys: DeviceKey[] = [];
-    const add = () => keys.push({ ...phone.state.session!, previous: phone.state.session!.base, isVerified: false });
-    add();
     for (let i = 0; i < 2; i++) {
         renew(phone);
         settle(server, phone, bob);
-        add();
     }
     const old = pc.state;
+    const keys = getEntries(phone.state);
     pc.state = handleDeviceKeys(old, keys, server.log.at(-1)!.id, server.now).state;
+    assert.deepEqual(getEntries(pc.state), keys);
     assertSame(phone, pc, bob);
     assert.equal(pc.state.history.length, 2);
     assert.equal(handleDeviceKeys(pc.state, keys.slice(0, 2), "0", 0).state.session, pc.state.session);
-    const other = connect().alice.state.session!;
-    const { state } = handleDeviceKeys(old, [{ ...other, previous: "0".repeat(16), isVerified: true }], "0", 0);
+    const { state } = handleDeviceKeys(old, getEntries(connect().alice.state), "0", 0);
     assert.equal(state.session, old.session);
     assert.equal(state.offer?.kind, "device");
 });
@@ -519,6 +515,252 @@ test("a device that isn't linked can't fall back to a password", () => {
     read(server, phone);
     assert.equal(getSendKey(phone.state), "blocked");
     assert(phone.events.includes("other-device"));
+});
+
+// Found in reviews
+
+/** Alice's phone accepts, or not, while Mallory pretends to be Bob */
+const attack = () => {
+    const setup = connect(2, 1);
+    const { server, devices: [phone, pc, bob] } = setup;
+    const mallory = createDevice(BOB);
+    mallory.position = server.log.length;
+    begin(mallory);
+    const [init] = write(server, mallory);
+    bob.position = Infinity;
+    return { ...setup, phone, pc, mallory, init, key: pc.state.session! };
+};
+
+test("a linked device doesn't use a key that the user took back", () => {
+    for (const isPcLate of [false, true]) {
+        const { server, phone, pc, mallory, key } = attack();
+        read(server, phone);
+        if (!isPcLate) read(server, pc);
+        acceptOffer(server, phone);
+        write(server, phone);
+        read(server, phone);
+        phone.state = decline(phone.state);
+        if (!isPcLate) pc.state = decline(pc.state);
+        settle(server, phone, pc, mallory);
+        assert.equal(pc.state.session, key);
+        assert.equal(getSendKey(pc.state), "blocked");
+        assert.equal(phone.state.offer?.kind, "confirmed");
+        assert.equal(getSendKey(phone.state), "blocked");
+    }
+});
+
+test("keys of a linked device don't take back a start from the beginning", () => {
+    const { server, devices: [phone, pc, bob] } = connect(2, 1);
+    renew(phone);
+    settle(server, phone, bob);
+    begin(pc);
+    pc.state = handleDeviceKeys(pc.state, getEntries(phone.state), server.log.at(-1)!.id, server.now).state;
+    assertSame(phone, pc);
+    assert.equal(getSendKey(pc.state), "blocked");
+    assert(pc.state.pending);
+});
+
+test("no root of a key that was replaced is left", () => {
+    const { server, devices: [phone, pc, bob] } = connect(2, 1);
+    begin(bob);
+    write(server, bob);
+    read(server, phone);
+    acceptOffer(server, phone);
+    write(server, phone);
+    settle(server, phone, bob);
+    // The computer gets it while it waits for something else, and already has the reply
+    begin(pc);
+    settle(server, pc);
+    renew(phone);
+    settleWithRequests(server, phone, bob, pc);
+    [phone, pc, bob].forEach(checkState);
+});
+
+test("a backup that is one key old leads to a warning", () => {
+    const { server, alice, bob } = connect();
+    const backup = bob.state;
+    renew(alice);
+    settle(server, alice, bob);
+    bob.state = backup;
+    renew(bob);
+    settleWithRequests(server, alice, bob);
+    assert.equal(alice.state.offer?.kind, "old");
+    acceptOffer(server, alice);
+    settle(server, alice, bob);
+    acceptOffer(server, bob);
+    settle(server, alice, bob);
+    assertSame(alice, bob);
+    assertCanSend(alice, bob);
+});
+
+test("starting many times while the partner is offline still works", () => {
+    const server = createServer();
+    const [alice, bob] = [createDevice(ALICE), createDevice(BOB)];
+    for (let i = 0; i < 20; i++) {
+        begin(bob);
+        write(server, bob);
+        read(server, bob);
+    }
+    settle(server, alice, bob);
+    assertSame(alice, bob);
+});
+
+test("forged inits can't stop a handshake forever", () => {
+    const server = createServer();
+    const [alice, bob] = [createDevice(ALICE), createDevice(BOB)];
+    for (let i = 0; i < 9; i++) {
+        const mallory = createDevice(BOB);
+        begin(mallory);
+        post(server, BOB, toText(getOutbox(mallory.state)[0]));
+        settle(server, alice);
+    }
+    bob.position = server.log.length;
+    begin(bob);
+    settle(server, alice, bob);
+    server.now += 2 * 24 * 3600 * 1000;
+    settleWithRequests(server, alice, bob);
+    assertSame(alice, bob);
+});
+
+test("taking back an accepted key is noticed if the partner already uses it", () => {
+    for (const isAlicesIdea of [false, true]) {
+        const { server, alice, bob } = connect();
+        begin(alice);
+        write(server, alice);
+        read(server, bob);
+        acceptOffer(server, bob);
+        write(server, bob);
+        read(server, bob);
+        read(server, alice);
+        const decliner = isAlicesIdea ? alice : bob;
+        decliner.state = decline(decliner.state);
+        settleWithRequests(server, alice, bob);
+        if (isAlicesIdea) {
+            // Her confirmation may have been on its way already
+            assertSame(alice, bob);
+            assertCanSend(alice, bob);
+        } else {
+            assert.equal(bob.state.offer?.kind, "confirmed");
+            acceptOffer(server, bob);
+            assertSame(alice, bob);
+            assertCanSend(alice, bob);
+        }
+    }
+});
+
+test("accepting doesn't drop a rotation that is almost done", () => {
+    const { server, alice, bob } = connect();
+    renew(alice);
+    write(server, alice);
+    read(server, bob);
+    write(server, bob);
+    read(server, alice);
+    write(server, alice);
+    const mallory = createDevice(BOB);
+    begin(mallory);
+    const message = { id: server.log.at(-1)!.id, senderId: BOB, text: toText(getOutbox(mallory.state)[0]) };
+    alice.state = handle(alice.state, alice.chat, message, server.now, alice.random).state;
+    acceptOffer(server, alice);
+    alice.state = decline(alice.state);
+    settle(server, alice, bob);
+    assertSame(alice, bob);
+    assert.equal(alice.state.session!.epoch, 2);
+    assertCanSend(alice, bob);
+});
+
+test("the partner can confirm a reply that was on its way when a newer init arrived", () => {
+    const { server, devices: [alice, bob, otherBob] } = connect(1, 2);
+    renew(bob);
+    renew(otherBob);
+    write(server, bob);
+    read(server, alice);
+    write(server, otherBob);
+    write(server, alice);
+    settle(server, bob, otherBob, alice);
+    settleWithRequests(server, bob, otherBob, alice);
+    assertSame(alice, bob, otherBob);
+    assert.equal(alice.state.session!.epoch, 2);
+});
+
+test("a rotation doesn't drop an accepted reply", () => {
+    const { server, devices: [alice, bob, otherBob] } = connect(1, 2);
+    const fresh = createDevice(BOB, link("bob"));
+    fresh.position = server.log.length;
+    renew(otherBob);
+    begin(fresh);
+    write(server, fresh);
+    read(server, alice);
+    acceptOffer(server, alice);
+    write(server, otherBob);
+    settleWithRequests(server, alice, fresh);
+    assertSame(alice, fresh);
+    assertCanSend(alice, fresh);
+    assert(bob.state.session);
+});
+
+test("a device that isn't linked can still finish its own start", () => {
+    const server = createServer();
+    const [phone, pc, bob] = [createDevice(ALICE), createDevice(ALICE), createDevice(BOB)];
+    begin(phone);
+    settle(server, phone, bob);
+    begin(pc);
+    write(server, pc);
+    settle(server, pc, bob);
+    acceptOffer(server, bob);
+    settle(server, pc, bob);
+    assertSame(pc, bob);
+    assertCanSend(pc, bob);
+});
+
+test("a linked device notices a new start that it can't follow", () => {
+    const { server, devices: [phone, pc, bob] } = connect(2, 1);
+    for (let i = 0; i < 3; i++) {
+        renew(phone);
+        settle(server, phone, pc, bob);
+    }
+    const position = server.log.length;
+    begin(phone);
+    settle(server, phone, bob);
+    acceptOffer(server, bob);
+    settle(server, phone, bob);
+    server.log.slice(position).forEach(message => { message.text = ""; });
+    renew(phone);
+    settle(server, phone, bob);
+    settleWithRequests(server, phone, pc, bob);
+    assert(pc.events.includes("behind"));
+    assertSame(phone, pc, bob);
+});
+
+test("nothing leads back to a password once there was a key", () => {
+    const { server, alice, bob } = connect();
+    renew(alice);
+    write(server, alice);
+    const empty = createDevice(BOB);
+    empty.position = server.log.length - 1;
+    read(server, empty);
+    assert.equal(getSendKey(empty.state), "blocked");
+    settle(server, alice, bob);
+    for (const entries of [getEntries(alice.state).slice(0, 1), getEntries(alice.state)]) {
+        assert.notEqual(getSendKey(handleDeviceKeys(createState(), entries, "0", 0).state), undefined);
+    }
+});
+
+test("strangers only get an answer if the user wants that", () => {
+    for (const isWanted of [true, false]) {
+        const server = createServer();
+        const [alice, bob] = [createDevice(ALICE), createDevice(BOB)];
+        alice.chat.mustAsk = true;
+        begin(bob);
+        settle(server, alice, bob);
+        assert.equal(server.log.length, 1);
+        assert.deepEqual(alice.events, ["asked"]);
+        assert.equal(getSendKey(alice.state), undefined);
+        if (isWanted) acceptOffer(server, alice);
+        else alice.state = decline(alice.state);
+        settleWithRequests(server, alice, bob);
+        assert.equal(alice.state.session?.keyId, bob.state.session?.keyId);
+        assert.equal(alice.state.session !== undefined, isWanted);
+    }
 });
 
 // Malicious messages
@@ -698,31 +940,101 @@ function runHonest(seed: number) {
     return { devices, verified, isStartRace };
 }
 
-test("fuzzer: honest devices always end up with the same key", () => {
+function fuzz(name: string, run: (seed: number) => void) {
     const end = Date.now() + SECONDS * 1000;
     const failures: Record<string, number[]> = {};
     let runs = 0;
     for (let seed = FIRST_SEED; Date.now() < end; seed++, runs++) {
         try {
-            const { devices, verified, isStartRace } = runHonest(seed);
-            const behind = devices.filter(({ events }) => events.includes("behind"));
-            if (!behind.length) {
-                assertSame(...devices);
-                if (!isStartRace) {
-                    assertCanSend(...devices);
-                    devices.forEach(({ state }, i) => assert.equal(state.isVerified, verified[i], "Verified changed"));
-                }
-            }
+            run(seed);
         } catch (error) {
             (failures[(error as Error).message.split("\n")[0]] ??= []).push(seed);
         }
     }
-    console.log(`${runs} honest runs`);
+    console.log(`${runs} ${name} runs`);
     assert.deepEqual(Object.fromEntries(Object.entries(failures).map(([message, seeds]) => [message, [seeds.length, ...seeds.slice(0, 5)]])), {});
-});
+}
+
+test("fuzzer: honest devices always end up with the same key", () => fuzz("honest", seed => {
+    const { devices, verified, isStartRace } = runHonest(seed);
+    if (devices.some(({ events }) => events.includes("behind"))) return;
+    assertSame(...devices);
+    if (isStartRace) return;
+    assertCanSend(...devices);
+    devices.forEach(({ state }, i) => assert.equal(state.isVerified, verified[i], "Verified changed"));
+}));
+
+/** Like runHonest, but the users also accept, decline, start again and restore backups at the worst moments */
+function runUsers(seed: number) {
+    const { next, pick } = createNumbers(seed);
+    const server = createServer();
+    const aliceCount = 1 + next(2);
+    const devices = [
+        ...Array.from({ length: aliceCount }, () => createDevice(ALICE, link("alice"))),
+        ...Array.from({ length: 1 + next(2) }, () => createDevice(BOB, link("bob")))
+    ];
+    begin(devices[0]);
+    settle(server, ...devices);
+    const backups = devices.map(({ state }) => state);
+
+    for (let steps = 10 + next(50); steps > 0; steps--) {
+        const device = pick(devices);
+        const index = devices.indexOf(device);
+        switch (next(11)) {
+            case 0: case 1: read(server, device); break;
+            case 2: read(server, device, 1 + next(3)); break;
+            case 3: case 4: case 5: write(server, device); break;
+            case 6: if (!device.state.ready && !next(3)) begin(device); break;
+            case 7: if (device.state.offer) acceptOffer(server, device); break;
+            case 8: if (device.state.offer || device.state.approval) device.state = decline(device.state); break;
+            case 9:
+                server.now += 1000 * next(20 * 24 * 3600);
+                if (shouldRotate(device.state, server.now)) renew(device);
+                break;
+            case 10:
+                if (next(3)) break;
+                if (next(2)) {
+                    backups[index] = device.state;
+                } else {
+                    device.state = handleDeviceKeys(createState(), getEntries(backups[index]), server.log.at(-1)!.id, server.now).state;
+                    device.position = server.log.length;
+                    device.inFlight = [];
+                }
+        }
+        checkState(device);
+    }
+
+    const isSame = () => devices.every(({ state }) => state.session && state.session.keyId === devices[0].state.session?.keyId && getSendKey(state) === state.session);
+    const age = () => {
+        settleWithRequests(server, ...devices);
+        for (let i = 0; i < 3 && !isSame(); i++) {
+            server.now += ROTATE_AFTER_MS;
+            devices.filter(({ state }) => shouldRotate(state, server.now)).forEach(renew);
+            settleWithRequests(server, ...devices);
+        }
+    };
+    age();
+    // Different keys are only fine if somebody is told
+    const isTold = devices.some(({ state, events }) => getSendKey(state) === "blocked" || events.includes("behind"));
+    assert(isSame() || isTold, "Different keys without a warning");
+
+    // The users want it to work again
+    for (let i = 0; i < 12 && !isSame(); i++) {
+        const offered = devices.find(({ state }) => state.offer);
+        const waiting = devices.find(({ state }) => state.approval);
+        if (offered) acceptOffer(server, offered);
+        else if (waiting && i % 2) waiting.state = decline(waiting.state);
+        else begin(devices[0]);
+        age();
+    }
+    assert(isSame(), "Can't be repaired");
+    devices.forEach(checkState);
+}
+
+test("fuzzer: whatever the users do, different keys are noticed and can be repaired", () => fuzz("user", runUsers));
 
 /** Discord hides, repeats, moves and forges messages, and takes part as either user */
-function runAttack(seed: number) {
+function runAttack(seed: number, canAccept: boolean) {
     const { next, pick } = createNumbers(seed);
     const server = createServer();
     const devices = [createDevice(ALICE, link("alice")), createDevice(ALICE, link("alice")), createDevice(BOB, link("bob"))];
@@ -736,6 +1048,10 @@ function runAttack(seed: number) {
     honest.forEach(device => { device.state = verify(device.state, device.state.session!.keyId); });
     attackers.forEach(attacker => { attacker.position = server.log.length; });
 
+    // Devices where the user accepted something and didn't take it back, and keys that got in that way
+    const users = new Set<Device>();
+    const chosen = new Set<string>();
+
     /** Everybody sees their own selection of the chat in their own order */
     const show = (device: Device, message: Message) => {
         const { state, events } = handle(device.state, device.chat, { ...message, id: server.log.at(-1)!.id }, server.now, device.random);
@@ -744,6 +1060,15 @@ function runAttack(seed: number) {
     };
     for (let steps = 20 + next(60); steps > 0; steps--) {
         const device = pick([...devices, ...attackers]);
+        if (canAccept && honest.includes(device) && !next(4)) {
+            if (next(2) && device.state.offer) {
+                acceptOffer(server, device);
+                users.add(device);
+            } else if (next(2)) {
+                device.state = decline(device.state);
+                if (!device.state.ready) users.delete(device);
+            }
+        }
         switch (next(7)) {
             case 0: case 1: case 2: {
                 const message = pick(next(2) ? server.log.slice(-6) : server.log);
@@ -761,24 +1086,18 @@ function runAttack(seed: number) {
         }
         checkState(device);
         const attackerKeys = attackers.flatMap(({ state }) => [state.session?.keyId, state.ready?.session.keyId, ...state.history.map(({ keyId }) => keyId), ...Object.values(state.replies).map(({ session }) => session.keyId)]);
-        honest.forEach(({ state }) => {
-            assert(!attackerKeys.includes(state.session!.keyId), "An attacker got a key");
-            assert(state.isVerified, "Verified was lost without the user");
-        });
+        for (const { state, chat } of honest) {
+            if (canAccept) {
+                const isNew = attackerKeys.includes(state.session!.keyId) && !chosen.has(`${chat.userId} ${state.session!.keyId}`);
+                assert(!isNew || users.has(device) && state === device.state, "An attacker got a key");
+                if (isNew) chosen.add(`${chat.userId} ${state.session!.keyId}`);
+            } else {
+                assert(!attackerKeys.includes(state.session!.keyId), "An attacker got a key");
+                assert(state.isVerified, "Verified was lost without the user");
+            }
+        }
     }
 }
 
-test("fuzzer: Discord never gets a key without the user", () => {
-    const end = Date.now() + SECONDS * 1000;
-    const failures: Record<string, number[]> = {};
-    let runs = 0;
-    for (let seed = FIRST_SEED; Date.now() < end; seed++, runs++) {
-        try {
-            runAttack(seed);
-        } catch (error) {
-            (failures[(error as Error).message.split("\n")[0]] ??= []).push(seed);
-        }
-    }
-    console.log(`${runs} attack runs`);
-    assert.deepEqual(Object.fromEntries(Object.entries(failures).map(([message, seeds]) => [message, [seeds.length, ...seeds.slice(0, 5)]])), {});
-});
+test("fuzzer: Discord never gets a key without the user", () => fuzz("attack", seed => runAttack(seed, false)));
+test("fuzzer: a device only gets a key of Discord if the user accepted it there or on a linked device", () => fuzz("accepting attack", seed => runAttack(seed, true)));

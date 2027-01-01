@@ -9,10 +9,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { toBase64 } from "./bytes";
+import { MAGIC, toBase64 } from "./bytes";
 import { DEFAULT_COVER, hide, reveal } from "./carrier";
 import { createRandom, createVectors } from "./createVectors";
-import { MAGIC } from "./messages";
+import { isHidden, parse } from "./messages";
 
 const create = (length: number) => toBase64(new Uint8Array([...MAGIC, ...createRandom("carrier")(length)]));
 
@@ -53,6 +53,8 @@ test("what doesn't fit stays base64", () => {
     const { handshake, texts } = createVectors();
     assert.equal(hide(handshake.init, DEFAULT_COVER), handshake.init);
     assert.notEqual(hide(handshake.confirm, DEFAULT_COVER), handshake.confirm);
+    assert.deepEqual(parse(hide(handshake.confirm, "x")), parse(handshake.confirm));
+    assert(isHidden(hide(handshake.confirm, "x")));
     assert.notEqual(hide(texts[0].message, DEFAULT_COVER), texts[0].message);
 });
 

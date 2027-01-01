@@ -5,7 +5,7 @@
  */
 
 import { concat, id, isEqual, read, toHex, uint } from "./bytes";
-import { derive, hash, mac, NO_KEY, open, Random, seal, xwing } from "./crypto";
+import { checkLinkKey, derive, hash, mac, NO_KEY, open, Random, seal, xwing } from "./crypto";
 import { header, MessageKey, startReading, toText, Type } from "./messages";
 
 const NO_ID = new Uint8Array(8);
@@ -22,6 +22,8 @@ export interface Chat {
     linkKey?: Uint8Array;
     /** The AES key of the password mode, if this chat or person has a password of its own. Never the shared one, because partners could guess it */
     passwordKey?: Uint8Array;
+    /** For strangers: the user decides whether to answer their first init */
+    mustAsk?: boolean;
 }
 
 export interface Session extends MessageKey {
@@ -120,16 +122,11 @@ const isFinished = (bytes: Uint8Array, root: Uint8Array, role: string) =>
 const passwordTag = (root: Uint8Array, role: string, { passwordKey }: Chat) =>
     passwordKey ? mac(derive(root, `password ${role}`), passwordKey) : NO_KEY;
 
-const boxKey = (linkKey: Uint8Array, chat: Chat) => derive(linkKey, "device box", concat(id(chat.userId), id(chat.channelId)));
+const boxKey = (linkKey: Uint8Array, chat: Chat) => derive(checkLinkKey(linkKey), "device box", concat(id(chat.userId), id(chat.channelId)));
 
 /** Random if there are no other devices, so that the partner doesn't know */
-const isLinked = ({ linkKey }: Chat) => {
-    if (linkKey && isEqual(linkKey, NO_KEY)) throw new Error("Invalid link key");
-    return linkKey !== undefined;
-};
-
-const createBox = (session: Session, previous: string, before: Uint8Array, chat: Chat, random: Random) => isLinked(chat)
-    ? seal(boxKey(chat.linkKey!, chat), concat(session.root, hexToId(session.keyId), hexToId(previous)), before, random)
+const createBox = (session: Session, previous: string, before: Uint8Array, chat: Chat, random: Random) => chat.linkKey
+    ? seal(boxKey(chat.linkKey, chat), concat(session.root, hexToId(session.keyId), hexToId(previous)), before, random)
     : random(DEVICE_BOX_BYTES);
 
 const boxOffset = -(DEVICE_BOX_BYTES + 32);

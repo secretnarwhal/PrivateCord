@@ -14,6 +14,7 @@ const SEALED_KEY_BYTES = 48;
 /** More don't fit in one message */
 export const MAX_MEMBERS = 20;
 const COMMITMENT_BYTES = 32;
+const MAX_SEEN = 500;
 /** So that nobody can use up the numbers. They are only for people, the order in the chat decides */
 const MAX_EPOCH = 2 ** 31;
 /** Every key is only used once */
@@ -38,6 +39,8 @@ export interface GroupState {
     keyId: string;
     memberIds: string[];
     session?: GroupSession;
+    /** Ids of all keys so far, so that repeating an old one doesn't bring it back */
+    seen: string[];
 }
 
 interface Wrap {
@@ -132,13 +135,16 @@ export function readGroupKey(bytes: Uint8Array, type: number, channelId: string,
 
     const { epoch, memberIds } = readHead(head);
     if (!memberIds.includes(senderId) || !memberIds.includes(creatorId)) throw new Error("Not a member");
+    // Otherwise somebody who isn't in the group could make a copy for themselves, and Discord could show it as the user's own
+    const recipientIds = wraps.map(({ recipientId }) => recipientId);
+    if (new Set(recipientIds).size !== recipientIds.length || recipientIds.some(recipient => recipient === senderId || !memberIds.includes(recipient))) throw new Error("Invalid copy");
     const groupHash = hashHead(channelId, creatorId, head);
     return { epoch, memberIds, creatorId, senderId, head, groupHash, keyId: toHex(groupHash.slice(0, 8)), wraps };
 }
 
 /**
  * findDmKey finds a key of the 1:1 chat with a user, also an old one. Chats with a warning have no current key.
- * Returns undefined if there is no copy for this user, or its 1:1 key is missing. Throws if the copy is invalid
+ * Returns undefined if there is no valid copy for this user, or its 1:1 key is missing
  */
 export function openGroupKey(message: ReturnType<typeof readGroupKey>, userId: string, findDmKey: (partnerId: string, keyId: string) => { key: MessageKey; isCurrent: boolean; } | undefined) {
     const { creatorId, senderId, memberIds, head, groupHash, wraps } = message;
@@ -148,8 +154,13 @@ export function openGroupKey(message: ReturnType<typeof readGroupKey>, userId: s
     for (const { recipientId, dmKeyId, sealed } of candidates) {
         const found = findDmKey(senderId === userId ? recipientId : senderId, dmKeyId);
         if (!found) continue;
-        const key = wrapCipher(found.key, groupHash, senderId, recipientId).decrypt(sealed);
-        if (!isEqual(commitTo(key), readHead(head).commitment)) throw new Error("Wrong key");
+        let key: Uint8Array;
+        try {
+            key = wrapCipher(found.key, groupHash, senderId, recipientId).decrypt(sealed);
+        } catch {
+            continue;
+        }
+        if (!isEqual(commitTo(key), readHead(head).commitment)) continue;
         return createGroupSession(key, head, groupHash, creatorId, sortIds([...wraps.map(it => it.recipientId), creatorId, senderId]), found.isCurrent);
     }
 }
@@ -161,8 +172,9 @@ export function openGroupKey(message: ReturnType<typeof readGroupKey>, userId: s
 export function handleGroupKey(state: GroupState | undefined, message: ReturnType<typeof readGroupKey>, session: GroupSession | undefined, isShare: boolean, userIds: string[]): GroupState | undefined {
     const { epoch, keyId, memberIds, senderId } = message;
     if (isShare) return state?.keyId === keyId && session && !state.session?.canSend ? { ...state, session } : state;
-    if (!userIds.includes(senderId)) return state;
-    return { epoch, keyId, memberIds, session };
+    const seen = state?.seen ?? [];
+    if (!userIds.includes(senderId) || seen.includes(keyId)) return state;
+    return { epoch, keyId, memberIds, session, seen: [...seen, keyId].slice(-MAX_SEEN) };
 }
 
 /** A new key is needed if this is undefined, or if there is no copy of the newest key here and nobody shares one */

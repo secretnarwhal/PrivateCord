@@ -7,6 +7,9 @@
 // This folder is shared with the Android plugin. It can't use Discord, Node or browser APIs, or async functions,
 // because Hermes can lose what they return. The formats are described in ../PROTOCOL.md
 
+/** "PrivDMv2" as base64, so every message of this version starts with that text */
+export const MAGIC = new Uint8Array([0x3e, 0xb8, 0xaf, 0x0c, 0xcb, 0xf6]);
+
 export const concat = (...parts: Uint8Array[]) => {
     const out = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
     let offset = 0;

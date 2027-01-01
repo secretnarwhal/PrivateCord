@@ -11,7 +11,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { utf8ToBytes } from "@noble/hashes/utils.js";
 import { ml_kem768_x25519 as xwing } from "@noble/post-quantum/hybrid.js";
 
-import { concat, uint } from "./bytes";
+import { concat, isEqual, uint } from "./bytes";
 
 export { sha256, xwing };
 
@@ -33,6 +33,12 @@ export const derive = (secret: Uint8Array, name: string, context: Uint8Array = n
     hkdf(sha256, secret, salt, concat(label(name), context), length);
 
 export const mac = (key: Uint8Array, data: Uint8Array) => hmac(sha256, key, data);
+
+/** Zeros mean that there is none, so everybody would know the key */
+export const checkLinkKey = (linkKey: Uint8Array) => {
+    if (linkKey.length !== 32 || isEqual(linkKey, NO_KEY)) throw new Error("Invalid link key");
+    return linkKey;
+};
 
 /** nonce + ciphertext + tag */
 export const seal = (key: Uint8Array, plain: Uint8Array, aad: Uint8Array, random: Random) => {
