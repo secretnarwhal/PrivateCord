@@ -34,7 +34,21 @@ private val META = Regex("<meta\\s[^>]*>", RegexOption.IGNORE_CASE)
 private val ATTRIBUTE = Regex("([a-z:-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE)
 private val TITLE = Regex("<title[^>]*>([^<]*)</title>", RegexOption.IGNORE_CASE)
 
+/** Discord's proxy has the address of the file in the path: /external/hash/https/media.tenor.com/file.mp4 */
+private val PROXIED_HOST = Regex("^/external/[^/]+/(?:[^/]+/)?https?/([^/]+)/")
+/** GIFs that are copied from Discord end with their size, like #498x280 */
+private val SIZE = Regex("^(\\d{1,5})x(\\d{1,5})$")
+
 private fun isOneOf(host: String, sites: List<String>) = sites.any { host == it || host.endsWith(".$it") }
+
+internal fun isGifLink(url: String) = URL(url).let {
+    val isProxy = isOneOf(it.host, listOf("discordapp.net"))
+    isOneOf(if (isProxy) PROXIED_HOST.find(it.path)?.groupValues?.get(1) ?: it.host else it.host, GIF_SITES)
+}
+
+internal fun getLinkSize(url: String) = SIZE.find(url.substringAfter('#', ""))?.destructured
+    ?.let { (width, height) -> width.toInt() to height.toInt() }
+    ?.takeIf { (width, height) -> width > 0 && height > 0 }
 
 /** Makes the embeds that Discord can't, because it doesn't know the links in encrypted messages */
 class LinkPreviews(private val directory: File) {
@@ -47,7 +61,8 @@ class LinkPreviews(private val directory: File) {
         response.mimeType.startsWith("image/") ->
             saveImage(response)?.let { mapOf("type" to "image", "url" to url, "thumbnail" to it) }
         response.mimeType.startsWith("video/") ->
-            describeVideo(response.url)?.let { mapOf("type" to "video", "url" to url) + it }
+            describeVideo(response.url.substringBefore('#'), getLinkSize(url))
+                ?.let { mapOf("type" to if (isGifLink(url)) "gifv" else "video", "url" to url) + it }
         "html" in response.mimeType -> describePage(url, response)
         else -> null
     }
@@ -75,7 +90,7 @@ class LinkPreviews(private val directory: File) {
         }.takeIf { !isPlayer || isOneOf(URL(url).host, listOf("youtube.com", "youtu.be")) }.orEmpty()
         if (title.isNullOrBlank() && description == null && image == null && video.isEmpty()) return null
 
-        val isGif = video.isNotEmpty() && isOneOf(URL(url).host, GIF_SITES)
+        val isGif = video.isNotEmpty() && isGifLink(url)
         val type = when {
             isGif -> "gifv"
             video.isNotEmpty() -> "video"
@@ -99,16 +114,20 @@ class LinkPreviews(private val directory: File) {
         return describe(file, response.mimeType).takeIf { "width" in it }
     }
 
-    private fun describeVideo(url: String): Map<String, Any>? = useRetriever({ it.setDataSource(url, emptyMap()) }) { retriever ->
-        val (width, height) = getVideoSize(retriever)
-        if (width == 0 || height == 0) return@useRetriever null
-        val video = mapOf("url" to url, "proxy_url" to url, "width" to width, "height" to height)
-        val frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return@useRetriever mapOf("video" to video)
+    /** The video is still shown with the [knownSize] if Android can't read it */
+    private fun describeVideo(url: String, knownSize: Pair<Int, Int>?): Map<String, Any>? {
+        fun describe(size: Pair<Int, Int>) =
+            mapOf("video" to mapOf("url" to url, "proxy_url" to url, "width" to size.first, "height" to size.second))
 
-        val file = createFile(directory, "jpg")
-        val scaled = Bitmap.createScaledBitmap(frame, THUMBNAIL_WIDTH, THUMBNAIL_WIDTH * frame.height / frame.width, true)
-        file.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
-        mapOf("video" to video, "thumbnail" to describe(file, "image/jpeg"))
+        return useRetriever({ it.setDataSource(url, emptyMap()) }) { retriever ->
+            val size = getVideoSize(retriever).takeIf { (width, height) -> width > 0 && height > 0 } ?: return@useRetriever null
+            val frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return@useRetriever describe(size)
+
+            val file = createFile(directory, "jpg")
+            val scaled = Bitmap.createScaledBitmap(frame, THUMBNAIL_WIDTH, THUMBNAIL_WIDTH * frame.height / frame.width, true)
+            file.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
+            describe(size) + ("thumbnail" to describe(file, "image/jpeg"))
+        } ?: knownSize?.let(::describe)
     }
 
     private fun decode(text: String) = Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY).toString()
