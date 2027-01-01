@@ -4,13 +4,21 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { toBase64 } from "../../../src/plugins/encryptDMs/protocol/bytes";
+import { startFile } from "../../../src/plugins/encryptDMs/protocol/messages";
+import { getLabel } from "../../../src/plugins/encryptDMs/protocol/texts";
 import { Attachment, Message, onModule, showChanges, showToast } from "../../shared/discord";
+import { callNative } from "./native";
+import { isSecureChat, isWrongTime, openChatFile, toNativeKey } from "./secureChats";
 
 interface Options {
     cleanup(...callbacks: (() => void)[]): void;
     getReceiveKeys(channelId: string): string[];
     isEverySiteAllowed(): boolean;
 }
+
+/** A password, or the key of a secure chat */
+export type FileKey = string | ReturnType<typeof startFile>;
 
 /** A decrypted file, with the names of Discord's API */
 interface DecryptedFile {
@@ -31,8 +39,6 @@ const LINK = /(<?)(https:\/\/[^\s<>|]+)/g;
 /** Bigger files are only downloaded once they are tapped */
 const MAX_AUTOMATIC_BYTES = 25 * 1024 * 1024;
 const FAILED_DELAY = 30_000;
-
-const callNative = (name: string, ...args: unknown[]) => valenced.modules.native.callNativeMethod(`privatecord.encrypt-dms.${name}`, args);
 
 const getSealedFiles = ({ attachments }: Message) =>
     attachments.filter(({ filename, url }) => filename.endsWith(EXTENSION) && url.startsWith("https:"));
@@ -55,6 +61,8 @@ export function startMedia({ cleanup, getReceiveKeys, isEverySiteAllowed }: Opti
     /** Messages with files that aren't decrypted yet */
     const sealed = new Map<string, Message>();
     const names = new Map<string, string>();
+    /** What is shown next to messages with files of secure chats */
+    const labels = new Map<string, string>();
     const encryptedUploads = new WeakSet<object>();
     let refreshUrl = (url: string): Promise<string> => Promise.resolve(url);
 
@@ -68,11 +76,21 @@ export function startMedia({ cleanup, getReceiveKeys, isEverySiteAllowed }: Opti
         return result;
     };
 
-    const loadFile = (channelId: string, { id, filename, url }: Attachment): Promise<DecryptedFile | undefined> => {
+    const loadFile = (message: Message, { id, filename, url }: Attachment): Promise<DecryptedFile | undefined> => {
         const sent = sentFiles.get(filename);
-        const keys = getReceiveKeys(channelId);
-        if (sent || !keys.length) return Promise.resolve(sent);
-        return once(JSON.stringify([id, keys]), () => refreshUrl(url).then(freshUrl => callNative("decrypt-file", freshUrl, keys)));
+        const keys = getReceiveKeys(message.channel_id);
+        if (sent || !keys.length && !isSecureChat(message.channel_id)) return Promise.resolve(sent);
+
+        return once(JSON.stringify([id, keys]), () => refreshUrl(url).then(freshUrl => callNative("decrypt-file", freshUrl, keys))).then(file => {
+            if (!file?.head) return file;
+            // Only the head says which key it needs
+            const key = openChatFile(message, file.head);
+            if (!key || key === "missing") return;
+            return once(file.sealedName, () => callNative("decrypt-chat-file", file.sealedName, ...toNativeKey(key))).then(opened => {
+                if (opened) labels.set(message.id, getLabel({ ...key, time: opened.time, isWrongTime: isWrongTime(message, opened.time) }));
+                return opened?.file;
+            });
+        });
     };
 
     /** Resolves to whether all of them could be decrypted */
@@ -83,7 +101,7 @@ export function startMedia({ cleanup, getReceiveKeys, isEverySiteAllowed }: Opti
         sealed.set(id, message);
 
         const wanted = files.filter(({ size }) => isRequested || size <= MAX_AUTOMATIC_BYTES);
-        return Promise.all(wanted.map(attachment => loadFile(channel_id, attachment).then(file => {
+        return Promise.all(wanted.map(attachment => loadFile(message, attachment).then(file => {
             if (!file) return false;
             names.set(file.url, file.filename);
 
@@ -114,13 +132,16 @@ export function startMedia({ cleanup, getReceiveKeys, isEverySiteAllowed }: Opti
     };
 
     // This is a new upload, because the old one has details of the file that Discord would send along
-    const encryptUpload = (upload: any, key: string) => {
+    const encryptUpload = (upload: any, key: FileKey) => {
         if (encryptedUploads.has(upload)) return Promise.resolve(upload);
 
         return Promise.resolve(upload.reactNativeFilePrepped || upload.reactNativeCompressAndExtractData()).then(() => {
             const { item, filename, durationSecs, waveform } = upload;
             const mimeType = item.mimeType ?? upload.mimeType ?? MIME_TYPE;
-            return callNative("encrypt-file", item.uri, JSON.stringify({ filename, mimeType, durationSecs, waveform }), key);
+            const meta = JSON.stringify({ filename, mimeType, durationSecs, waveform });
+            if (typeof key === "string") return callNative("encrypt-file", item.uri, meta, key);
+            const [secret, aad] = toNativeKey(key);
+            return callNative("encrypt-chat-file", item.uri, meta, secret, toBase64(key.head), aad);
         }).then(({ uri, filename, file }) => {
             const item = { uri, originalUri: uri, filename, mimeType: MIME_TYPE, platform: upload.item.platform };
             const encrypted = new upload.constructor(item, upload.channelId);
@@ -171,8 +192,9 @@ export function startMedia({ cleanup, getReceiveKeys, isEverySiteAllowed }: Opti
         showFiles,
         showPreviews,
         retry: () => Array.from(sealed.values()).forEach(message => showFiles(message)),
-        encryptUploads: (uploads: object[], key: string): Promise<object[]> => Promise.all(uploads.map(upload => encryptUpload(upload, key))),
+        encryptUploads: (uploads: object[], key: FileKey): Promise<object[]> => Promise.all(uploads.map(upload => encryptUpload(upload, key))),
         hasDecryptedFiles: ({ attachments }: Message) => attachments.some(({ url }) => names.has(url)),
+        getLabel: ({ id }: Message) => labels.get(id),
         isEncryptedUpload: (upload: object) => encryptedUploads.has(upload)
     };
 }

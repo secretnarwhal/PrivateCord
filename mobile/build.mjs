@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { buildSync } from "esbuild";
 import { zipSync } from "fflate";
 
+import { toOldSyntax } from "./oldSyntax.mjs";
+
 const REPOSITORY = "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo";
 // The same files have to result in the same ZIP
 const ZIP_DATE = "2026-01-01T00:00:00";
@@ -24,16 +26,20 @@ const isDev = process.argv.includes("--dev");
 const outDir = join(root, isDev ? "build/dev" : "repo");
 
 function bundle(directory) {
-    const { outputFiles } = buildSync({
+    const { outputFiles, metafile } = buildSync({
         entryPoints: [join(directory, "index.tsx")],
         bundle: true,
         write: false,
+        metafile: true,
         format: "cjs",
         target: "es2020",
         minifySyntax: !isDev
     });
+    // Libraries use syntax that not every version of Discord's JS engine has
+    const hasLibraries = Object.keys(metafile.inputs).some(path => path.includes("node_modules/"));
+    const code = hasLibraries ? toOldSyntax(outputFiles[0].text) : outputFiles[0].text;
     // Valenced evaluates this as an expression
-    return `(() => { const module = {};\n${outputFiles[0].text}\nreturn module.exports; })()`;
+    return `(() => { const module = {};\n${code}\nreturn module.exports; })()`;
 }
 
 function dex(directory) {

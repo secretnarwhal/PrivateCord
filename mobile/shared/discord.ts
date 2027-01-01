@@ -16,7 +16,12 @@ export interface Message {
     id: string;
     channel_id: string;
     content: string;
+    /** 0 for normal messages, 19 for replies, others for calls and the like */
+    type: number;
     flags: number;
+    author: { id: string; };
+    timestamp: Date;
+    editedTimestamp?: Date | null;
     attachments: Attachment[];
     embeds: object[];
     messageReference?: { channel_id: string; message_id: string; };
@@ -25,7 +30,7 @@ export interface Message {
 interface Command {
     name: string;
     description: string;
-    option: { name: string; description: string; required?: boolean; };
+    option?: { name: string; description: string; required?: boolean; };
     /** Gets the option's value. The returned text is sent as a message */
     execute(value: string | undefined, channelId: string): string | void;
 }
@@ -66,7 +71,7 @@ export function addCommand(id: string, { name, description, option, execute }: C
         displayName: name,
         untranslatedDescription: description,
         displayDescription: description,
-        options: [{ ...option, type: STRING_OPTION, displayName: option.name, displayDescription: option.description }],
+        options: option ? [{ ...option, type: STRING_OPTION, displayName: option.name, displayDescription: option.description }] : [],
         execute(values: { value: string; }[], { channel }: { channel: { id: string; }; }) {
             const content = execute(values[0]?.value, channel.id);
             if (content) return { content };
