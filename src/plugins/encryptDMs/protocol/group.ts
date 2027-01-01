@@ -173,7 +173,8 @@ export function handleGroupKey(state: GroupState | undefined, message: ReturnTyp
     const { epoch, keyId, memberIds, senderId } = message;
     if (isShare) return state?.keyId === keyId && session && !state.session?.canSend ? { ...state, session } : state;
     const seen = state?.seen ?? [];
-    if (!userIds.includes(senderId) || seen.includes(keyId)) return state;
+    if (seen.includes(keyId)) return state;
+    if (!userIds.includes(senderId)) return { ...state ?? { epoch: 0, keyId: "", memberIds: [] }, seen: [...seen, keyId].slice(-MAX_SEEN) };
     return { epoch, keyId, memberIds, session, seen: [...seen, keyId].slice(-MAX_SEEN) };
 }
 

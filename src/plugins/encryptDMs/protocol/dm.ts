@@ -95,6 +95,8 @@ export interface DmState {
     lastConfirm?: { replyHash: string; bytes: Uint8Array; };
     /** A newer key that only a linked device has */
     missing?: string;
+    /** The key is from a backup, so it may be an old one. Nothing can be sent until it was replaced */
+    isRestored?: boolean;
     /** Messages to post, also again */
     resend: Uint8Array[];
     resent: Record<string, number>;
@@ -137,10 +139,18 @@ const getTime = (snowflake: string) => Number(BigInt(snowflake) >> 22n);
 const isStarting = ({ pending }: DmState) => pending !== undefined && isFresh(pending.base);
 const isStartReady = ({ ready }: DmState) => ready !== undefined && isFresh(ready.session.base);
 
-const warn = (state: DmState, offer: Offer): Result => ({
-    state: { ...state, isSecure: true, offer, unanswered: state.offer?.kind === "new" ? state.offer : state.unanswered },
-    events: ["warning"]
-});
+const hasSession = (offer: Offer | undefined): offer is Extract<Offer, { session: Session; }> => offer !== undefined && "session" in offer;
+
+/** Keys that the user didn't want come first, because the others are in the order that they were used in */
+const addDeclined = (history: OldKey[], session: Session) => [toOld(session, NO_KEY_ID, 0, true), ...history.filter(({ keyId }) => keyId !== session.keyId)];
+
+function warn(state: DmState, offer: Offer): Result {
+    const old = state.offer;
+    if (!hasSession(old)) return { state: { ...state, offer, unanswered: old?.kind === "new" ? old : state.unanswered }, events: ["warning"] };
+    // Somebody already uses that key, so this is more important than what comes after it
+    if (!hasSession(offer)) return { state: { ...state, unanswered: "init" in offer ? offer : state.unanswered }, events: ["warning"] };
+    return { state: { ...state, offer, history: addDeclined(state.history, old.session) }, events: ["warning"] };
+}
 
 const toOld = ({ epoch, keyId, secret }: MessageKey, previous: string, until: number, isRevoked: boolean): OldKey => ({ epoch, keyId, secret, previous, until, isRevoked });
 
@@ -148,15 +158,18 @@ interface Switch {
     previous?: string;
     /** The new key was made with the old one. Otherwise the user decided to start from the beginning */
     isContinued: boolean;
-    /** Whether a start from the beginning that isn't finished yet goes on */
-    isKept: boolean;
+    /** Whether a start from the beginning that isn't finished yet goes on. "ready": only if its confirmation may be in the chat already */
+    isKept: boolean | "ready";
 }
 
 function switchTo(state: DmState, session: Session, time: number, now: number, { previous, isContinued, isKept }: Switch): Result {
     const { session: old, pending, ready } = state;
-    const isBusy = isKept && (state.offer !== undefined || state.approval !== undefined || isStarting(state) || isStartReady(state));
+    const isBusy = isKept === true && (state.offer !== undefined || state.approval !== undefined || isStarting(state) || isStartReady(state));
     const canStay = (base: string) => isBusy && isFresh(base);
-    const isReadyKept = ready !== undefined && canStay(ready.session.base);
+    const isReadyKept = ready !== undefined && (canStay(ready.session.base) || isKept === "ready" && isFresh(ready.session.base));
+    const replies = filterReplies(state.replies, reply => canStay(reply.session.base) && reply.session.keyId !== session.keyId);
+    // Only the last one that the user accepted can still replace a key that was made from the beginning
+    const keepAccepted = (all: DmState["replies"]) => Object.fromEntries(Object.entries(all).map(([init, reply]) => [init, init.split(" ")[0] === state.approval?.init ? reply : { ...reply, isDeclined: true }]));
     return {
         state: {
             ...state,
@@ -170,14 +183,15 @@ function switchTo(state: DmState, session: Session, time: number, now: number, {
             ready: isReadyKept ? ready : undefined,
             lastConfirm: ready && !isReadyKept ? undefined : state.lastConfirm,
             otherInit: undefined,
-            replies: filterReplies(state.replies, reply => canStay(reply.session.base) && reply.session.keyId !== session.keyId),
+            replies: isContinued ? replies : keepAccepted(replies),
             answers: { count: 0, since: now },
-            offer: isKept ? state.offer : undefined,
-            approval: isKept ? state.approval : undefined,
-            history: old ? [...state.history, toOld(old, state.previous, time, !isContinued)] : state.history,
+            offer: isKept === true ? state.offer : undefined,
+            approval: isKept === true ? state.approval : undefined,
+            history: [...state.history, ...(old ? [toOld(old, state.previous, time, !isContinued)] : [])].filter(({ keyId }) => keyId !== session.keyId),
             open: isBusy ? state.open : [],
             unanswered: isKept ? state.unanswered : undefined,
             missing: undefined,
+            isRestored: undefined,
             resend: [],
             resent: {}
         },
@@ -186,6 +200,12 @@ function switchTo(state: DmState, session: Session, time: number, now: number, {
 }
 
 const isKnown = ({ session, history }: DmState, keyId: string) => session?.keyId === keyId || history.some(key => key.keyId === keyId);
+
+/** Replies have a root, which has to be gone once their key was replaced */
+const forgetOldRoots = ({ state, events }: Result): Result => {
+    const isOld = ({ session }: Reply) => isKnown(state, session.keyId);
+    return Object.values(state.replies).some(isOld) ? { state: { ...state, replies: filterReplies(state.replies, reply => !isOld(reply)) }, events } : { state, events };
+};
 
 /** Where a confirmed key comes from */
 type Source =
@@ -213,7 +233,7 @@ function commit(state: DmState, chat: Chat, session: Session, init: string | und
 
     if (!isFresh(session.base)) {
         if (session.base === current?.keyId) return switchTo(state, session, time, now, { isContinued: true, isKept: true });
-        if (offer && "session" in offer && session.base === offer.session.keyId) {
+        if (hasSession(offer) && session.base === offer.session.keyId) {
             const older = toOld(offer.session, NO_KEY_ID, time, false);
             return unchanged({ ...state, offer: { ...offer, session }, history: [...state.history, older] });
         }
@@ -263,11 +283,11 @@ const declineReplies = (replies: DmState["replies"]) =>
 
 const isRecent = (time: number, now: number) => now - time < EXCHANGE_MS;
 
-export const shouldRotate = ({ session, pending, ready, offer, approval, otherInit, replies, since, messages }: DmState, now: number) =>
+export const shouldRotate = ({ session, pending, ready, offer, approval, otherInit, replies, since, messages, isRestored }: DmState, now: number) =>
     session !== undefined && !pending && !ready && !offer && !approval
     && !(otherInit && isRecent(otherInit.time, now))
     && !Object.values(replies).some(({ time, isDeclined }) => !isDeclined && isRecent(time, now))
-    && (now - since >= ROTATE_AFTER_MS || messages >= ROTATE_AFTER_MESSAGES);
+    && (isRestored || now - since >= ROTATE_AFTER_MS || messages >= ROTATE_AFTER_MESSAGES);
 
 export function rotate(state: DmState, chat: Chat, random: Random): DmState {
     if (!state.session) return state;
@@ -292,10 +312,10 @@ export function accept(state: DmState, chat: Chat, offer: Offer, now: number, ra
     if (state.offer !== offer) return state;
     const accepted: DmState = { ...state, offer: undefined };
     if (offer.kind === "device" || offer.kind === "confirmed") {
-        return shareKeys(switchTo(accepted, offer.session, now, now, { isContinued: false, isKept: false }).state, chat, random);
+        return shareKeys(switchTo(accepted, offer.session, now, now, { isContinued: false, isKept: "ready" }).state, chat, random);
     }
     if (offer.kind === "new") {
-        return answer({ ...accepted, approval: state.isSecure ? { init: offer.hash } : undefined, answers: { count: 0, since: 0 } }, chat, readInit(offer.init), now, random);
+        return answer({ ...accepted, replies: declineReplies(state.replies), approval: state.isSecure ? { init: offer.hash } : undefined, answers: { count: 0, since: 0 } }, chat, readInit(offer.init), now, random);
     }
     return start(accepted, chat, random);
 }
@@ -305,9 +325,9 @@ export function decline(state: DmState): DmState {
     const { offer, history } = state;
     const replies = declineReplies(state.replies);
     const next: DmState = { ...state, offer: undefined, approval: undefined, pending: isStarting(state) ? undefined : state.pending, replies };
-    if (!offer || !("session" in offer)) return next;
+    if (!hasSession(offer)) return next;
     // Others use it, so what they write should stay readable
-    return { ...next, history: [...history, toOld(offer.session, NO_KEY_ID, 0, true)], replies: filterReplies(replies, ({ session }) => session.keyId !== offer.session.keyId) };
+    return { ...next, history: addDeclined(history, offer.session), replies: filterReplies(replies, ({ session }) => session.keyId !== offer.session.keyId) };
 }
 
 /** keyId is that of the code that the user compared */
@@ -407,10 +427,11 @@ function handleRequest(state: DmState, chat: Chat, bytes: Uint8Array, messageId:
         const reply = Object.entries(state.replies).find(([init, { isMine, isPosted, isDeclined }]) => isMine && isPosted && !isDeclined && init.startsWith(wantedId))?.[1];
         // The partner didn't see that there is a newer init
         const isIgnored = state.open.some(hash => hash.startsWith(wantedId)) && state.pending?.isPosted;
-        found = reply?.bytes ?? (isIgnored ? state.pending!.init : undefined);
         const { unanswered } = state;
-        if (!found && !state.offer && unanswered?.hash.startsWith(wantedId)) {
-            const { base } = readInit(unanswered.init);
+        const isUnanswered = unanswered?.hash.startsWith(wantedId);
+        const base = isUnanswered ? readInit(unanswered!.init).base : state.pending?.base;
+        found = reply?.bytes ?? (isIgnored && base === state.pending!.base ? state.pending!.init : undefined);
+        if (!found && !state.offer && isUnanswered && unanswered && base) {
             if (!isFresh(base) && base === state.previous) {
                 // Maybe they only miss the confirmation. If they still wait after that, they really use the key from before
                 if (unanswered.isAsked) return warn({ ...state, unanswered: undefined }, { kind: "old", init: unanswered.init, hash: unanswered.hash });
@@ -486,7 +507,7 @@ function handleOwn(state: DmState, chat: Chat, type: number, bytes: Uint8Array, 
         return commit(state, chat, box.session, state.replyInits[toHex(replyHash)], messageId, now, { kind: "device", previous: box.previous, isConfirmedByPartner: false }, random);
     }
     if (type === Type.Devices && chat.linkKey) {
-        return handleDeviceKeys(state, openDevicesMessage(bytes, chat.linkKey, chat.userId, chat.channelId), messageId, now);
+        return handleDeviceKeys(state, openDevicesMessage(bytes, chat.linkKey, chat.userId, chat.channelId), getTime(messageId), now);
     }
     if (type === Type.Request) {
         const { wanted, id } = readRequest(bytes);
@@ -508,13 +529,13 @@ export function handle(state: DmState, chat: Chat, { id, senderId, text }: ChatM
     if (!message) return unchanged(state);
     const { type, bytes } = message;
     try {
-        if (senderId === chat.userId) return handleOwn(state, chat, type, bytes, id, now, random);
+        if (senderId === chat.userId) return forgetOldRoots(handleOwn(state, chat, type, bytes, id, now, random));
         if (senderId !== chat.partnerId) return unchanged(state);
         switch (type) {
-            case Type.Init: return handleInit(state, chat, bytes, id, now, random);
+            case Type.Init: return forgetOldRoots(handleInit(state, chat, bytes, id, now, random));
             case Type.Reply: return handleReply(state, chat, bytes, random);
-            case Type.Confirm: return handleConfirm(state, chat, bytes, id, now, random);
-            case Type.Request: return handleRequest(state, chat, bytes, id, now, random);
+            case Type.Confirm: return forgetOldRoots(handleConfirm(state, chat, bytes, id, now, random));
+            case Type.Request: return forgetOldRoots(handleRequest(state, chat, bytes, id, now, random));
             default: return unchanged(state);
         }
     } catch {
@@ -545,7 +566,7 @@ export const getRequests = ({ session, pending, replies, missing }: DmState) => 
 /** The key to send with. "blocked" means that nothing can be sent, not even with a password. Undefined means that no device of the user had a key */
 export const getSendKey = (state: DmState): MessageKey | "blocked" | undefined => {
     if (!state.isSecure) return;
-    if (!state.session || state.offer || state.approval || isStartReady(state)) return "blocked";
+    if (!state.session || state.offer || state.approval || isStartReady(state) || state.isRestored) return "blocked";
     return state.session;
 };
 
@@ -564,7 +585,7 @@ export function findKey({ session, replies, history, offer }: DmState, keyId: st
 /** Call this for each message of the partner, and only after it could be decrypted. It shows that they use the key, if the confirmation is missing */
 export function confirmByUse(state: DmState, chat: Chat, keyId: string, messageId: string, now: number, random: Random): Result {
     const found = Object.entries(state.replies).find(([, { session }]) => session.keyId === keyId);
-    return found ? commitReply(state, chat, found[0], found[1], messageId, now, random) : unchanged(state);
+    return found ? forgetOldRoots(commitReply(state, chat, found[0], found[1], messageId, now, random)) : unchanged(state);
 }
 
 /** All keys in the order that they were used in, for linked devices and backups */
@@ -574,44 +595,65 @@ export const getEntries = ({ session, previous, isVerified, history }: DmState):
 ];
 
 /**
- * Takes keys from a linked device, the QR codes of one, or a backup.
+ * Takes keys from a linked device, or from its QR codes. time is that of the message or the codes.
  * This only goes forward from the current key, so old messages can't bring back an old one
  */
-export function handleDeviceKeys(state: DmState, entries: Entry[], messageId: string, now: number): Result {
-    if (!entries.length) return unchanged(state);
-    const isBeforeStart = (i: number) => entries[i + 1]?.epoch === 1;
-    const old = entries
-        .map((entry, i) => ({ entry, isRevoked: isBeforeStart(i) }))
-        .filter(({ entry }) => entry.kind === EntryKind.ReadOnly)
-        .map(({ entry, isRevoked }) => toOld(entry, entry.previous, entry.until, isRevoked));
+export function handleDeviceKeys(state: DmState, entries: Entry[], time: number, now: number): Result {
+    // There was a key, but that device doesn't have it either
+    const newest = entries.at(-1);
+    if (!newest) return unchanged({ ...state, isSecure: true });
+
+    const old = entries.filter(({ kind }) => kind === EntryKind.ReadOnly).map(entry => {
+        const next = entries.find(({ previous }) => previous === entry.keyId);
+        return toOld(entry, entry.previous, entry.until, !next || next.epoch === 1);
+    });
     const addOld = (to: DmState): DmState => {
         const missing = old.filter(({ keyId }) => !isKnown(to, keyId));
-        const next = { ...to, isSecure: true, history: [...missing, ...to.history].sort((a, b) => a.until - b.until) };
-        return { ...next, replies: filterReplies(next.replies, ({ session }) => !isKnown(next, session.keyId)) };
+        const history = [...missing, ...to.history].sort((a, b) => a.until - b.until);
+        return forgetOldRoots(unchanged({ ...to, isSecure: true, history })).state;
     };
+    if (newest.kind !== EntryKind.Current) return unchanged(addOld(state));
 
-    const newest = entries.at(-1)!;
-    const isCurrent = newest.kind === EntryKind.Current;
-    if (!isCurrent || isKnown(state, newest.keyId)) {
-        const isSame = isCurrent && state.session?.keyId === newest.keyId;
-        return unchanged(addOld(isSame && newest.isVerified ? { ...state, isVerified: true } : state));
+    const { session: current, offer } = state;
+    const isReplacedThere = (keyId: string) => old.some(key => key.keyId === keyId);
+    if (current?.keyId === newest.keyId) {
+        // The user decided for this key on the other device
+        const isSettled = offer?.kind === "device" && isReplacedThere(offer.session.keyId);
+        return unchanged(addOld({ ...state, offer: isSettled ? undefined : offer, isVerified: state.isVerified || newest.isVerified }));
     }
 
     const base = newest.epoch > 1 ? newest.previous : NO_KEY_ID;
     const session: Session = { epoch: newest.epoch, keyId: newest.keyId, root: newest.secret, secret: derive(newest.secret, "history"), base, initiatorId: "0" };
-    const from = state.session ? entries.findIndex(({ previous }) => previous === state.session!.keyId) : 0;
-    const path = entries.slice(from);
-    const isConnected = path.every(({ previous }, i) => i === 0 || previous === path[i - 1].keyId);
-    if (state.session && (from < 0 || !isConnected)) return warn(addOld(state), { kind: "device", session });
+    if (isKnown(state, newest.keyId)) {
+        // The user decided for the other key on both devices at once
+        const isSwapped = current !== undefined && isReplacedThere(current.keyId) && state.history.some(({ keyId, isRevoked }) => keyId === newest.keyId && isRevoked);
+        return isSwapped ? warn(addOld(state), { kind: "device", session }) : unchanged(addOld(state));
+    }
 
-    const isContinued = state.session !== undefined && path.every(({ epoch }) => epoch > 1);
-    const { state: next, events } = switchTo(state, session, entries[from - 1]?.until || getTime(messageId), now, { previous: newest.previous, isContinued, isKept: isContinued });
+    // From the newest key back to the current one
+    const path = [newest];
+    while (current && path[0].previous !== current.keyId) {
+        const before = entries.find(({ keyId }) => keyId === path[0].previous);
+        if (!before || path.includes(before)) return warn(addOld(state), { kind: "device", session });
+        path.unshift(before);
+    }
+    const isDeclined = path.some(({ keyId }) => state.history.some(key => key.keyId === keyId && key.isRevoked));
+    if (isDeclined) return warn(addOld(state), { kind: "device", session });
+
+    const isContinued = current !== undefined && path.every(({ epoch }) => epoch > 1);
+    const replacedAt = entries.find(({ keyId }) => keyId === current?.keyId)?.until || time;
+    const { state: next, events } = switchTo(state, session, replacedAt, now, { previous: newest.previous, isContinued, isKept: isContinued });
     // Whether the other device answered the init that the user is asked about here
-    const { offer } = state;
     const answered = Object.entries(state.replies).filter(([, reply]) => path.some(({ keyId }) => keyId === reply.session.keyId)).map(([init]) => init.split(" ")[0]);
     const isOther = offer?.kind === "new" && !answered.includes(offer.hash);
     return {
         state: { ...addOld(next), isVerified: newest.isVerified || next.isVerified, offer: isOther ? offer : next.offer },
         events
     };
+}
+
+/** Takes keys from a backup. Its current key may be an old one that somebody stole, so it isn't verified and only used to get a new one */
+export function restoreBackup(state: DmState, entries: Entry[], time: number, now: number): Result {
+    const { state: next, events } = handleDeviceKeys(state, entries.map(entry => ({ ...entry, isVerified: false })), time, now);
+    return { state: next.session === state.session ? next : { ...next, isVerified: false, isRestored: true }, events };
 }

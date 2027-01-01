@@ -222,6 +222,9 @@ test("everybody uses the newest group key, and only sends if it is safe", () => 
     // Somebody with an old 1:1 key could have made it
     assert.equal(getGroupSendKey(handleGroupKey(undefined, a.message, a.open(false), false, members), members), undefined);
     assert.equal(handleGroupKey(state, a.message, a.open(true), false, [BOB]), state);
+    // Somebody who wasn't in the group at that time
+    const skipped = handleGroupKey(undefined, a.message, a.open(true), false, [BOB])!;
+    assert.equal(getGroupSendKey(handleGroupKey(skipped, a.message, a.open(true), false, members), members), undefined);
     // The number can't be used up
     const last = { ...state, epoch: 2 ** 31 };
     assert.equal(create(ALICE, BOB, last).message.epoch, 2 ** 31);

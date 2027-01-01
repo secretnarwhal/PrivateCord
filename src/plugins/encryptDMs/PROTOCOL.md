@@ -194,8 +194,9 @@ Discord's order is the same for everybody, so both decide the same. A rule like 
 | `unlinked`: "A device of yours that isn't linked started a secure chat" | An own first CONFIRM whose box can't be opened | A fresh INIT is posted |
 
 - Nothing can be sent, **not with the old key, a password or unencrypted**, until the user decides and, after accepting, until the new key is confirmed. Received messages can still be read.
-- After accepting, the chat isn't verified anymore. Only what the user was asked about can be accepted. If another INIT comes in the meantime they're asked again.
-- Keep the old key: what the warning was about is ignored, and the old key is used again. This is also possible while waiting for the new one. REPLYs that are already posted are remembered, for the `confirmed` warning.
+- After accepting, the chat isn't verified anymore. Only what the user was asked about can be accepted. If another INIT comes in the meantime they're asked again, and if they accept that one too, **only the last one counts**. A CONFIRM for an earlier REPLY leads to the `confirmed` warning. That also goes for REPLYs from before the current key.
+- While there is a `device` or `confirmed` warning, a new INIT doesn't replace it, because somebody already uses that other key. The user is asked about the INIT after that.
+- Keep the old key: what the warning was about is ignored, and the old key is used again. If somebody already uses the other key, it is kept for reading, with the "Old key" label. This is also possible while waiting for the new one. REPLYs that are already posted are remembered, for the `confirmed` warning.
 - A rotation that finishes in the meantime doesn't take back the warning, and doesn't stop the start from the beginning.
 - Starting from the beginning while there is a key works like accepting: nothing can be sent until the new key is confirmed.
 
@@ -203,7 +204,7 @@ Discord's order is the same for everybody, so both decide the same. A rule like 
 - Without a key here, a confirmed box is used.
 - The CONFIRM is from an own device, and the box has the current key as `PREVIOUS`: use the new key. That device can't take it back anymore.
 - The CONFIRM is from the other person, for a REPLY of an own device: `device` warning, unless the user accepted the same INIT here.
-- The device that did it posts DEVICES as soon as it uses the new key. That takes the warning away by itself, usually within seconds.
+- The device that did it posts DEVICES as soon as it uses the new key, also after accepting a `device` or `confirmed` warning. That takes the warning away by itself, usually within seconds.
 - A confirmed box with an unknown `base` means that something is missing. Ask with REQUEST 4.
 
 **No way back to version 1.** After any device of the user had a key in a chat, the plugin never uses a password or no encryption in it by itself, also if this device doesn't have the key. Turning encryption off is a deliberate choice of the user. Received version 1 messages can be read, but have a "Password only" label.
@@ -311,7 +312,8 @@ For members that the creator has no secure chat with. Anybody who has the key an
 - **Before every message**, the sender compares the member list of the current key with who is in the group now. If they differ, it makes a new key first. So people who left never get a new message, and new people can't read old ones.
 - **The newest GROUP_KEY in the chat is the current one**, also for those who have no copy of it. The same rule as in 1:1 chats, so two at once are no problem. Only those whose sender is in the group now count. A copy that can't be opened is like none. All keys that could be opened are kept to read messages.
 - **A GROUP_KEY or GROUP_SHARE is invalid if it has a copy for somebody who isn't in its member list**, for its sender, or two for the same person. Otherwise somebody outside could make a key with a copy for themselves, and Discord could show it as the user's own.
-- A key id that was the newest before never becomes that again, so repeating an old message does nothing. Remember the last 500.
+- A GROUP_KEY that was handled before never counts again, also if it was ignored then, so repeating an old message does nothing. Remember the last 500 key ids.
+- A device that was just linked, or has no state of a group for another reason, can't know what is old. It makes a new group key before it sends there.
 - The number is the current one + 1, at most 2^31. It is only for people, and never decides anything.
 - **A group key is only used to send if its copy was locked with the 1:1 key that was current when it was opened**, and that chat had no warning. After the user accepted a new key of a member, make a new group key. Somebody with an old 1:1 key could have made it otherwise. With an older 1:1 key it can only be used to read. If the current key can't be used to send, ask for a share, or make a new one.
 - Everybody can open the key from the chat later, so it is used right away. No CONFIRM is needed.
@@ -351,16 +353,19 @@ If there is more than one, they are shown one after the other in a loop, and can
 
 **The codes have private keys in them.** Warn before they are shown, hide them after 2 minutes, and never save or log them.
 
-Both devices then use the desktop's `LINK KEY`. The phone takes the entries with the rules for DEVICES below, and gives all keys that only it had to the desktop with DEVICES, in their chats. If both had a current key for the same chat, that leads to the `device` warning and the user picks one. The phone only handles hidden messages that are newer than the transfer.
+Both devices then use the desktop's `LINK KEY`. The phone takes the entries with the rules for DEVICES below, and gives all keys that only it had to the desktop with DEVICES, in their chats. The time of the codes is used where a message's time would be. If both had a current key for the same chat, both show the `device` warning, and the user picks one on either of them. The phone only handles hidden messages that are newer than the transfer.
 
 ### DEVICES
 
 `magic [6] || 0x30 || SEAL(KDF(LINK KEY, "devices", u64 user || u64 channel), u8 number || ENTRY..., the 7 bytes before)`, with up to 23 entries of this chat, the newest last. Posted after linking, after a fresh start, to answer REQUEST 4, and when a chat was verified on one device. A `LINK KEY` of only zeros is an error here too.
 
-- Entries only lead **forward**: the current key changes only if the entries are an unbroken chain of `PREVIOUS` from the current key to the new one. Another newest key leads to the `device` warning. Keys from the history never come back. So Discord can't bring back an old key by repeating an old message.
-- If a key in that chain has the number 1, the user started from the beginning on the other device, and that replaces what the user was asked about here. Otherwise a warning or start here goes on.
+- Entries only lead **forward**: the current key changes only if the `PREVIOUS` of the newest entry leads back to the current key, over as many entries as needed. Another newest key leads to the `device` warning. Keys from the history never come back. So Discord can't bring back an old key by repeating an old message.
+- If the way there goes over a key that the user declined here, that is a `device` warning too.
+- If a key on the way has the number 1, the user started from the beginning on the other device, and that replaces a start or warning here. Only a `new` warning about an INIT that the other device didn't answer stays. Without a number 1, all warnings and starts here go on.
+- If the newest entry is the current key here, a `device` warning about one of the older entries is gone: the user decided on the other device.
+- If the user accepted on both devices at once, each has the other's key. Both notice that (the current key is an older entry, and the newest entry is a key that was given up here), and warn again.
 - Without a key here, the newest one is used.
-- Older keys are always added for reading, and any entry means that there was a key, so there is no way back to version 1.
+- Older keys are always added for reading. Any DEVICES message or chat in a TRANSFER means that there was a key, also with no entries, so there is no way back to version 1.
 
 ### Unlinking
 
@@ -372,7 +377,7 @@ The remaining devices get a new `LINK KEY` by linking them again. The unlinked d
 
 The key is PBKDF2-HMAC-SHA-256(password as UTF-8, salt, rounds, 32 bytes), with 1000000 rounds. Accept 600000 to 10000000. The password has at least 12 characters, and the UI offers to make one. PBKDF2 and not Argon2, because every platform has a fast, established version of it.
 
-A backup has no `LINK KEY`, so that a stolen old backup can't be used to read newer keys. Its entries are taken with the rules for DEVICES. If keys were rotated after it was made, the other side sees "X's key changed" at the next exchange.
+A backup has no `LINK KEY`, so that a stolen old backup can't be used to read newer keys. Its entries are taken with the rules for DEVICES, but **a current key from a backup isn't verified, and nothing is sent with it**. It is only used to start a rotation right away. If it is still the current one of the other side, the chat works again after that. Otherwise they get a warning. If keys were rotated after it was made, the other side sees "X's key changed" at the next exchange.
 
 ## Libraries
 
