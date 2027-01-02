@@ -129,7 +129,11 @@ function createDiscord(treat: (content: string) => string, { isLate, phrases, ha
         const nonce = String(++count);
         emit({ type: "MESSAGE_CREATE", channelId: CHANNEL, optimistic: true, message: { id: nonce, channel_id: CHANNEL, author: { id: ALICE }, content, ...hasNonce && { nonce } } });
         const message = post(store(content), ALICE, nonce, content);
-        if (!isLost) emit({ type: "MESSAGE_CREATE", channelId: CHANNEL, message: copy(message) });
+        if (!isLost) {
+            // The answer, and then the event that everybody gets
+            emit({ type: "MESSAGE_CREATE", channelId: CHANNEL, optimistic: true, message: copy(message) });
+            emit({ type: "MESSAGE_CREATE", channelId: CHANNEL, message: copy(message) });
+        }
         return message;
     };
     const encrypt = (text: string, editedId?: string) => encryptText(text, discord.now, key, place, createRandom(`${text} ${count++}`), editedId);

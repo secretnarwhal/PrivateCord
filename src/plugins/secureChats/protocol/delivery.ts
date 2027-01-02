@@ -314,7 +314,8 @@ export function createDelivery(platform: DeliveryPlatform, userId: string, saved
         onEvent(event: any) {
             if (isStopped || !state.pending.length) return;
             const { type, channelId, message } = event;
-            if (type === "MESSAGE_CREATE" && event.optimistic) {
+            // The answer to a sent message is also called optimistic, but it has its real id
+            if (type === "MESSAGE_CREATE" && event.optimistic && (!message?.nonce || message.id === message.nonce)) {
                 const entry = state.pending.filter(({ content, messageId }) => content === message?.content && !messageId).pop();
                 if (!entry || !message.nonce) return;
                 entry.nonce = String(message.nonce);
