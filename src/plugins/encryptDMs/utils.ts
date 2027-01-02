@@ -16,8 +16,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-export const AES_LABEL = "AES-256-GCM Encrypted";
-
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 export function uint8ToBase64(bytes: Uint8Array): string {

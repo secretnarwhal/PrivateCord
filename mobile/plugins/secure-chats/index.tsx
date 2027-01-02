@@ -8,7 +8,7 @@ import { getPhrase, reveal } from "../../../src/plugins/secureChats/protocol/car
 import { isEncryptedText, MAX_TEXT_BYTES } from "../../../src/plugins/secureChats/protocol/messages";
 import { defaultPhrases, PhraseSettings } from "../../../src/plugins/secureChats/protocol/phrases";
 import { splitFirst } from "../../../src/plugins/secureChats/protocol/split";
-import { getLabel, PLAIN, PROBLEMS, UNREAD } from "../../../src/plugins/secureChats/protocol/texts";
+import { ENCRYPTED_LABEL, getLabel, PLAIN, PROBLEMS, UNREAD } from "../../../src/plugins/secureChats/protocol/texts";
 import { addCommand, ENCRYPTED, showToast } from "../../shared/discord";
 import { startMedia } from "../../shared/encryptedMedia";
 import { refuse, startMessages } from "../../shared/encryptedMessages";
@@ -199,14 +199,16 @@ export default plugin<Settings>({
                     return result && result.kind !== "text" ? PROBLEMS[result.kind] : "not decrypted";
                 }
                 const labels = [isTextDecrypted && textLabels.get(id), hasDecryptedFiles && fileLabels.get(id)].filter(Boolean);
-                if (!labels.length && (isTextDecrypted || hasDecryptedFiles)) labels.push("encrypted");
+                if (!labels.length && (isTextDecrypted || hasDecryptedFiles)) labels.push(ENCRYPTED_LABEL);
                 // EncryptDMs has its own label for messages with a password
                 if (!ENCRYPTED.test(content) && !shared.passwordMessages.has(id)) {
                     const hasPlainPart = content ? !isTextDecrypted : attachments.some(({ url }) => url.startsWith("https:"));
                     if (!isReadable && isSecureChat(channel_id)) labels.push("not decrypted");
                     if (hasPlainPart && (content || isReadable) && isUnexpectedlyPlain(message)) labels.push(PLAIN);
                 }
-                return Array.from(new Set(labels)).join(", ");
+                // The text and the files can differ, and only what is unusual has more to say
+                const isUnusual = labels.some(label => label && label.startsWith(`${ENCRYPTED_LABEL} · `));
+                return Array.from(new Set(labels)).filter(label => !isUnusual || label !== ENCRYPTED_LABEL).join(", ");
             },
             isEncrypting: channelId => jsonStorage.cache !== undefined && isEncrypting(channelId),
             check,

@@ -5,7 +5,7 @@
  */
 
 import { isEncryptedText, parse } from "../../../src/plugins/secureChats/protocol/messages";
-import { PASSWORD_ONLY } from "../../../src/plugins/secureChats/protocol/texts";
+import { ENCRYPTED_LABEL, PASSWORD_ONLY } from "../../../src/plugins/secureChats/protocol/texts";
 import { addCommand, ENCRYPTED, showToast } from "../../shared/discord";
 import { startMedia } from "../../shared/encryptedMedia";
 import { refuse, startMessages } from "../../shared/encryptedMessages";
@@ -140,7 +140,7 @@ export default plugin<Settings>({
             },
             getLabel({ channel_id, content }, { isReadable, isTextDecrypted, hasDecryptedFiles }) {
                 const isSecure = isSecureChat(channel_id);
-                if (isReadable) return isTextDecrypted || hasDecryptedFiles ? isSecure ? PASSWORD_ONLY : "encrypted" : undefined;
+                if (isReadable) return isTextDecrypted || hasDecryptedFiles ? isSecure ? `${ENCRYPTED_LABEL} · ${PASSWORD_ONLY}` : ENCRYPTED_LABEL : undefined;
                 // SecureChats has its own label for the rest
                 if (isEncrypting(channel_id) && !isEncryptedText(content) && (!isSecure || isEncrypted(content))) return "not decrypted";
             },

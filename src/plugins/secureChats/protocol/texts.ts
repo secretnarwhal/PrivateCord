@@ -34,13 +34,14 @@ export const PROBLEMS: Record<Exclude<ReadResult["kind"], "text">, string> = {
 };
 
 export const PLAIN = "Not encrypted";
+export const ENCRYPTED_LABEL = "Encrypted";
 /** Somebody who knows the password could have written it */
 export const PASSWORD_ONLY = "Password only";
 
 /** What is shown under a message or file of a secure chat. getName returns the name of a member */
-export function getLabel(result: { epoch: number; time: number; isOutdated: boolean; isWrongTime: boolean; isCopy?: boolean; sharedBy?: string; }, getName: (id: string) => string) {
+export function getLabel(result: { time: number; isOutdated: boolean; isWrongTime: boolean; isCopy?: boolean; sharedBy?: string; }, getName: (id: string) => string) {
     return [
-        `Encrypted with key ${result.epoch}`,
+        ENCRYPTED_LABEL,
         result.isOutdated && "Old key: somebody who stole it could have written this",
         result.isWrongTime && `Written on ${new Date(result.time).toLocaleString()}`,
         result.sharedBy && `Shared by ${result.sharedBy === "0" ? "somebody in this group" : getName(result.sharedBy)}`,
