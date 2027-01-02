@@ -6,7 +6,7 @@
 
 // What the menu of a chat shows while encryption is set up there. It goes on while the menu is closed
 
-import type { Engine, Progress } from "./engine";
+import { Engine, isSplit, Progress } from "./engine";
 import { NO_KEY_ID } from "./handshake";
 import { SETUP } from "./texts";
 
@@ -50,7 +50,11 @@ const PARTS: Record<Step, [number, number]> = { reading: [0.05, 0.6], creating: 
 
 const isReady = (engine: Engine, channelId: string) => {
     const { dm, group } = engine.getRecord(channelId) ?? {};
-    if (group) return engine.getGroupView(channelId).state === "in";
+    if (group) {
+        const view = engine.getGroupView(channelId);
+        // If nobody else can read it, the menu says so, and "Ready" would hide that
+        return view.state === "in" && !isSplit(view);
+    }
     const isStarting = [dm?.pending?.base, dm?.ready?.session.base].includes(NO_KEY_ID) || dm?.approval !== undefined;
     return dm?.session !== undefined && !dm.offer && !isStarting;
 };
