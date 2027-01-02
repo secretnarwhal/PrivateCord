@@ -57,6 +57,8 @@ const NEW_CHAT_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_QR_KEYS = 400;
 /** A linked device that has no key yet finds one in the messages of this time, because keys are replaced every week */
 const CATCH_UP_MS = ROTATE_AFTER_MS + 24 * 60 * 60 * 1000;
+/** When messages got a short form. Older versions skip those, so after an update this device reads everything since then again */
+const SHORT_SINCE = toSnowflake(Date.UTC(2027, 0, 2));
 export const WRONG_TIME_MS = 10 * 60 * 1000;
 
 export interface Channel {
@@ -127,6 +129,8 @@ export interface ChatRecord {
     unsafe?: string[];
     /** When this device learned that the chat is encrypted */
     secureSince?: number;
+    /** Not in what older versions saved */
+    readsShort?: boolean;
     /** Somebody wrote with this key, and it isn't known yet whether this device just missed it */
     unknownKeyId?: string;
 }
@@ -243,7 +247,9 @@ const inOrder = <T>(items: T[], action: (item: T) => unknown): Promise<unknown> 
 
 export function createEngine(platform: Platform, userId: string, account: Account, saved: Record<string, ChatRecord>) {
     const { random, now } = platform;
-    const records: Record<string, ChatRecord> = Object.fromEntries(Object.entries(saved).map(([id, record]) => {
+    const records: Record<string, ChatRecord> = Object.fromEntries(Object.entries(saved).map(([id, old]) => {
+        const isSkipped = !old.readsShort && old.cursor !== undefined && isAfter(old.cursor, SHORT_SINCE);
+        const record = { ...old, readsShort: true, cursor: isSkipped ? SHORT_SINCE : old.cursor };
         if (!record.group) return [id, record];
         const group = upgradeGroup(record.group, userId);
         // Version 1.1 didn't notice who left and came back
@@ -265,7 +271,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         if (!runtime) runtimes.set(channelId, runtime = { queue: Promise.resolve(), isSynced: false, isScheduled: false, isSyncing: false, isChecking: false, failures: 0, posts: new Map(), inFlight: new Map(), unseenKeys: 0, isSharing: false, isReplacing: false, isSearching: false, isSearched: false });
         return runtime;
     };
-    const getRecord = (channelId: string): ChatRecord => records[channelId] ?? { posted: {}, requests: {} };
+    const getRecord = (channelId: string): ChatRecord => records[channelId] ?? { posted: {}, requests: {}, readsShort: true };
     const getUserIds = (channelId: string) => [...platform.getChannel(channelId)?.userIds ?? [], userId];
     const getGroup = (channelId: string) => getRecord(channelId).group ?? createGroup();
     const getPair = (channelId: string, memberId: string): Pair => getGroup(channelId).pairs[memberId] ?? { dm: createState(), proofs: {}, posted: {} };

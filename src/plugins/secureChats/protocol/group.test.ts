@@ -12,10 +12,11 @@ import { test } from "node:test";
 import { toHex } from "./bytes";
 import { createRandom } from "./createVectors";
 import { ROTATE_AFTER_MS } from "./dm";
-import { ChatRecord } from "./engine";
+import { ChatRecord, RawMessage } from "./engine";
 import { createGroupKey, createHistory, createJoin, createPair, readGroupKey, readJoin, shareGroupKey } from "./group";
 import { createInit, createReply, readInit } from "./handshake";
 import { createRequest, encryptText, parse, toText, Type, Wanted } from "./messages";
+import { shorten } from "./short";
 import { ALICE, BOB, CAROL, createDiscord, createGroup as create, DAVE, Device, Discord, ERIN, getGroup, getStates, GROUP, letIn, link, names, only, removeMember as remove, startGroup } from "./simulation";
 
 const getKeyId = (device: Device) => getGroup(device)?.current?.keyId;
@@ -495,6 +496,50 @@ test("somebody who missed a deleted key asks for it and doesn't go on with the o
     assert.equal(discord.see(bob, GROUP, secret), "without carol");
     assert.equal(discord.see(alice, GROUP, answer), "answer");
     assert.equal(discord.see(carol, GROUP, answer), "missing");
+});
+
+test("whoever had a version that couldn't read short messages catches up after the update", async () => {
+    const { discord, devices } = create(ALICE, BOB, CAROL, DAVE);
+    const [alice, bob, carol, dave] = devices;
+    const dm = discord.getDm(ALICE, CAROL);
+    await discord.connect(alice, carol);
+    await startGroup(discord, alice, bob, carol, dave);
+    for (const device of devices) await discord.say(device, GROUP, "x");
+    await discord.pass(ROTATE_AFTER_MS);
+
+    carol.isOld = true;
+    const messages: [channelId: string, sent: RawMessage | string][] = [];
+    const say = async (device: Device, channelId = GROUP) => {
+        messages.push([channelId, await discord.say(device, channelId, "x")]);
+        // Also one without a phrase
+        const key = await device.engine.prepareSend(channelId);
+        assert(typeof key === "object");
+        const text = device.engine.encrypt(channelId, "x", key);
+        messages.push([channelId, discord.send(channelId, device.userId, device.isOld ? text : shorten(text))]);
+        await discord.pass();
+    };
+    await say(alice);
+    await say(alice, dm);
+    await say(carol);
+    await say(carol, dm);
+    await remove(discord, alice, DAVE);
+    for (const device of [bob, carol, alice]) await say(device);
+    await discord.pass(5 * 86_400_000);
+    assert.notEqual(getKeyId(carol), getKeyId(alice));
+    assert(messages.some(([channelId, message]) => discord.see(carol, channelId, message) !== "x"));
+
+    carol.isOld = false;
+    for (const record of Object.values(carol.disk)) delete (record as ChatRecord).readsShort;
+    await carol.restart();
+    await discord.pass();
+    for (const [channelId, message] of messages) for (const device of [alice, carol]) assert.equal(discord.see(device, channelId, message), "x");
+    assert.deepEqual(getGroup(carol).current?.allowedIds, [ALICE, BOB, CAROL]);
+    await assertSame(discord, alice, bob, carol);
+    // The new key that both wanted a week ago
+    for (const device of [carol, alice]) await say(device, dm);
+    const [first, second] = [alice, carol].map(({ engine }) => engine.getRecord(dm)!.dm!.session!);
+    assert.equal(first.epoch, 2);
+    assert.equal(first.keyId, second.keyId);
 });
 
 test("linked devices share a group, also if it was started without anybody else", async () => {

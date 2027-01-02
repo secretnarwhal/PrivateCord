@@ -118,6 +118,8 @@ Turn short messages into the long form right when they are read, and compare onl
 
 The dot isn't markdown, a mention, a command or a character of base64, and doesn't fit any pattern of version 1. `vectors.json` has both forms of each type in `short`, and texts that are no messages in `notShort`. QR codes, and messages inside of phrases and other messages, don't have a short form.
 
+SecureChats up to 1.1.1-beta5 and Aliucord up to 1.2.2 only know the long form. They show short messages as text that isn't encrypted, skip the keys in them, and go on with their last key, which the others can still read. They may also keep writing with a key that somebody who was removed has. After the update, a device has to read everything since 2027-01-02 again once (the TypeScript version notes that in `readsShort` of each chat). Then it finds the keys that it skipped, who was removed, and all texts.
+
 ### Invisible text
 
 So that the chat isn't full of base64, a text (type `0x01`) can be hidden inside of a phrase that the sender chose, like "Encrypted message" (the default) or an emoji. People without the plugin only see the phrase. The bytes of the message are the same, so for everything else in this document it makes no difference how it was posted. The phrase isn't encrypted or protected. Once the message is decrypted, don't show it.
