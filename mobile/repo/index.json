@@ -82,7 +82,7 @@
             "icon": "LockIcon",
             "channels": {
                 "latest": "1.4.2",
-                "beta": "1.4.3-beta2"
+                "beta": "1.4.3-beta3"
             },
             "versions": {
                 "1.4.2": {
@@ -115,6 +115,19 @@
                     "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.encrypt-dms@1.4.3-beta2.zip",
                     "sha256": "26bf79b3a6f946a039028054abfcd8d74c7273274258a45708b76a56126b4a55",
                     "size": 52887,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                },
+                "1.4.3-beta3": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.encrypt-dms@1.4.3-beta3.zip",
+                    "sha256": "9cd495c97379b17c3118d33a16c18e73029ee51457479e09af41ef45693ff258",
+                    "size": 53975,
                     "dependencies": {
                         "valenced.api": {
                             "version": ">=1 <2"
@@ -205,7 +218,7 @@
             "icon": "ShieldIcon",
             "channels": {
                 "latest": "1.1.0",
-                "beta": "1.1.1-beta6"
+                "beta": "1.1.1-beta7"
             },
             "versions": {
                 "1.1.0": {
@@ -277,6 +290,19 @@
                     "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.secure-chats@1.1.1-beta6.zip",
                     "sha256": "14d80e472774a7054a544351f14fb3157aa1e92d2bf34615a6ad2e9b0a6b8f4e",
                     "size": 408807,
+                    "dependencies": {
+                        "valenced.api": {
+                            "version": ">=1 <2"
+                        },
+                        "discord": {
+                            "version": "*"
+                        }
+                    }
+                },
+                "1.1.1-beta7": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.secure-chats@1.1.1-beta7.zip",
+                    "sha256": "6a5a0107311f8f300a70109cdc0370c4b8a54ef1df6420b77953d79917bd184d",
+                    "size": 409882,
                     "dependencies": {
                         "valenced.api": {
                             "version": ">=1 <2"
