@@ -56,7 +56,7 @@ async function decryptFile(message: Message, bytes: Uint8Array, keys: { key: str
 }
 
 export function EncryptDMsAccessory({ message }: { message: Message; }) {
-    const { autoDecodeReceived, linkPreviews } = settings.use(["autoDecodeReceived", "aesSecret", "linkPreviews"]);
+    const { autoDecodeReceived, linkPreviews, previewEverySite } = settings.use(["autoDecodeReceived", "aesSecret", "linkPreviews", "previewEverySite"]);
     userKeys.use();
     channelKeys.use();
     useEngine();
@@ -126,7 +126,7 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
                     </button>
                 </span>
                 {files}
-                {linkPreviews && <LinkPreviews text={text} />}
+                {linkPreviews && <LinkPreviews text={text} isEverySiteAllowed={previewEverySite} />}
             </div>
         </div>
     );

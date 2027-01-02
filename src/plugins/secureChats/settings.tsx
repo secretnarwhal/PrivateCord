@@ -26,8 +26,13 @@ import { openSettingsModal } from "./SettingsModal";
 export const settings = definePluginSettings({
     linkPreviews: {
         type: OptionType.BOOLEAN,
-        description: "Show a click-to-load preview button for links in decrypted messages (desktop only). Nothing is fetched until you click — and clicking reveals your IP to that link's server, which is why it isn't automatic.",
+        description: "Show previews of links in encrypted messages (desktop only). Well-known sites like YouTube and Tenor load by themselves, others when you click",
         default: true,
+    },
+    previewEverySite: {
+        type: OptionType.BOOLEAN,
+        description: "Load previews of links to every site by themselves. Whoever owns the site can then see your IP address, also if they sent you the link for that",
+        default: false,
     },
     manageSettings: {
         type: OptionType.COMPONENT,

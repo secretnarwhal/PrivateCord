@@ -18,12 +18,14 @@
 
 // Runs in the Electron MAIN process (Node) — no CORS — so it can fetch arbitrary
 // link targets to build an on-device preview, the way Signal/WhatsApp generate
-// link previews locally instead of leaking the URL to a server. This is only ever
-// invoked on an explicit user click (see LinkPreview.tsx), never automatically,
-// because fetching a link reveals the user's IP to that host.
+// link previews locally instead of leaking the URL to a server. Fetching a link
+// reveals the user's IP to that host, so without a click or a setting it only
+// connects to well-known sites (isKnownOnly), also after redirects.
 
 import { promises as dns } from "dns";
 import { IpcMainInvokeEvent } from "electron";
+
+import { isKnownSite } from "./knownSites";
 
 export type LinkPreviewResult =
     | { ok: true; kind: "media"; mediaType: "image" | "video" | "audio"; url: string; }
@@ -73,12 +75,13 @@ async function guardHost(hostname: string): Promise<void> {
 
 // fetch with manual redirect following so every hop is re-validated against the
 // private-IP guard (a public URL must not be able to bounce us to an internal one).
-async function safeFetch(startUrl: string, signal: AbortSignal): Promise<Response> {
+async function safeFetch(startUrl: string, signal: AbortSignal, isKnownOnly: boolean): Promise<Response> {
     let current = startUrl;
     for (let i = 0; i <= MAX_REDIRECTS; i++) {
         const parsed = new URL(current);
         if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
             throw new Error("Unsupported protocol");
+        if (isKnownOnly && !isKnownSite(current)) throw new Error("It leads to another site");
         await guardHost(parsed.hostname);
 
         const res = await fetch(parsed.href, {
@@ -166,11 +169,11 @@ function absolutize(value: string | undefined, base: string): string | undefined
     }
 }
 
-export async function fetchLinkPreview(_: IpcMainInvokeEvent, url: string): Promise<LinkPreviewResult> {
+export async function fetchLinkPreview(_: IpcMainInvokeEvent, url: string, isKnownOnly: boolean): Promise<LinkPreviewResult> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-        const res = await safeFetch(url, controller.signal);
+        const res = await safeFetch(url, controller.signal, isKnownOnly);
         if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
 
         const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
@@ -230,11 +233,11 @@ export async function fetchLinkPreview(_: IpcMainInvokeEvent, url: string): Prom
  * fetched here render fine where a direct <img src="https://other-host/…"> is
  * silently blocked. Same SSRF guard and redirect re-validation as fetchLinkPreview.
  */
-export async function fetchMedia(_: IpcMainInvokeEvent, url: string): Promise<FetchBytesResult> {
+export async function fetchMedia(_: IpcMainInvokeEvent, url: string, isKnownOnly: boolean): Promise<FetchBytesResult> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), MEDIA_FETCH_TIMEOUT_MS);
     try {
-        const res = await safeFetch(url, controller.signal);
+        const res = await safeFetch(url, controller.signal, isKnownOnly);
         if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
 
         const mimeType = (res.headers.get("content-type") ?? "").toLowerCase().split(";")[0].trim();

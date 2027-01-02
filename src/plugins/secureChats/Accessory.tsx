@@ -40,7 +40,7 @@ async function decryptFile(message: Message, bytes: Uint8Array) {
 }
 
 export function Accessory({ message }: { message: Message; }) {
-    const { linkPreviews } = settings.use(["linkPreviews"]);
+    const { linkPreviews, previewEverySite } = settings.use(["linkPreviews", "previewEverySite"]);
     const engine = useEngine();
     const record = engine?.getRecord(message.channel_id);
     const result = useMemo(() => readMessage(message), [engine, record?.dm?.session, record?.dm?.history, record?.dm?.replies, record?.group?.keys, message.id, message.content, message.editedTimestamp]);
@@ -78,7 +78,7 @@ export function Accessory({ message }: { message: Message; }) {
                     </>
                     : <div className={cl("attachment-error")}>{PROBLEMS[result.kind]}</div>}
                 {files}
-                {text !== undefined && linkPreviews && <LinkPreviews text={text} />}
+                {text !== undefined && linkPreviews && <LinkPreviews text={text} isEverySiteAllowed={previewEverySite} />}
             </div>
         </div>
     );
