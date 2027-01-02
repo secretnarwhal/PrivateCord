@@ -166,6 +166,10 @@ export interface Member {
     exchange?: { channelId: string; partnerId?: string; dm: DmState; };
     /** There is a key with them, or they sent one, so they can be let in now */
     canLetIn: boolean;
+    /** What they sent when they asked, see letIn */
+    wish?: string;
+    /** They were let in, but weren't online since then */
+    isWaiting: boolean;
 }
 
 export interface GroupView {
@@ -1043,9 +1047,13 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         })));
     };
 
-    /** Nobody has to be online for this: the wish to join has a public key, and the answer to it is enough to lock the group key */
-    const letIn = (channelId: string, memberId: string, withHistory: boolean) => decideMember(channelId, memberId, () => {
+    /**
+     * Nobody has to be online for this: the wish to join has a public key, and the answer to it is enough to lock the group key.
+     * wish is the one that the user saw, because another one could come from somebody else
+     */
+    const letIn = (channelId: string, memberId: string, withHistory: boolean, wish = getGroup(channelId).asked[memberId]?.hash) => decideMember(channelId, memberId, () => {
         const { asked: { [memberId]: asked } } = getGroup(channelId);
+        if (asked?.hash !== wish) throw new Error("They asked again in the meantime");
         if (asked && !asked.hasKey) {
             const chat = getPairChat(channelId, memberId);
             let { state } = handle(getState(channelId, memberId), chat, { id: asked.messageId, senderId: memberId, text: toText(asked.init) }, now(), random);
@@ -1078,6 +1086,12 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         return withPlugin.includes(memberId) || getLock(channelId, memberId) || dmId && records[dmId]?.hasPlugin ? "plugin" : "none";
     };
 
+    /** They didn't confirm the answer to their wish to join yet */
+    const isWaiting = (channelId: string, memberId: string) => {
+        const { session, replies = {} } = getExchange(channelId, memberId)?.dm ?? {};
+        return !session && Object.values(replies).some(({ isMine, isPosted, isDeclined, isReplaced }) => isMine && isPosted && !isDeclined && !isReplaced);
+    };
+
     const getGroupState = (channelId: string): GroupView["state"] => {
         const { isSecure, current, next, linked, legacyIds } = getGroup(channelId);
         if (!isSecure) return "none";
@@ -1098,7 +1112,9 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
                 id,
                 state: getMemberState(channelId, id),
                 exchange: getExchange(channelId, id),
-                canLetIn: current !== undefined && !next && (asked[id]?.hasKey === false || getLock(channelId, id) !== undefined)
+                canLetIn: current !== undefined && !next && (asked[id]?.hasKey === false || getLock(channelId, id) !== undefined),
+                wish: asked[id]?.hash,
+                isWaiting: isWaiting(channelId, id)
             }))
         };
     };

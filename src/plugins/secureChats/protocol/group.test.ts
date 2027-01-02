@@ -767,6 +767,39 @@ test("a wish to join that isn't valid is ignored", async () => {
     assert.equal(getGroup(alice).asked[CAROL], undefined);
 });
 
+test("the menu knows who wasn't online since they were let in, and letting in is about the wish that the user saw", async () => {
+    const { discord, devices } = create(ALICE, BOB);
+    const [alice] = devices;
+    await startGroup(discord, alice);
+    const getBob = () => alice.engine.getGroupView(GROUP).members.find(({ id }) => id === BOB)!;
+    const { wish } = getBob();
+    assert(wish && getBob().canLetIn && !getBob().isWaiting);
+    assert.deepEqual(alice.engine.getAttention(GROUP), { count: 1, hasWarning: false });
+
+    // Another one comes while the user looks at the first one
+    const { init } = createInit({ channelId: GROUP, userId: BOB, partnerId: ALICE }, undefined, createRandom("other"));
+    discord.send(GROUP, BOB, toText(createJoin(GROUP, BOB, getKeyId(alice)!, init, {})));
+    await discord.pass();
+    const letting = alice.engine.letIn(GROUP, BOB, false, wish);
+    letting.catch(() => { });
+    await discord.pass();
+    await assert.rejects(letting, /asked again/);
+    assert.equal(getStates(alice)[BOB], "asks");
+
+    const second = create(ALICE, BOB);
+    const [anna, ben] = second.devices;
+    await startGroup(second.discord, anna);
+    ben.isOnline = false;
+    await letIn(second.discord, anna, BOB);
+    const getBen = () => anna.engine.getGroupView(GROUP).members.find(({ id }) => id === BOB)!;
+    assert.deepEqual([getBen().state, getBen().isWaiting], ["in", true]);
+    assert.deepEqual(anna.engine.getAttention(GROUP), { count: 0, hasWarning: false });
+    ben.isOnline = true;
+    void ben.engine.onConnected();
+    await second.discord.pass();
+    assert.deepEqual([getBen().state, getBen().isWaiting], ["in", false]);
+});
+
 let current: Discord | undefined;
 const runRandom = async (seed: number) => {
     const random = createRandom(`group ${seed}`);
@@ -798,9 +831,10 @@ const runRandom = async (seed: number) => {
         const message = await discord.say(device, GROUP, "x").catch(error => `failed: ${error.message}`);
         assert(!wasSecure || message !== "plain", "Sent without a key");
         if (typeof message === "object") {
-            const { current } = getGroup(device)!;
-            assert(current!.allowedIds.every(id => channel.userIds.includes(id)), "Somebody who left gets the key");
-            sent.push({ message, allowedIds: current!.allowedIds });
+            const allowedIds = discord.allowed.get(message.id);
+            assert(allowedIds, "Sent with a key that isn't the current one");
+            assert(allowedIds.every(id => channel.userIds.includes(id)), "Somebody who left gets the key");
+            sent.push({ message, allowedIds });
         }
         return message;
     };

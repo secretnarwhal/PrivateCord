@@ -5,7 +5,7 @@
  */
 
 import * as DataStore from "@api/DataStore";
-import { ChannelStore, useEffect, UserStore, useState } from "@webpack/common";
+import { ChannelStore, RelationshipStore, useEffect, UsernameUtils, UserStore, useState } from "@webpack/common";
 
 export interface KeyedStore<T> {
     ready: Promise<void>;
@@ -68,13 +68,19 @@ export function createKeyedStore<T>(storeKey: string): KeyedStore<T> {
 /** channelId -> true where the user turned encryption off */
 export const disabledChats = createKeyedStore<true>("secureChats_disabled_v1");
 
+/** The name that Discord shows for somebody in DMs and groups */
+export function getDisplayName(userId: string): string {
+    const user = UserStore.getUser(userId);
+    return RelationshipStore.getNickname(userId) || (user ? UsernameUtils.getName(user) : "Somebody");
+}
+
 export function getChannelLabel(channelId: string): string {
     const channel = ChannelStore.getChannel(channelId);
     if (!channel) return channelId;
     const recipients = channel.recipients ?? [];
     if (channel.isDM?.() && recipients.length === 1) return `@${UserStore.getUser(recipients[0])?.username ?? recipients[0]}`;
     if (channel.isPrivate?.()) {
-        return channel.name || recipients.map(id => UserStore.getUser(id)?.username ?? id).join(", ");
+        return channel.name || recipients.map(getDisplayName).join(", ");
     }
     return `#${channel.name}`;
 }

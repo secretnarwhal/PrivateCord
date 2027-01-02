@@ -100,15 +100,22 @@ export function createDiscord() {
         return device;
     };
 
+    /** Who was let in with the key of a message, by its id */
+    const allowed = new Map<string, string[]>();
     const say = async (device: Device, channelId: string, text: string) => {
-        const preparing = device.engine.prepareSend(channelId);
+        // A key can be replaced right after this
+        const sending = device.engine.prepareSend(channelId).then(key => {
+            if (typeof key !== "object") return key ?? "plain";
+            const message = send(channelId, device.userId, hide(device.engine.encrypt(channelId, text, key), "👋"));
+            const { current } = device.engine.getRecord(channelId)?.group ?? {};
+            if (current?.keyId === key.keyId) allowed.set(message.id, current.allowedIds);
+            return message;
+        });
         let isDone = false;
         const done = () => { isDone = true; };
-        preparing.then(done, done);
+        sending.then(done, done);
         for (let i = 0; i < 60 && !isDone; i++) await pass(1000);
-        const key = await preparing;
-        if (typeof key !== "object") return key ?? "plain";
-        return send(channelId, device.userId, hide(device.engine.encrypt(channelId, text, key), "👋"));
+        return sending;
     };
     const see = (device: Device, channelId: string, message: RawMessage | string) => {
         assert(typeof message === "object", `Not sent: ${message}`);
@@ -124,7 +131,7 @@ export function createDiscord() {
         await a.engine.start(getDm(a.userId, b.userId));
         await pass();
     };
-    return { channels, devices, getDm, send, pass, addDevice, say, see, remove, connect, getNow: () => now };
+    return { channels, devices, getDm, send, pass, addDevice, say, allowed, see, remove, connect, getNow: () => now };
 }
 
 export interface Device {

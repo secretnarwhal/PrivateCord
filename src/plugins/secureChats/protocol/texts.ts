@@ -5,7 +5,7 @@
  */
 
 import { Offer } from "./dm";
-import { ReadResult } from "./engine";
+import { GroupView, Member, ReadResult } from "./engine";
 
 /** What to tell the user about an offer. isNew is true if the chat never had a key */
 export const WARNINGS: Record<Offer["kind"], (name: string, isNew: boolean) => { text: string; accept: string; }> = {
@@ -29,12 +29,120 @@ export const PLAIN = "Not encrypted";
 /** Somebody who knows the password could have written it */
 export const PASSWORD_ONLY = "Password only";
 
-/** What is shown under a message or file of a secure chat */
-export function getLabel(result: { epoch: number; time: number; isOutdated: boolean; isWrongTime: boolean; isCopy?: boolean; }) {
+/** What is shown under a message or file of a secure chat. getName returns the name of a member */
+export function getLabel(result: { epoch: number; time: number; isOutdated: boolean; isWrongTime: boolean; isCopy?: boolean; sharedBy?: string; }, getName: (id: string) => string) {
     return [
         `Encrypted with key ${result.epoch}`,
         result.isOutdated && "Old key: somebody who stole it could have written this",
         result.isWrongTime && `Written on ${new Date(result.time).toLocaleString()}`,
+        result.sharedBy && `Shared by ${result.sharedBy === "0" ? "somebody in this group" : getName(result.sharedBy)}`,
         result.isCopy && "Copy of an earlier message"
     ].filter(Boolean).join(" · ");
 }
+
+/** How something is colored. It always has an icon and a text too */
+export type Tone = "good" | "waiting" | "question" | "warning" | "muted";
+
+interface Status {
+    text: string;
+    tone: Tone;
+}
+
+const MEMBERS: Record<Member["state"], Status> = {
+    verified: { text: "Can read this chat, verified", tone: "good" },
+    in: { text: "Can read this chat", tone: "good" },
+    asks: { text: "Wants to join", tone: "question" },
+    "asks-again": { text: "Wants to join with a new device", tone: "question" },
+    ignored: { text: "Wanted to join, and you ignored that", tone: "muted" },
+    joining: { text: "Being let in…", tone: "waiting" },
+    leaving: { text: "Being removed…", tone: "waiting" },
+    plugin: { text: "Has SecureChats, but can't read this chat", tone: "muted" },
+    none: { text: "Needs SecureChats to join", tone: "muted" }
+};
+
+/** The line under the name of a member */
+export function describeMember({ state, exchange, isWaiting }: Member, groupState: GroupView["state"]): Status {
+    if (exchange?.dm.offer) return { text: "Something changed, so check who this is", tone: "warning" };
+    if (groupState === "none") return exchange?.dm.session ? { text: "Can read it right away", tone: "good" } : state === "plugin" ? { text: "Can ask to join", tone: "muted" } : MEMBERS.none;
+    if (state === "in" && isWaiting) return { text: "Let in, waiting for them to come online", tone: "waiting" };
+    return MEMBERS[state];
+}
+
+/** Whether the user has to decide something about this member */
+export const needsAnswer = ({ state, exchange }: Member, groupState: GroupView["state"]) =>
+    exchange?.dm.offer !== undefined || groupState === "in" && (state === "asks" || state === "asks-again");
+
+interface GroupStatus extends Status {
+    title: string;
+    /** "start" makes a new secure chat, "ask" posts a wish to join */
+    action?: "start" | "ask";
+}
+
+/** The line at the top of the menu of a group. getName returns the name of a member */
+export function describeGroup({ state, hasAsked, otherId, members }: GroupView, getName: (id: string) => string): GroupStatus {
+    const readers = members.filter(member => member.state === "in" || member.state === "verified").length + 1;
+    const ask = { action: hasAsked ? undefined : "ask", tone: hasAsked ? "waiting" : "muted" } as const;
+    switch (state) {
+        case "none": return {
+            title: "Not encrypted",
+            text: "Discord can read what is written here. If you encrypt this group, only people that are let in can read new messages.",
+            tone: "muted",
+            action: "start"
+        };
+        case "in": return otherId && !members.some(({ id, state }) => id === otherId && (state === "in" || state === "verified")) ? {
+            title: "There are two secure chats in this group",
+            text: hasAsked
+                ? `You asked to join the one that ${getName(otherId)} started. Somebody in it has to let you in.`
+                : `${getName(otherId)} started another one, so you can't read each other. You can ask to join theirs.`,
+            ...ask
+        } : {
+            title: "Encrypted",
+            text: readers === 1 ? `Only you can read new messages so far. ${members.some(member => needsAnswer(member, state)) ? "You decide who can join." : "Others can ask to join once they have SecureChats."}` : `${readers} of ${members.length + 1} people can read new messages.`,
+            tone: "good"
+        };
+        case "no-copy": return { title: "You're in", text: "New messages can be read once somebody else in this chat is online. This happens by itself.", tone: "waiting" };
+        case "removed": return {
+            title: hasAsked ? "You asked to join again" : "You were removed from this chat",
+            text: hasAsked ? "Somebody in this chat has to let you in." : "You can still read older messages. To read new ones, somebody has to let you in again.",
+            ...ask
+        };
+        case "lost": return {
+            title: hasAsked ? "You asked to join" : "This device can't read this chat",
+            text: hasAsked ? "Somebody in this chat has to let you in." : "If another device of yours can, link the two in \"Devices and backups\". Otherwise ask to be let in again.",
+            ...ask
+        };
+        case "out": return {
+            title: hasAsked ? "You asked to join" : "You can't read this chat yet",
+            text: hasAsked ? "Somebody in this chat has to let you in. You don't have to wait here, and it continues by itself." : "Somebody in this chat has to let you in.",
+            ...ask
+        };
+    }
+}
+
+/** For the badge on the button. Returns undefined if there is nothing to answer */
+export function describeAttention({ count, hasWarning }: { count: number; hasWarning: boolean; }) {
+    if (!count && !hasWarning) return;
+    const people = count && `${count} ${count === 1 ? "person wants" : "people want"} to join`;
+    return { count: count || undefined, label: [hasWarning && "Security warning", people].filter(Boolean).join(", ") };
+}
+
+export const HISTORY = {
+    question: (name: string) => `${name} can read everything that is written from now on. What about older messages?`,
+    warning: "Sharing older messages can't be undone.",
+    onlyNew: "Only new messages",
+    alsoOld: "Also share older messages"
+};
+
+export const ASKS_AGAIN = (name: string) => `${name} uses a new device, or installed Discord again. It could also be somebody who got into their account, so ask ${name} in another way first, for example in a call.`;
+
+export const REMOVE = (name: string) => `${name} won't be able to read new messages, but keeps what they could read before. They stay in the Discord group.`;
+
+export const NO_ANSWER = {
+    title: "Nobody answers?",
+    text: "Nothing that you write here is sent until you can read this chat. If you turn encryption off, Discord and everybody in this group can read what you write."
+};
+
+const ORDER: Member["state"][] = ["verified", "in", "joining", "leaving", "plugin", "ignored", "none"];
+
+/** First the ones who can read this chat */
+export const sortMembers = (members: Member[]) => [...members].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));

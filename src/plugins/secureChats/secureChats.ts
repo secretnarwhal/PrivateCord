@@ -14,7 +14,8 @@ import { AuthenticationStore, ChannelStore, Constants, MessageStore, Relationshi
 
 import { ACCOUNT, Account, ChatRecord, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "./protocol/engine";
 import { isHidden, MessageKey, parse } from "./protocol/messages";
-import { disabledChats, getChannelLabel } from "./store";
+import { describeAttention, needsAnswer } from "./protocol/texts";
+import { disabledChats, getChannelLabel, getDisplayName } from "./store";
 
 const logger = new Logger("SecureChats");
 const SUPPRESS_NOTIFICATIONS = 1 << 12;
@@ -41,11 +42,15 @@ const getPrivateChannel = (channelId: string) => {
     return channel?.isDM() || channel?.isGroupDM() ? channel : undefined;
 };
 
+/** Others may have answered by then */
+const WANTS_IN_DELAY_MS = 5000;
+
 const NOTICES: Partial<Record<EngineEvent, (name: string) => { title: string; body: string; }>> = {
     warning: name => ({ title: `Key changed: ${name}`, body: "Nothing is sent in this chat until you decide. Click to see why" }),
     asked: name => ({ title: `${name} wants to start a secure chat`, body: "Click to answer" }),
     established: name => ({ title: `Secure chat with ${name}`, body: "New messages are encrypted. Click to compare codes" }),
-    "group-secured": name => ({ title: `${name} is encrypted now`, body: "Only people who have the key can read new messages. Click to see who can't" })
+    "group-secured": name => ({ title: `${name} is encrypted now`, body: "Only people who are let in can read new messages. Click to see who can" }),
+    "let-in": name => ({ title: `You were let into ${name}`, body: "You can read and write encrypted messages there now" })
 };
 
 const createPlatform = (userId: string): Platform => ({
@@ -64,23 +69,38 @@ const createPlatform = (userId: string): Platform => ({
         const channel = getPrivateChannel(channelId);
         return channel && { isGroup: channel.isGroupDM(), userIds: channel.recipients, lastMessageId: channel.lastMessageId ?? undefined };
     },
+    getChannelIds: () => ChannelStore.getSortedPrivateChannels().map(({ id }) => id),
+    isOff: channelId => disabledChats.get(channelId) !== undefined,
     getDm: partnerId => ChannelStore.getDMFromUserId(partnerId),
     mustAsk: (channelId, partnerId) => !RelationshipStore.isFriend(partnerId)
         && !MessageStore.getMessages(channelId)._array.some(({ author }) => author.id === userId),
-    onEvent(channelId, event) {
+    onEvent(channelId, event, memberId) {
         // It was turned off for the time without a key
         if (event === "established" || event === "secured") disabledChats.remove(channelId);
         if (event === "failed") return showToast({ text: "A message of the key exchange couldn't be sent. SecureChats tries again later.", variant: "critical" });
+        if (event === "wants-in") return void setTimeout(() => notifyWantsIn(channelId, memberId!), WANTS_IN_DELAY_MS);
         const notice = NOTICES[event]?.(getChannelLabel(channelId));
         if (notice) showNotification({ ...notice, permanent: event === "warning" || event === "asked", onClick: () => openChat(channelId) });
     },
     onError: error => logger.error("Key exchange failed", error)
 });
 
+function notifyWantsIn(channelId: string, memberId: string) {
+    const member = engine?.getGroupView(channelId).members.find(({ id }) => id === memberId);
+    if (!member || !needsAnswer(member, "in") || disabledChats.get(channelId)) return;
+    showNotification({
+        title: `${getDisplayName(memberId)} wants to join ${getChannelLabel(channelId)}`,
+        body: "Click to let them in or to ignore it",
+        permanent: true,
+        onClick: () => openChat(channelId)
+    });
+}
+
 // This and the lock still have the name of the plugin that SecureChats was part of, because there are keys with it
 const getStoreKey = (userId: string, name: string) => `encryptDMs_v2_${userId}_${name}`;
 
 async function createFromStore(userId: string) {
+    await disabledChats.ready;
     const prefix = getStoreKey(userId, "");
     const keys = (await DataStore.keys<string>()).filter(key => typeof key === "string" && key.startsWith(prefix));
     const values = await DataStore.getMany(keys);
@@ -183,6 +203,13 @@ export function useEngine() {
         return () => { listeners.delete(update); };
     }, []);
     return engine;
+}
+
+/** What the user has to answer in this chat. It is shown on the button */
+export function useAttention(channelId: string) {
+    const loaded = useEngine();
+    disabledChats.use();
+    return loaded && channelId && !disabledChats.get(channelId) ? describeAttention(loaded.getAttention(channelId)) : undefined;
 }
 
 /** Whether this chat has a key or had one. Before the keys are loaded nobody knows, so this is true then */
