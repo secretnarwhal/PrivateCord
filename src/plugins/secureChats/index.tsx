@@ -10,66 +10,21 @@ import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/Co
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import { Channel, CloudUpload, User } from "@vencord/discord-types";
-import { ChannelStore, DraftType, FluxDispatcher, Menu, MessageStore, showToast, UploadAttachmentStore } from "@webpack/common";
+import { ChannelStore, DraftType, FluxDispatcher, Menu, showToast, UploadAttachmentStore } from "@webpack/common";
 
 import { Accessory } from "./Accessory";
-import { encryptChatFile } from "./encryptedAttachment";
+import { encryptText, encryptUpload } from "./encrypt";
 import { ChatBarIcon, ShieldIcon } from "./Icon";
-import { addEncoder, Outgoing } from "./outgoing";
-import { SendKey } from "./protocol/engine";
-import { isEncryptedText, MAX_TEXT_BYTES } from "./protocol/messages";
+import { addEncoder, NotSentError, Outgoing, refuse } from "./outgoing";
 import { openSecureChatModal } from "./SecureChat";
-import { connect, encryptForChat, endSecureChats, getEngine, interceptEvent, isSecureChat, mayBeSecure, prepareSend, startSecureChats, stopSecureChats, waitForKeys } from "./secureChats";
+import { connect, endSecureChats, getEngine, interceptEvent, isSecureChat, mayBeSecure, startSecureChats, stopSecureChats } from "./secureChats";
 import { settings } from "./settings";
 import { disabledChats } from "./store";
-import { canEncrypt, getUploadPatches, noteDraftType, replaceFile } from "./uploads";
+import { canEncrypt, getUploadPatches, noteDraftType } from "./uploads";
 
 const logger = new Logger("SecureChats");
 
-/** The user already knows why */
-class NotSentError extends Error { }
-
-const refuse = (text: string): never => {
-    showToast({ text: `Message not sent: ${text}`, variant: "critical" });
-    throw new NotSentError(text);
-};
-
-const PROBLEMS: Record<Extract<SendKey, string>, string> = {
-    blocked: "this chat is waiting for a new key, or for you to decide about one.",
-    "no-members": "nobody in this group has a secure chat with you. Start one with somebody here, or turn encryption off for this group."
-};
-
-const stickerWarnSeen = new Set<string>();
-
-async function encode({ channelId, content, editedId, hasStickerOrPoll }: Outgoing) {
-    // Everything that Discord sends ends up here, so it may be encrypted already. Failed messages can be sent again much later
-    if (isEncryptedText(content) && !getEngine()) await waitForKeys();
-    const sealed = isEncryptedText(content) ? getEngine()?.reopen(channelId, content, editedId) : undefined;
-    const text = sealed?.text ?? content;
-    // An edit of an encrypted message stays encrypted, also if encryption is off now
-    const edited = editedId ? MessageStore.getMessage(channelId, editedId)?.content : undefined;
-    const wasEncrypted = sealed !== undefined || edited !== undefined && isEncryptedText(edited);
-
-    await disabledChats.ready;
-    if (disabledChats.get(channelId) && !wasEncrypted) return;
-    const key = await prepareSend(channelId);
-    // The key decides, because the engine could have stopped in the meantime
-    if (!key) return isSecureChat(channelId) || wasEncrypted ? refuse("this chat doesn't have a key.") : undefined;
-    if (typeof key === "string") {
-        if (key === "blocked") openSecureChatModal(channelId);
-        return refuse(PROBLEMS[key]);
-    }
-
-    if (hasStickerOrPoll && !stickerWarnSeen.has(channelId)) {
-        stickerWarnSeen.add(channelId);
-        showToast({ text: "Stickers and polls can't be encrypted. Discord can see them." });
-    }
-    if (!text || sealed?.keyId === key.keyId) return;
-    if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) refuse("it's too long to encrypt. Split it into shorter ones.");
-    return encryptForChat(channelId, text, key, editedId);
-}
-
-const encodeOrRefuse = (outgoing: Outgoing) => encode(outgoing).catch(error => {
+const encodeOrRefuse = (outgoing: Outgoing) => encryptText(outgoing).catch(error => {
     if (error instanceof NotSentError) throw error;
     logger.error("Couldn't encrypt a message", error);
     return refuse("it couldn't be encrypted. Try again in a moment.");
@@ -135,17 +90,11 @@ export default definePlugin({
     /** Every upload goes through this, so nothing is uploaded unencrypted by accident */
     async prepareUpload(upload: CloudUpload) {
         try {
-            await disabledChats.ready;
-            if (disabledChats.get(upload.channelId)) return true;
-            const key = await prepareSend(upload.channelId);
-            if (!key && !isSecureChat(upload.channelId) || !canEncrypt(upload)) return true;
-            if (typeof key !== "object") throw new Error(key ? PROBLEMS[key] : "There is no key");
-            if (upload.waveform != null) throw new Error("Voice messages can't be encrypted on desktop");
-            replaceFile(upload, await encryptChatFile(upload.item.file, getEngine()!.startFile(upload.channelId, key)));
+            await encryptUpload(upload);
             return true;
         } catch (e) {
             logger.error("Failed to encrypt an attachment", e);
-            showToast({ text: `Message not sent: ${upload.waveform == null ? "an attachment couldn't be encrypted" : "voice messages can't be encrypted on desktop"}.`, variant: "critical" });
+            if (!(e instanceof NotSentError)) showToast({ text: "Message not sent: an attachment couldn't be encrypted.", variant: "critical" });
             return false;
         }
     },

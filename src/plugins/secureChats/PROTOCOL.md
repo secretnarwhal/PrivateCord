@@ -174,7 +174,7 @@ A key is used from its CONFIRM on, and **a CONFIRM only counts if its key replac
 
 **Private key.** Deleted as soon as REPLY is valid, or the INIT isn't needed anymore.
 
-**Rotation.** 7 days after the last key, or after 300 messages, the next device that sends a message posts an INIT with the current key as `base`. It doesn't if there is a warning, or if somebody started an exchange in the last 24 hours. The current key is used until the new one is confirmed, however long that takes.
+**Rotation.** 7 days after the last key, or after 300 messages (files count too), the next device that sends a message posts an INIT with the current key as `base`. It doesn't if there is a warning, or if somebody started an exchange in the last 24 hours. The current key is used until the new one is confirmed, however long that takes.
 
 **Both at once.** For the same `base`, **the INIT that is later in the chat wins**:
 - An own INIT is already in the chat, and another one comes: drop the own one and answer the other one.

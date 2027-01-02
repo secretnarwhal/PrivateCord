@@ -1,0 +1,84 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2027 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import { CloudUpload } from "@vencord/discord-types";
+import { MessageStore, showToast } from "@webpack/common";
+
+import { encryptChatFile } from "./encryptedAttachment";
+import { Outgoing, refuse } from "./outgoing";
+import { SendKey } from "./protocol/engine";
+import { isEncryptedText, MAX_TEXT_BYTES } from "./protocol/messages";
+import { openSecureChatModal } from "./SecureChat";
+import { encryptForChat, getEngine, isRunning, isSecureChat, prepareSend, waitForKeys } from "./secureChats";
+import { disabledChats } from "./store";
+import { getFileForChat, replaceFile } from "./uploads";
+
+/*
+ * EncryptDMs also calls these before it uses a password. A chat can get its first key at any moment, so if both plugins
+ * only asked whether there is one, they could get different answers for the same message.
+ */
+
+const PROBLEMS: Record<Extract<SendKey, string>, string> = {
+    blocked: "this chat is waiting for a new key, or for you to decide about one.",
+    "no-members": "nobody in this group has a secure chat with you. Start one with somebody here, or turn encryption off for this group."
+};
+
+const stickerWarnSeen = new Set<string>();
+
+/** Returns the text if it was encrypted with a password */
+type PasswordOpener = (channelId: string, content: string) => Promise<string | undefined>;
+
+let openPasswordText: PasswordOpener | undefined;
+
+export const setPasswordOpener = (opener: PasswordOpener | undefined) => { openPasswordText = opener; };
+
+async function getKey(channelId: string, isRequired = false) {
+    const key = await prepareSend(channelId);
+    if (key === "blocked") openSecureChatModal(channelId);
+    if (typeof key === "string") return refuse(PROBLEMS[key]);
+    // The engine could have stopped in the meantime
+    return key ?? (isRequired || isSecureChat(channelId) ? refuse("this chat doesn't have a key.") : undefined);
+}
+
+/** Resolves with what to send, or with undefined if this isn't a secure chat. Rejects if nothing may be sent */
+export async function encryptText({ channelId, content, editedId, hasStickerOrPoll }: Outgoing): Promise<string | undefined> {
+    if (!isRunning()) return;
+    // Everything that Discord sends ends up here, so it may be encrypted already. Failed messages can be sent again much later
+    if (isEncryptedText(content) && !getEngine()) await waitForKeys();
+    const sealed = isEncryptedText(content) ? getEngine()?.reopen(channelId, content, editedId) : undefined;
+    // An edit of an encrypted message stays encrypted, also if encryption is off now
+    const edited = editedId ? MessageStore.getMessage(channelId, editedId)?.content : undefined;
+    const wasEncrypted = sealed !== undefined || edited !== undefined && isEncryptedText(edited);
+
+    await disabledChats.ready;
+    if (disabledChats.get(channelId) && !wasEncrypted) return;
+    const key = await getKey(channelId, wasEncrypted);
+    if (!key) return;
+
+    if (hasStickerOrPoll && !stickerWarnSeen.has(channelId)) {
+        stickerWarnSeen.add(channelId);
+        showToast({ text: "Stickers and polls can't be encrypted. Discord can see them." });
+    }
+    if (!content || sealed?.keyId === key.keyId) return content;
+    const text = sealed?.text ?? await openPasswordText?.(channelId, content) ?? content;
+    if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) refuse("it's too long to encrypt. Split it into shorter ones.");
+    return encryptForChat(channelId, text, key, editedId);
+}
+
+/** Resolves with false if this isn't a secure chat. Rejects if the file may not be uploaded */
+export async function encryptUpload(upload: CloudUpload) {
+    if (!isRunning()) return false;
+    await disabledChats.ready;
+    if (disabledChats.get(upload.channelId)) return false;
+    const key = await getKey(upload.channelId);
+    if (!key) return false;
+
+    const file = getFileForChat(upload);
+    if (!file) return true;
+    if (upload.waveform != null) refuse("voice messages can't be encrypted on desktop.");
+    replaceFile(upload, await encryptChatFile(file, getEngine()!.startFile(upload.channelId, key)), true);
+    return true;
+}

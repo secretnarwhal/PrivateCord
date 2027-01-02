@@ -5,7 +5,7 @@
  */
 
 import { MessageObject } from "@api/MessageEvents";
-import { MessageActions } from "@webpack/common";
+import { MessageActions, showToast } from "@webpack/common";
 
 export interface Outgoing {
     channelId: string;
@@ -14,6 +14,14 @@ export interface Outgoing {
     editedId?: string;
     hasStickerOrPoll: boolean;
 }
+
+/** The user already knows why */
+export class NotSentError extends Error { }
+
+export const refuse = (text: string): never => {
+    showToast({ text: `Message not sent: ${text}`, variant: "critical" });
+    throw new NotSentError(text);
+};
 
 /** Returns what to send instead, or undefined to leave it as it is. Nothing is sent if it rejects */
 type Encoder = (outgoing: Outgoing) => Promise<string | undefined>;

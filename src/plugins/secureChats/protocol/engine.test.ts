@@ -292,7 +292,7 @@ test("a phone is linked with codes, gets old and new keys, and can be unlinked",
     const phone = discord.addDevice(ALICE);
     await alice.engine.prepareLink();
     let progress: ReturnType<typeof addQrCode> | undefined;
-    for (const code of createQrCodes(writeTransfer(alice.engine.getTransfer([])))) progress = addQrCode(progress?.progress, code);
+    for (const code of createQrCodes(writeTransfer(alice.engine.getTransfer()))) progress = addQrCode(progress?.progress, code);
     await phone.engine.importTransfer(readQrTransfer(progress!.transfer!, ALICE, discord.getNow()));
     await discord.pass();
     assert.equal(discord.see(phone, dm, old), "old");
@@ -321,7 +321,7 @@ test("a lost device goes on with a backup", async () => {
     const dm = discord.getDm(ALICE, BOB);
     await discord.connect(alice, bob);
     const old = await discord.say(bob, dm, "old");
-    const transfer = { ...alice.engine.getTransfer([]), linkKey: undefined };
+    const transfer = { ...alice.engine.getTransfer(), linkKey: undefined };
     alice.isOnline = false;
     const newAlice = discord.addDevice(ALICE);
     await newAlice.engine.importTransfer(transfer);
@@ -418,7 +418,7 @@ test("a linked device that missed the start finds the key", async () => {
     const dm = discord.getDm(ALICE, BOB);
     await pc.engine.prepareLink();
     let result: ReturnType<typeof addQrCode> | undefined;
-    for (const code of createQrCodes(writeTransfer(pc.engine.getTransfer([])))) result = addQrCode(result?.progress, code);
+    for (const code of createQrCodes(writeTransfer(pc.engine.getTransfer()))) result = addQrCode(result?.progress, code);
     await phone.engine.importTransfer(readQrTransfer(result!.transfer!, ALICE, discord.getNow()));
 
     phone.isOnline = false;
@@ -460,7 +460,7 @@ test("a stopped engine doesn't save", async () => {
 const link = async (discord: ReturnType<typeof createDiscord>, from: Device, to: Device, ms?: number) => {
     await from.engine.prepareLink();
     let result: ReturnType<typeof addQrCode> | undefined;
-    for (const code of createQrCodes(writeTransfer(from.engine.getTransfer([], true)))) result = addQrCode(result?.progress, code);
+    for (const code of createQrCodes(writeTransfer(from.engine.getTransfer(true)))) result = addQrCode(result?.progress, code);
     await to.engine.importTransfer(readQrTransfer(result!.transfer!, from.userId, discord.getNow()));
     await discord.pass(ms);
 };

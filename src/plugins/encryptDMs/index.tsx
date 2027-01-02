@@ -19,9 +19,10 @@
 import "./styles.css";
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
-import { addEncoder, Outgoing } from "@plugins/secureChats/outgoing";
+import { encryptText, encryptUpload, setPasswordOpener } from "@plugins/secureChats/encrypt";
+import { addEncoder, NotSentError, Outgoing, refuse } from "@plugins/secureChats/outgoing";
 import { parse } from "@plugins/secureChats/protocol/messages";
-import { handlesChat } from "@plugins/secureChats/secureChats";
+import { encryptsChat } from "@plugins/secureChats/secureChats";
 import { canEncrypt, getUploadPatches, noteDraftType, replaceFile } from "@plugins/secureChats/uploads";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
@@ -140,14 +141,6 @@ let tooltipTimeout: ReturnType<typeof setTimeout> | undefined;
 const logger = new Logger("EncryptDMs");
 const attachmentWarnSeen = new Set<string>();
 
-/** The user already knows why */
-class NotSentError extends Error { }
-
-const refuse = (text: string): never => {
-    showToast({ text: `Message not sent: ${text}`, variant: "critical" });
-    throw new NotSentError(text);
-};
-
 const showEncodeTooltip = () => {
     setAutoEncodeTooltip(true);
     if (tooltipTimeout) clearTimeout(tooltipTimeout);
@@ -155,20 +148,19 @@ const showEncodeTooltip = () => {
     if (t) tooltipTimeout = t;
 };
 
-/** Returns the password for what is sent here, or undefined if it isn't encrypted or the SecureChats plugin does it */
-async function getPassword(channelId: string, editedId?: string) {
-    await keysReady();
-    const channel = ChannelStore.getChannel(channelId);
-    if (!isChannelEncrypted(channel) || await handlesChat(channelId, editedId)) return;
+const getPassword = (channelId: string) =>
     // Encryption is on for this channel, so never fall back to sending plaintext.
-    return resolveSendKey(channel).key || refuse("auto-encrypt is on but no shared secret is set. Set one in EncryptDMs settings, set a key for this channel, or turn auto-encrypt off.");
-}
+    resolveSendKey(ChannelStore.getChannel(channelId)).key || refuse("auto-encrypt is on but no shared secret is set. Set one in EncryptDMs settings, set a key for this channel, or turn auto-encrypt off.");
 
 const stickerWarnSeen = new Set<string>();
 
-async function encode({ channelId, content, editedId, hasStickerOrPoll }: Outgoing) {
-    const password = await getPassword(channelId, editedId);
-    if (!password) return;
+async function encode(outgoing: Outgoing) {
+    const { channelId, content, hasStickerOrPoll } = outgoing;
+    await keysReady();
+    if (!isChannelEncrypted(ChannelStore.getChannel(channelId))) return;
+    const secureText = await encryptText(outgoing);
+    if (secureText !== undefined) return secureText;
+    const password = getPassword(channelId);
 
     if (hasStickerOrPoll && !stickerWarnSeen.has(channelId)) {
         stickerWarnSeen.add(channelId);
@@ -178,6 +170,13 @@ async function encode({ channelId, content, editedId, hasStickerOrPoll }: Outgoi
     if (!content || parse(content) || await decrypt(content, password) != null) return;
     showEncodeTooltip();
     return encrypt(content, password);
+}
+
+/** For messages that were encrypted right before the chat got its first key, or that failed back then */
+async function openText(channelId: string, content: string) {
+    await keysReady();
+    const { key } = resolveSendKey(ChannelStore.getChannel(channelId));
+    return key ? await decrypt(content, key) ?? undefined : undefined;
 }
 
 const encodeOrRefuse = (outgoing: Outgoing) => encode(outgoing).catch(error => {
@@ -215,12 +214,12 @@ export default definePlugin({
     async prepareUpload(upload: CloudUpload) {
         try {
             await keysReady();
-            const password = shouldEncryptUpload(upload) && await getPassword(upload.channelId);
-            if (password) replaceFile(upload, await encryptFile(upload.item.file, password));
+            if (!shouldEncryptUpload(upload) || await encryptUpload(upload)) return true;
+            replaceFile(upload, await encryptFile(upload.item.file, getPassword(upload.channelId)), false);
             return true;
         } catch (e) {
             logger.error("Failed to encrypt an attachment", e);
-            showToast({ text: "Message not sent: an attachment couldn't be encrypted.", variant: "critical" });
+            if (!(e instanceof NotSentError)) showToast({ text: "Message not sent: an attachment couldn't be encrypted.", variant: "critical" });
             return false;
         }
     },
@@ -260,10 +259,10 @@ export default definePlugin({
     async onBeforeMessageSend(channelId, message, _options, props) {
         try {
             message.content = await encodeOrRefuse({ channelId, content: message.content, hasStickerOrPoll: false }) ?? message.content;
-            if (!props.hasAttachments || !await getPassword(channelId)) return;
         } catch {
             return { cancel: true };
         }
+        if (!props.hasAttachments || !isChannelEncrypted(ChannelStore.getChannel(channelId)) || encryptsChat(channelId)) return;
 
         if (settings.store.encryptAttachments) {
             const uploads = UploadAttachmentStore.getUploads(channelId, props.type?.drafts?.type ?? DraftType.ChannelMessage);
@@ -288,9 +287,11 @@ export default definePlugin({
 
     start() {
         removeEncoder = addEncoder(encodeOrRefuse);
+        setPasswordOpener(openText);
     },
 
     stop() {
         removeEncoder?.();
+        setPasswordOpener(undefined);
     },
 });

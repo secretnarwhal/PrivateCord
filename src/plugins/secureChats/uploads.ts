@@ -10,7 +10,8 @@ import { DraftType } from "@webpack/common";
 // Files for commands go to a bot, which can't decrypt them
 const COMMAND_DRAFTS = [DraftType.SlashCommand, DraftType.ApplicationLauncherCommand, DraftType.InteractionModal];
 const commandUploads = new WeakSet<CloudUpload>();
-const encryptedUploads = new WeakSet<CloudUpload>();
+/** With the file as it was before */
+const encryptedUploads = new WeakMap<CloudUpload, { original: File; isSecure: boolean; }>();
 
 export const noteDraftType = (upload: CloudUpload, draftType: number) => {
     if (COMMAND_DRAFTS.includes(draftType)) commandUploads.add(upload);
@@ -18,7 +19,14 @@ export const noteDraftType = (upload: CloudUpload, draftType: number) => {
 
 export const canEncrypt = (upload: CloudUpload) => !commandUploads.has(upload) && !encryptedUploads.has(upload);
 
-export function replaceFile(upload: CloudUpload, encrypted: File) {
+/** A file that was only encrypted with a password is encrypted again from the start, so that it isn't encrypted twice */
+export const getFileForChat = (upload: CloudUpload) => {
+    const encrypted = encryptedUploads.get(upload);
+    return commandUploads.has(upload) || encrypted?.isSecure ? undefined : encrypted?.original ?? upload.item.file;
+};
+
+export function replaceFile(upload: CloudUpload, encrypted: File, isSecure: boolean) {
+    const original = encryptedUploads.get(upload)?.original ?? upload.item.file;
     // Spoiler status lives in the filename prefix, which must stay readable —
     // the original filename is sealed inside the ciphertext either way.
     const isSpoiler = upload.spoiler || upload.filename.startsWith("SPOILER_");
@@ -39,7 +47,7 @@ export function replaceFile(upload: CloudUpload, encrypted: File) {
         allowOptimization: false,
         _originalMd5: null
     });
-    encryptedUploads.add(upload);
+    encryptedUploads.set(upload, { original, isSecure });
 }
 
 /**

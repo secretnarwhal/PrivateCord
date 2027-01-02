@@ -542,6 +542,11 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         else if (group) setRecord(channelId, { group: { ...group, messages: group.messages + 1 } });
     };
 
+    const countOwn = (channelId: string) => {
+        count(channelId);
+        inBackground(enqueue(channelId, () => save(channelId)));
+    };
+
     const getDmSendKey = (channelId: string): SendKey => {
         const { dm } = getRecord(channelId);
         return dm && getSendKey(dm);
@@ -590,12 +595,12 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
             if (channel.isGroup) return getRecord(channelId).group?.isSecure ? prepareGroup(channelId) : undefined;
             return getDmSendKey(channelId);
         }).then(key => {
+            if (isStopped) throw new Error("Stopped");
             if (typeof key !== "object") return key;
-            count(channelId);
             const isDue = !channel.isGroup && shouldRotate(getState(channelId), now());
             // The message doesn't have to wait for this
             if (isDue) inBackground(enqueue(channelId, () => shouldRotate(getState(channelId), now()) ? rotateNow(channelId) : undefined));
-            return save(channelId).then(() => key);
+            return key;
         }));
     };
 
@@ -648,18 +653,18 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     };
 
     /** Without some old keys if it is for QR codes, because those have to be scanned quickly */
-    const getTransfer = (passwords: Transfer["passwords"], isForQr = false): Transfer => {
-        const transfer = getFullTransfer(passwords);
+    const getTransfer = (isForQr = false): Transfer => {
+        const transfer = getFullTransfer();
         if (!isForQr) return transfer;
         const count = Math.max(Math.floor(MAX_QR_KEYS / transfer.chats.length), 1);
         return { ...transfer, chats: transfer.chats.map(chat => ({ ...chat, entries: chat.entries.slice(-count) })) };
     };
 
-    const getFullTransfer = (passwords: Transfer["passwords"]): Transfer => ({
+    const getFullTransfer = (): Transfer => ({
         linkKey,
         userId,
         time: now(),
-        passwords,
+        passwords: [],
         chats: Object.entries(records).flatMap(([channelId, { dm, group }]) => {
             if (dm?.isSecure) return [{ channelId, partnerId: platform.getChannel(channelId)?.userIds[0] ?? "0", entries: getEntries(dm) }].filter(({ partnerId }) => partnerId !== "0");
             return group?.isSecure ? [{ channelId, partnerId: "0", entries: group.keys.map(key => toEntry(key)) }] : [];
@@ -733,9 +738,14 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         hasLinkKey: () => linkKey !== undefined,
 
         /** Encrypts for a key from prepareSend */
-        encrypt: (channelId: string, text: string, key: MessageKey, editedId?: string) =>
-            encryptText(text, now(), key, { channelId, senderId: userId }, random, editedId),
-        startFile: (channelId: string, key: MessageKey) => startFile(key, { channelId, senderId: userId }),
+        encrypt(channelId: string, text: string, key: MessageKey, editedId?: string) {
+            countOwn(channelId);
+            return encryptText(text, now(), key, { channelId, senderId: userId }, random, editedId);
+        },
+        startFile(channelId: string, key: MessageKey) {
+            countOwn(channelId);
+            return startFile(key, { channelId, senderId: userId });
+        },
 
         /** What is in a text that this device encrypted, and its key. It can only be sent again if prepareSend returns the same one */
         reopen(channelId: string, text: string, editedId = "0") {

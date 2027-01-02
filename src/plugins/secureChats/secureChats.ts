@@ -14,7 +14,7 @@ import { AuthenticationStore, ChannelStore, Constants, MessageStore, Relationshi
 
 import { hide } from "./protocol/carrier";
 import { ACCOUNT, Account, ChatRecord, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "./protocol/engine";
-import { isEncryptedText, isHidden, MessageKey, parse } from "./protocol/messages";
+import { isHidden, MessageKey, parse } from "./protocol/messages";
 import { settings } from "./settings";
 import { disabledChats, getChannelLabel } from "./store";
 
@@ -25,7 +25,7 @@ let engine: Engine | undefined;
 let loading: Promise<Engine> | undefined;
 let loadingId: string | undefined;
 let hasFailed = false;
-let isRunning = false;
+let isStarted = false;
 let unlockTab = () => { };
 let openChat: (channelId: string) => void = () => { };
 const listeners = new Set<() => void>();
@@ -79,6 +79,7 @@ const createPlatform = (userId: string): Platform => ({
     onError: error => logger.error("Key exchange failed", error)
 });
 
+// This and the lock still have the name of the plugin that SecureChats was part of, because there are keys with it
 const getStoreKey = (userId: string, name: string) => `encryptDMs_v2_${userId}_${name}`;
 
 async function createFromStore(userId: string) {
@@ -133,7 +134,7 @@ function load(): Promise<Engine> {
 
 export function startSecureChats(open: (channelId: string) => void) {
     openChat = open;
-    isRunning = true;
+    isStarted = true;
     if (IS_WEB) window.addEventListener("focus", connectIfStopped);
     connectIfStopped();
 }
@@ -149,7 +150,7 @@ export const connect = () => {
 
 /** When the plugin is turned off */
 export function endSecureChats() {
-    isRunning = false;
+    isStarted = false;
     window.removeEventListener("focus", connectIfStopped);
     stopSecureChats();
 }
@@ -164,6 +165,7 @@ export function stopSecureChats() {
     notify();
 }
 
+export const isRunning = () => isStarted;
 export const getEngine = () => engine;
 export const hasLoadFailed = () => hasFailed;
 /** Resolves once messages can be read */
@@ -195,16 +197,8 @@ export const isSecureChat = (channelId: string) => engine?.isSecure(channelId) ?
 export const prepareSend = (channelId: string): Promise<SendKey> =>
     getPrivateChannel(channelId) || isSecureChat(channelId) ? load().then(loaded => loaded.prepareSend(channelId)) : Promise.resolve(undefined);
 
-/** For other plugins that encrypt, which leave these chats alone. Rejects if nobody can know it yet, and then nothing may be sent */
-export async function handlesChat(channelId: string, editedId?: string) {
-    if (!isRunning) return false;
-    // These stay encrypted with the key of the chat
-    const edited = editedId ? MessageStore.getMessage(channelId, editedId)?.content : undefined;
-    if (edited && isEncryptedText(edited)) return true;
-    await disabledChats.ready;
-    if (disabledChats.get(channelId)) return false;
-    return await prepareSend(channelId) !== undefined || isSecureChat(channelId);
-}
+/** Whether the user wants messages in this chat to be encrypted here */
+export const encryptsChat = (channelId: string) => isSecureChat(channelId) && !disabledChats.get(channelId);
 
 export const encryptForChat = (channelId: string, text: string, key: MessageKey, editedId?: string) =>
     hide(engine!.encrypt(channelId, text, key, editedId), settings.store.coverText);

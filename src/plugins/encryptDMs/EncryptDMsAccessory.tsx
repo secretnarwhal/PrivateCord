@@ -68,7 +68,9 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
     const autoKeys = keys.filter(({ source }) => autoDecodeReceived || source !== "shared");
     const keysId = JSON.stringify(autoKeys);
 
-    const [text, setText] = useState<string | undefined>();
+    const [decrypted, setDecrypted] = useState<{ content: string; text: string; } | undefined>();
+    // An edit can make it a message of a secure chat
+    const text = decrypted?.content === message.content ? decrypted.text : undefined;
     const [showOriginal, setShowOriginal] = useState(false);
     useDecryptedReply(message);
 
@@ -76,6 +78,7 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
         // vencordEmbeddedBy is runtime-injected by another Vencord plugin (e.g. quotePreview).
         if ((message as Message & { vencordEmbeddedBy?: unknown; }).vencordEmbeddedBy) return;
 
+        const setText = (found: string) => setDecrypted({ content: message.content, text: found });
         const set = textSetters.get(message.id) ?? new Set();
         set.add(setText);
         textSetters.set(message.id, set);
@@ -94,8 +97,7 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
         };
     }, [message.id, message.content, keysId]);
 
-    // Without a password there is nothing to try in a secure chat
-    const hasFiles = (keys.length > 0 || !isSecure) && (message.attachments ?? []).some(a => isEncryptedAttachmentName(a.filename));
+    const hasFiles = (message.attachments ?? []).some(a => isEncryptedAttachmentName(a.filename));
     const files = hasFiles && (
         <EncryptedAttachments
             message={message}
@@ -119,7 +121,7 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
                         {showOriginal ? "Hide original" : "Show original"}
                     </button>
                     {" — "}
-                    <button type="button" className={cl("dismiss")} onClick={() => { setText(undefined); setShowOriginal(false); }}>
+                    <button type="button" className={cl("dismiss")} onClick={() => { setDecrypted(undefined); setShowOriginal(false); }}>
                         Dismiss
                     </button>
                 </span>

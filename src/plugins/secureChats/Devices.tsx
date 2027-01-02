@@ -51,7 +51,7 @@ function QrCode({ text }: { text: string; }) {
 function LinkModal({ rootProps }: { rootProps: RenderModalProps; }) {
     const [index, setIndex] = useState(0);
     // They have private keys in them, so they are only kept while this is open
-    const codes = useMemo(() => createQrCodes(writeTransfer(getEngine()!.getTransfer([], true))), []);
+    const codes = useMemo(() => createQrCodes(writeTransfer(getEngine()!.getTransfer(true))), []);
 
     useEffect(() => {
         const interval = setInterval(() => setIndex(i => (i + 1) % codes.length), CODE_MS);
@@ -164,7 +164,7 @@ const openBackupModal = () => openModal(props => (
             const head = startBackup(random);
             const { salt, iterations } = readBackupHeader(head);
             const key = await deriveBackupKey(password, salt, iterations);
-            const backup = finishBackup(head, key, getEngine()!.getTransfer([]), random);
+            const backup = finishBackup(head, key, getEngine()!.getTransfer(), random);
             saveFile(new File([backup as BlobPart], `secure-chats-${new Date().toISOString().slice(0, 10)}.vcbak`));
         }}
     />

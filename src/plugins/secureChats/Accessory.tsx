@@ -53,10 +53,8 @@ export function Accessory({ message }: { message: Message; }) {
 
     const hasFiles = isSecureChat(message.channel_id) && (message.attachments ?? []).some(a => isEncryptedAttachmentName(a.filename));
 
-    if (!result && !hasFiles) {
-        const isPlain = (message.content || message.attachments?.length) && !PASSWORD_MESSAGE.test(message.content) && isUnexpectedlyPlain(message);
-        return isPlain ? <span className={cl("meta")}>{PLAIN}</span> : null;
-    }
+    const isPlain = !result && (message.content || message.attachments?.length && !hasFiles) && !PASSWORD_MESSAGE.test(message.content) && isUnexpectedlyPlain(message);
+    const plainLabel = isPlain ? <span className={cl("meta")}>{PLAIN}</span> : null;
 
     const files = hasFiles && (
         <EncryptedAttachments
@@ -66,7 +64,8 @@ export function Accessory({ message }: { message: Message; }) {
             enabled
         />
     );
-    if (!result) return files;
+    // The label of a file says nothing about the text next to it
+    if (!result) return <>{plainLabel}{files}</>;
 
     return (
         <div className={cl("accessory")}>
