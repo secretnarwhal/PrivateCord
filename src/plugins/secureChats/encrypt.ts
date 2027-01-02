@@ -16,7 +16,7 @@ import { shorten } from "./protocol/short";
 import { splitFirst } from "./protocol/split";
 import { UNREAD } from "./protocol/texts";
 import { openSecureChatModal } from "./SecureChat";
-import { encryptForChat, getDelivery, getEngine, isRunning, isSecureChat, mayBeSecure, prepareSend, waitForKeys } from "./secureChats";
+import { encryptForChat, getDelivery, getEngine, getPrivateChannel, isRunning, isSecureChat, prepareSend, waitForKeys } from "./secureChats";
 import { disabledChats } from "./store";
 import { getFileForChat, replaceFile } from "./uploads";
 
@@ -57,8 +57,8 @@ async function getKey(channelId: string, isRequired = false) {
 }
 
 /** Whether messages are encrypted here, or that isn't known yet */
-export const mayEncrypt = (channelId: string) => isRunning() && mayBeSecure(channelId) && !disabledChats.get(channelId)
-    && (isSecureChat(channelId) || !getEngine()?.isUpToDate(channelId));
+export const mayEncrypt = (channelId: string) => isRunning() && !disabledChats.get(channelId)
+    && (isSecureChat(channelId) || getPrivateChannel(channelId) !== undefined && !getEngine()?.isUpToDate(channelId));
 
 /** For the text box. The message is in the chat while it is encrypted, but stays in the text box if it is known already that it can't be sent */
 export async function holdMessage(channelId: string, message: { content: string; }) {

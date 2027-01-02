@@ -49,7 +49,7 @@ export const random = (length: number) => crypto.getRandomValues(new Uint8Array(
 const getMessages = (channelId: string, query: Record<string, string | number>): Promise<RawMessage[]> =>
     RestAPI.get({ url: Constants.Endpoints.MESSAGES(channelId), query, retries: 2 }).then(({ body }) => body.map(toRaw));
 
-const getPrivateChannel = (channelId: string) => {
+export const getPrivateChannel = (channelId: string) => {
     const channel = ChannelStore.getChannel(channelId);
     return channel?.isDM() || channel?.isGroupDM() ? channel : undefined;
 };
