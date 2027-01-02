@@ -105,6 +105,7 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
             keysId={JSON.stringify([keys.map(({ key }) => key), isSecure])}
             // A manual text decrypt is also a clear signal the user wants this message's attachments decrypted.
             enabled={autoKeys.length > 0 || text !== undefined || isSecure}
+            isQuiet={isSecure}
         />
     );
     if (text === undefined) return files || null;

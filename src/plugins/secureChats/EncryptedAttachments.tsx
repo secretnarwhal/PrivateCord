@@ -21,6 +21,7 @@ import { Message } from "@vencord/discord-types";
 import { useEffect, useMemo, useState } from "@webpack/common";
 
 import { DecryptedAttachment, ENCRYPTED_FILE_EXTENSION, isEncryptedAttachmentName } from "./encryptedAttachment";
+import { Loading, Size } from "./Loading";
 import { cl } from "./utils";
 
 const Native = VencordNative.pluginHelpers.SecureChats as PluginNative<typeof import("./native")> | undefined;
@@ -38,11 +39,14 @@ interface FailedItem {
     error: string;
 }
 
-type Item = DecryptedItem | FailedItem;
+/** Null if another plugin shows it */
+type Item = DecryptedItem | FailedItem | null;
 
-function isFailed(i: Item): i is FailedItem {
-    return (i as FailedItem).error != null;
-}
+const isFailed = (item?: Item): item is FailedItem => item != null && "error" in item;
+const isDecrypted = (item?: Item): item is DecryptedItem => item != null && !isFailed(item);
+
+/** So that the chat doesn't jump if it's opened again */
+const sizes = new Map<string, Size>();
 
 function classifyMime(mime: string): "image" | "video" | "audio" | "other" {
     if (mime.startsWith("image/")) return "image";
@@ -76,9 +80,44 @@ interface Props {
     /** Tries again when it changes */
     keysId: string;
     enabled: boolean;
+    /** Another plugin shows that the same files are loading */
+    isQuiet?: boolean;
 }
 
-export function EncryptedAttachments({ message, decrypt, keysId, enabled }: Props) {
+/** Nothing is shown in place of a picture or video until it can be drawn */
+function Media({ item }: { item: DecryptedItem; }) {
+    const { id, filename, objectUrl } = item;
+    const [isLoaded, setLoaded] = useState(false);
+    const kind = classifyMime(item.mimeType);
+
+    const onLoad = ({ currentTarget }: { currentTarget: HTMLElement; }) => {
+        setLoaded(true);
+        requestAnimationFrame(() => sizes.set(id, { width: currentTarget.offsetWidth, height: currentTarget.offsetHeight }));
+    };
+
+    const [isBroken, setBroken] = useState(false);
+    const onError = () => setBroken(true);
+
+    if (kind === "audio") return <audio src={objectUrl} controls className={cl("attachment-audio")} />;
+    if (kind === "other" || isBroken)
+        return <a href={objectUrl} download={filename} className={cl("attachment-download")}>Download {filename}</a>;
+
+    const style = isLoaded ? undefined : { display: "none" };
+    return (
+        <>
+            {!isLoaded && <Loading size={sizes.get(id)} />}
+            {kind === "image"
+                ? (
+                    <a href={objectUrl} target="_blank" rel="noreferrer" download={filename} style={style}>
+                        <img src={objectUrl} alt={filename} className={cl("attachment-image")} onLoad={onLoad} onError={onError} />
+                    </a>
+                )
+                : <video src={objectUrl} controls className={cl("attachment-video")} style={style} onLoadedMetadata={onLoad} onError={onError} />}
+        </>
+    );
+}
+
+export function EncryptedAttachments({ message, decrypt, keysId, enabled, isQuiet }: Props) {
     const { id: messageId, attachments } = message;
     const encrypted = useMemo(
         () => (attachments ?? []).filter(a => isEncryptedAttachmentName(a.filename)),
@@ -89,64 +128,49 @@ export function EncryptedAttachments({ message, decrypt, keysId, enabled }: Prop
     const [forced, setForced] = useState(false);
     const active = enabled || forced;
 
-    const [items, setItems] = useState<Item[] | undefined>();
+    /** By the id of the attachment. Those that aren't in here are still loading */
+    const [items, setItems] = useState<Record<string, Item>>({});
+    const [retries, setRetries] = useState(0);
 
     // Discord's CDN URLs are time-signed. We refetch whenever the URL list changes;
     // a stale URL just produces a one-shot error item, which is fine.
     const urlsKey = encrypted.map(a => a.url).join("|");
 
     useEffect(() => {
-        if (!active || encrypted.length === 0) {
-            setItems(undefined);
-            return;
-        }
+        setItems({});
+        if (!active) return;
 
         let cancelled = false;
         const createdUrls: string[] = [];
 
-        (async () => {
-            const out: Item[] = [];
-            for (const att of encrypted) {
-                try {
-                    const bytes = await fetchAttachmentBytes(att.url);
-                    const dec = await decrypt(bytes);
-                    if (!dec) continue;
-                    const blob = new Blob([dec.bytes as BlobPart], { type: dec.mimeType });
-                    const objectUrl = URL.createObjectURL(blob);
+        encrypted.forEach(async ({ id, url }) => {
+            let item: Item = null;
+            try {
+                const dec = await decrypt(await fetchAttachmentBytes(url));
+                if (cancelled) return;
+                if (dec) {
+                    const { filename, mimeType, label } = dec;
+                    const objectUrl = URL.createObjectURL(new Blob([dec.bytes as BlobPart], { type: mimeType }));
                     createdUrls.push(objectUrl);
-                    out.push({
-                        id: att.id,
-                        filename: dec.filename,
-                        mimeType: dec.mimeType,
-                        objectUrl,
-                        label: dec.label,
-                    });
-                } catch (err) {
-                    out.push({
-                        id: att.id,
-                        error: err instanceof AttachmentError ? err.message : "Failed to decrypt attachment.",
-                    });
+                    item = { id, filename, mimeType, objectUrl, label };
                 }
+            } catch (err) {
+                item = { id, error: err instanceof AttachmentError ? err.message : "Couldn't load this file." };
             }
-            if (cancelled) {
-                createdUrls.forEach(URL.revokeObjectURL);
-                return;
-            }
-            setItems(out);
-        })();
+            if (!cancelled) setItems(current => ({ ...current, [id]: item }));
+        });
 
         return () => {
             cancelled = true;
             createdUrls.forEach(URL.revokeObjectURL);
         };
-    }, [urlsKey, keysId, active]);
+    }, [urlsKey, keysId, active, retries]);
 
-    // Once at least one attachment decrypted, hide Discord's own cards for the
-    // opaque .vcenc files — same best-effort DOM approach the accessory uses for
-    // the encrypted message text.
-    const decryptedSome = items?.some(i => !isFailed(i)) ?? false;
+    // Hide Discord's own cards for the opaque .vcenc files if there is something better to show —
+    // same best-effort DOM approach the accessory uses for the encrypted message text.
+    const hidesCards = active && encrypted.some(({ id }) => isDecrypted(items[id]) || !(id in items) && !isQuiet);
     useEffect(() => {
-        if (!decryptedSome) return;
+        if (!hidesCards) return;
         const accessories = document.getElementById(`message-accessories-${messageId}`);
         if (!accessories) return;
 
@@ -159,7 +183,7 @@ export function EncryptedAttachments({ message, decrypt, keysId, enabled }: Prop
 
         hidden.forEach(el => { el.style.display = "none"; });
         return () => hidden.forEach(el => { el.style.display = ""; });
-    }, [decryptedSome, messageId, urlsKey]);
+    }, [hidesCards, messageId, urlsKey]);
 
     if (encrypted.length === 0) return null;
 
@@ -172,64 +196,19 @@ export function EncryptedAttachments({ message, decrypt, keysId, enabled }: Prop
             </div>
         );
 
-    if (!items)
-        return <div className={cl("attachment-loading")}>Decrypting attachment{encrypted.length > 1 ? "s" : ""}…</div>;
-
-    if (items.length === 0) return null;
-
-    const labels = Array.from(new Set(items.flatMap(item => isFailed(item) || !item.label ? [] : [item.label])));
+    const labels = Array.from(new Set(Object.values(items).filter(isDecrypted).map(({ label }) => label).filter(Boolean)));
 
     return (
         <div className={cl("encrypted-attachments")}>
-            {items.map(item => {
-                if (isFailed(item)) {
-                    return (
-                        <div key={item.id} className={cl("attachment-error")}>
-                            {item.error}
-                        </div>
-                    );
-                }
-                const kind = classifyMime(item.mimeType);
-                if (kind === "image") {
-                    return (
-                        <a key={item.id} href={item.objectUrl} target="_blank" rel="noreferrer" download={item.filename}>
-                            <img
-                                src={item.objectUrl}
-                                alt={item.filename}
-                                className={cl("attachment-image")}
-                            />
-                        </a>
-                    );
-                }
-                if (kind === "video") {
-                    return (
-                        <video
-                            key={item.id}
-                            src={item.objectUrl}
-                            controls
-                            className={cl("attachment-video")}
-                        />
-                    );
-                }
-                if (kind === "audio") {
-                    return (
-                        <audio
-                            key={item.id}
-                            src={item.objectUrl}
-                            controls
-                            className={cl("attachment-audio")}
-                        />
-                    );
-                }
+            {encrypted.map(({ id }) => {
+                const item = items[id];
+                if (isDecrypted(item)) return <Media key={id} item={item} />;
+                if (!isFailed(item)) return item === null || isQuiet ? null : <Loading key={id} size={sizes.get(id)} />;
                 return (
-                    <a
-                        key={item.id}
-                        href={item.objectUrl}
-                        download={item.filename}
-                        className={cl("attachment-download")}
-                    >
-                        Download {item.filename}
-                    </a>
+                    <div key={id} className={cl("attachment-error")}>
+                        {item.error}{" "}
+                        <button type="button" className={cl("preview-retry")} onClick={() => setRetries(count => count + 1)}>Try again</button>
+                    </div>
                 );
             })}
             {labels.map(label => <span key={label} className={cl("meta")}>{label}</span>)}
