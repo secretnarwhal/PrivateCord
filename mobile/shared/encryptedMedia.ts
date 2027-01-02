@@ -43,6 +43,8 @@ const LINK = /(<?)(https:\/\/[^\s<>|]+)/g;
 /** Bigger files are only downloaded once they are tapped */
 const MAX_AUTOMATIC_BYTES = 25 * 1024 * 1024;
 const FAILED_DELAY = 30_000;
+/** Links to files on Discord stop working after a day, unless Discord signs them again */
+const DISCORD_FILE = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/(?:ephemeral-)?attachments\//;
 
 const getSealedFiles = ({ attachments }: Message) =>
     attachments.filter(({ filename, url }) => filename.endsWith(EXTENSION) && url.startsWith("https:"));
@@ -115,7 +117,9 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
         if (!links.length) return;
 
         const isAllowed = isEverySiteAllowed();
-        Promise.all(links.map(link => once(JSON.stringify([link, isAllowed]), () => callNative("load-preview", link, isAllowed)))).then(results => {
+        const loadPreview = (link: string) =>
+            (DISCORD_FILE.test(link) ? refreshUrl(link) : Promise.resolve(link)).then(url => callNative("load-preview", url, isAllowed));
+        Promise.all(links.map(link => once(JSON.stringify([link, isAllowed]), () => loadPreview(link)))).then(results => {
             const previews = results.filter(Boolean);
             const current: Message | undefined = valenced.discord.flux.Stores.MessageStore.getMessage(channel_id, id);
             if (previews.length && current?.content === content && !current.embeds.length) showChanges(channel_id, id, { embeds: previews });

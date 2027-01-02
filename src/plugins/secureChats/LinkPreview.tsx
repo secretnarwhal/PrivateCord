@@ -17,8 +17,9 @@
 */
 
 import { PluginNative } from "@utils/types";
-import { useEffect, useState } from "@webpack/common";
+import { RestAPI, useEffect, useState } from "@webpack/common";
 
+import { isGifSite, isKnownSite } from "./knownSites";
 import type { LinkPreviewResult } from "./native";
 import { cl } from "./utils";
 
@@ -70,9 +71,40 @@ function directMediaKind(url: string): MediaKind | null {
     return null;
 }
 
+/** Links to files on Discord stop working after a day, unless Discord signs them again */
+const DISCORD_FILE = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/(?:ephemeral-)?attachments\//;
+const EXPIRY_MARGIN_MS = 60 * 60 * 1000;
+
+async function refreshUrl(url: string): Promise<string> {
+    if (!DISCORD_FILE.test(url)) return url;
+    const expiry = parseInt(new URL(url).searchParams.get("ex") ?? "", 16) * 1000;
+    if (expiry > Date.now() + EXPIRY_MARGIN_MS) return url;
+    const { body } = await RestAPI.post({ url: "/attachments/refresh-urls", body: { attachment_urls: [url] } });
+    return body.refreshed_urls[0].refreshed ?? url;
+}
+
+const MAX_CACHED = 200;
+const cache = new Map<string, Promise<LinkPreviewResult>>();
+
+/** Messages are drawn again all the time, for example while scrolling */
+function fetchPreview(url: string, isKnownOnly: boolean) {
+    const key = `${isKnownOnly} ${url}`;
+    let result = cache.get(key);
+    if (!result) {
+        result = Native.fetchLinkPreview(url, isKnownOnly);
+        cache.set(key, result);
+        if (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value!);
+        const forget = () => { cache.delete(key); };
+        result.then(res => { if (!res.ok) forget(); }, forget);
+    }
+    return result;
+}
+
 interface MediaProps {
     kind: MediaKind;
     url: string;
+    /** The user didn't click, so nobody else may see their IP address */
+    isKnownOnly: boolean;
     /** render like Discord's gifv embeds: autoplaying, looping, muted */
     gif?: boolean;
     /** small preview-card thumbnail instead of full-size media */
@@ -100,7 +132,7 @@ function MediaElement({ kind, src, href, gif, thumb, onError }: {
 // Fetches the media bytes in the main process (no CORS, no CSP) and renders them
 // via a blob: URL, which Vencord's CSP patch allows in img-src/media-src.
 function NativeBlobMedia(props: MediaProps) {
-    const { url } = props;
+    const { url, isKnownOnly } = props;
     const [blobUrl, setBlobUrl] = useState<string>();
     const [failed, setFailed] = useState(false);
 
@@ -110,7 +142,7 @@ function NativeBlobMedia(props: MediaProps) {
         (async () => {
             try {
                 if (typeof Native?.fetchMedia !== "function") throw new Error("no native helper");
-                const res = await Native.fetchMedia(url);
+                const res = await Native.fetchMedia(url, isKnownOnly);
                 if (!res.ok) throw new Error(res.error);
                 const ext = urlExtension(url);
                 const type = /^(image|video|audio)\//.test(res.mimeType)
@@ -127,7 +159,7 @@ function NativeBlobMedia(props: MediaProps) {
             cancelled = true;
             if (created) URL.revokeObjectURL(created);
         };
-    }, [url]);
+    }, [url, isKnownOnly]);
 
     if (failed)
         return (
@@ -145,6 +177,7 @@ function NativeBlobMedia(props: MediaProps) {
 // main process and rendering a blob: URL instead.
 function Media(props: MediaProps) {
     const [blocked, setBlocked] = useState(false);
+    if (props.isKnownOnly && !isKnownSite(props.url)) return null;
     if (!blocked)
         return <MediaElement {...props} src={props.url} href={props.url} onError={() => setBlocked(true)} />;
     return <NativeBlobMedia {...props} />;
@@ -152,16 +185,21 @@ function Media(props: MediaProps) {
 
 type LoadState = "idle" | "loading" | "loaded" | "error";
 
-function LinkPreview({ url }: { url: string; }) {
-    const [state, setState] = useState<LoadState>("idle");
+function LinkPreview({ url, isEverySiteAllowed }: { url: string; isEverySiteAllowed: boolean; }) {
+    const isAutomatic = isEverySiteAllowed || isKnownSite(url);
+    const [state, setState] = useState<LoadState>(isAutomatic ? "loading" : "idle");
+    const [isClicked, setClicked] = useState(false);
+    const [mediaUrl, setMediaUrl] = useState(url);
     const [result, setResult] = useState<LinkPreviewResult>();
 
+    const isKnownOnly = !isEverySiteAllowed && !isClicked;
     const directMedia = directMediaKind(url);
 
-    const load = async () => {
+    const load = async (isKnownOnly: boolean) => {
         // Links that point straight at a media file skip the metadata fetch — the
         // Media component below renders them (direct or via the native fallback).
         if (directMedia) {
+            setMediaUrl(await refreshUrl(url).catch(() => url));
             setState("loaded");
             return;
         }
@@ -171,7 +209,7 @@ function LinkPreview({ url }: { url: string; }) {
         }
         setState("loading");
         try {
-            const res = await Native.fetchLinkPreview(url);
+            const res = await fetchPreview(url, isKnownOnly);
             setResult(res);
             setState(res.ok ? "loaded" : "error");
         } catch {
@@ -179,9 +217,18 @@ function LinkPreview({ url }: { url: string; }) {
         }
     };
 
+    const onClick = () => {
+        setClicked(true);
+        load(false);
+    };
+
+    useEffect(() => {
+        if (isAutomatic) load(isKnownOnly);
+    }, [isAutomatic]);
+
     if (state === "idle")
         return (
-            <button type="button" className={cl("load-preview")} onClick={load} title={url}>
+            <button type="button" className={cl("load-preview")} onClick={onClick} title={url}>
                 ▶ Load preview
             </button>
         );
@@ -190,18 +237,18 @@ function LinkPreview({ url }: { url: string; }) {
         return <div className={cl("preview-loading")}>Loading preview…</div>;
 
     if (directMedia && state === "loaded")
-        return <Media kind={directMedia} url={url} gif={urlExtension(url) === "gifv"} />;
+        return <Media kind={directMedia} url={mediaUrl} gif={urlExtension(url) === "gifv" || isGifSite(url)} isKnownOnly={isKnownOnly} />;
 
     if (state === "error" || !result || !result.ok)
         return (
             <div className={cl("preview-error")}>
                 Couldn't load preview{result && !result.ok ? ` — ${result.error}` : ""}.{" "}
-                <button type="button" className={cl("preview-retry")} onClick={load}>Retry</button>
+                <button type="button" className={cl("preview-retry")} onClick={onClick}>Retry</button>
             </div>
         );
 
     if (result.kind === "media")
-        return <Media kind={result.mediaType} url={result.url} />;
+        return <Media kind={result.mediaType} url={result.url} gif={isGifSite(url)} isKnownOnly={isKnownOnly} />;
 
     return (
         <div className={cl("preview-card")}>
@@ -215,14 +262,14 @@ function LinkPreview({ url }: { url: string; }) {
                     )}
                     {result.description && <span className={cl("preview-desc")}>{result.description}</span>}
                 </div>
-                {!result.video && result.image && <Media kind="image" url={result.image} thumb />}
+                {!result.video && result.image && <Media kind="image" url={result.image} thumb isKnownOnly={isKnownOnly} />}
             </div>
-            {result.video && <Media kind="video" url={result.video} gif />}
+            {result.video && <Media kind="video" url={result.video} gif isKnownOnly={isKnownOnly} />}
         </div>
     );
 }
 
-export function LinkPreviews({ text }: { text: string; }) {
+export function LinkPreviews({ text, isEverySiteAllowed }: { text: string; isEverySiteAllowed: boolean; }) {
     // Native fetching only exists on the desktop client; on web there is no main
     // process to bypass CORS, so previews are unavailable.
     if (IS_WEB) return null;
@@ -232,7 +279,7 @@ export function LinkPreviews({ text }: { text: string; }) {
 
     return (
         <div className={cl("previews")}>
-            {urls.map(url => <LinkPreview key={url} url={url} />)}
+            {urls.map(url => <LinkPreview key={url} url={url} isEverySiteAllowed={isEverySiteAllowed} />)}
         </div>
     );
 }
