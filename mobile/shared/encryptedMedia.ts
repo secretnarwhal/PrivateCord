@@ -42,7 +42,8 @@ const MAX_LINKS = 5;
 const LINK = /(<?)(https:\/\/[^\s<>|]+)/g;
 /** Bigger files are only downloaded once they are tapped */
 const MAX_AUTOMATIC_BYTES = 25 * 1024 * 1024;
-const FAILED_DELAY = 30_000;
+const FAILED_DELAY = 10_000;
+const MAX_PREVIEW_RETRIES = 4;
 /** Links to files on Discord stop working after a day, unless Discord signs them again */
 const DISCORD_FILE = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/(?:ephemeral-)?attachments\//;
 
@@ -112,7 +113,11 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
         });
     };
 
-    const showPreviews = ({ id, channel_id, content, embeds, flags }: Message) => {
+    /** Messages with previews that are tried again later, because a message on the screen isn't drawn again by itself */
+    const previewRetries = new Map<string, ReturnType<typeof setTimeout>>();
+    cleanup(() => previewRetries.forEach(clearTimeout));
+
+    const showPreviews = ({ id, channel_id, content, embeds, flags }: Message, retries = 0) => {
         const links = embeds.length || flags & SUPPRESS_EMBEDS ? [] : getLinks(content);
         if (!links.length) return;
 
@@ -122,7 +127,18 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
         Promise.all(links.map(link => once(JSON.stringify([link, isAllowed]), () => loadPreview(link)))).then(results => {
             const previews = results.filter(Boolean);
             const current: Message | undefined = valenced.discord.flux.Stores.MessageStore.getMessage(channel_id, id);
-            if (previews.length && current?.content === content && !current.embeds.length) showChanges(channel_id, id, { embeds: previews });
+            if (current?.content !== content || current.embeds.length) return;
+            // null is a link without a preview, undefined is one that failed
+            if (!previews.length && results.includes(undefined) && retries < MAX_PREVIEW_RETRIES) {
+                clearTimeout(previewRetries.get(id));
+                previewRetries.set(id, setTimeout(() => {
+                    previewRetries.delete(id);
+                    const latest = valenced.discord.flux.Stores.MessageStore.getMessage(channel_id, id);
+                    if (latest?.content === content) showPreviews(latest, retries + 1);
+                }, FAILED_DELAY + 1000));
+                return;
+            }
+            if (previews.length) showChanges(channel_id, id, { embeds: previews });
         });
     };
 

@@ -81,13 +81,13 @@
             "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
             "icon": "LockIcon",
             "channels": {
-                "latest": "1.4.1"
+                "latest": "1.4.2"
             },
             "versions": {
-                "1.4.1": {
-                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.encrypt-dms@1.4.1.zip",
-                    "sha256": "846bb67388e96f86a430595be0765338832a2801d99051d1f206b97278b940f6",
-                    "size": 35826,
+                "1.4.2": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.encrypt-dms@1.4.2.zip",
+                    "sha256": "ca3b90b55218836173da2f287e3506d67e78f56d579bc41d3eaf2d108a0fbcc6",
+                    "size": 36004,
                     "dependencies": {
                         "valenced.api": {
                             "version": ">=1 <2"
@@ -177,13 +177,13 @@
             "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
             "icon": "ShieldIcon",
             "channels": {
-                "latest": "1.0.2"
+                "latest": "1.0.3"
             },
             "versions": {
-                "1.0.2": {
-                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.secure-chats@1.0.2.zip",
-                    "sha256": "01877ae76cea50c2644563f583de036606fc6a499d1d52804c6ebf6f4607c75c",
-                    "size": 351829,
+                "1.0.3": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.secure-chats@1.0.3.zip",
+                    "sha256": "d3334f1f6fc079e67c8ca797f34dc4e8cc9dc5d6a55e29d6c5bba8dcc9fea948",
+                    "size": 352016,
                     "dependencies": {
                         "valenced.api": {
                             "version": ">=1 <2"

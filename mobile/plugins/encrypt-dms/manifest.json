@@ -5,7 +5,7 @@
     "description": "Encrypts your messages and files with a key that you share with others, works together with PrivateCord on desktop. Set the key with Chat Tray or /encrypt. SecureChats doesn't need one.",
     "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
     "icon": "LockIcon",
-    "version": "1.4.1",
+    "version": "1.4.2",
     "dependencies": {
         "valenced.api": { "version": ">=1 <2" },
         "discord": { "version": "*" }
