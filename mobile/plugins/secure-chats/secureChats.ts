@@ -355,10 +355,12 @@ export function encryptChatFile(uri: string, meta: string, fileKey: FileKey) {
     return callNative("encrypt-file", uri, meta, key, toBase64(fileKey.head), aad);
 }
 
+/** Also true while it isn't known yet, because the keys are still loading */
+export const canHaveSecureFiles = (channelId: string) => isSecureChat(channelId) || !engine && !!loading && !!getPrivateChannel(channelId);
+
 /** Resolves with null if it isn't from a secure chat, and with nothing if the key is missing */
 export function decryptChatFile(message: Message, { id, getUrl }: { id: string; getUrl(): Promise<string>; }, once: Once): Promise<{ file: DecryptedFile; label: string; } | null | undefined> {
-    if (!isSecureChat(message.channel_id)) return Promise.resolve(null);
-    return once(id, () => getUrl().then(url => callNative("load-file", url))).then(sealed => {
+    return load().then(() => isSecureChat(message.channel_id) ? once(id, () => getUrl().then(url => callNative("load-file", url))) : null).then(sealed => {
         if (!sealed) return sealed;
         // Only the head says which key it needs
         const key = engine?.openFile(message.channel_id, message.author.id, fromBase64(sealed.head), getMessageTime(message));

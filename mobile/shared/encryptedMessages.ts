@@ -89,9 +89,16 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
         }),
         onModule("modules/messages/native/renderer/RowGenerator.tsx", ({ default: RowManager }) => {
             cleanup(valenced.patcher.instead(RowManager.prototype, "generate", function (args, original) {
-                const row = original.apply(this, args);
-                const message: Message | undefined = args[0].message;
+                const [options, ...rest] = args;
+                const given: Message & { sealedMessage?: Message; } | undefined = options.message;
+                // The other plugin can have changed it already
+                const message = given?.sealedMessage ?? given;
+                const shown = message && media.getShownMessage(message, given!);
+                const row = shown === given
+                    ? original.apply(this, args)
+                    : original.call(this, { ...options, message: Object.assign(shown!, { sealedMessage: message }) }, ...rest);
                 if (!message || !row?.message) return row;
+                if (row.message.attachments) row.message.attachments = media.usePictures(row.message.attachments);
 
                 const { ReferencedMessageStore } = valenced.discord.flux.Stores;
                 const repliedTo: Message | undefined = ReferencedMessageStore.getMessageByReference(message.messageReference)?.message;
