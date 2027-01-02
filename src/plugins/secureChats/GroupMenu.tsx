@@ -16,7 +16,7 @@ import { IconComponent, IconProps } from "@utils/types";
 import { Avatar, Clickable, IconUtils, useEffect, useRef, UserStore, useState } from "@webpack/common";
 import { ReactNode } from "react";
 
-import { DisabledWarning, useAction, VerifySection } from "./chatParts";
+import { DisabledWarning, TurnOff, useAction, VerifySection } from "./chatParts";
 import { GroupView, isSplit, Member } from "./protocol/engine";
 import { ASKS_AGAIN, describeCurrent, describeGroup, describeMember, describeNoAnswer, describeOffer, describeOther, HISTORY, isIn, needsAnswer, REMOVE, sortMembers, Tone } from "./protocol/texts";
 import { getEngine } from "./secureChats";
@@ -298,6 +298,7 @@ export function GroupMenu({ channelId, children }: { channelId: string; children
             {view.state !== "none" && <DisabledWarning channelId={channelId} />}
             {isSplit(view) && otherChats}
             {waiting.length > 0 && <Section title="Waiting for your answer">{waiting.map(renderRow)}</Section>}
+            {(view.state === "in" || view.state === "choose") && !isOff && <TurnOff channelId={channelId} hasKey />}
             <Section title="Members">
                 <Row userId={self.id} name={`${getDisplayName(self.id)} (you)`}>
                     <StatusText {...view.state === "in" ? { text: "Can read this chat", tone: "good" } : { text: view.state === "none" || view.state === "choose" ? "Uses SecureChats" : "Can't read new messages yet", tone: "muted" }} />

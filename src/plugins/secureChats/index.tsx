@@ -26,6 +26,9 @@ import { canEncrypt, getUploadPatches, noteDraftType } from "./uploads";
 
 const logger = new Logger("SecureChats");
 
+/** Chats where the text box waits for an answer */
+const checking = new Set<string>();
+
 const encodeOrRefuse = (outgoing: Outgoing) => encryptText(outgoing).catch(error => {
     if (error instanceof NotSentError) throw error;
     logger.error("Couldn't encrypt a message", error);
@@ -34,7 +37,7 @@ const encodeOrRefuse = (outgoing: Outgoing) => encryptText(outgoing).catch(error
 
 const encodeAndHide = async (outgoing: Outgoing) => {
     const encrypted = await encodeOrRefuse(outgoing);
-    return encrypted && hideText(outgoing, encrypted);
+    return encrypted && { ...encrypted, content: await hideText(outgoing, encrypted.content) };
 };
 
 // Voice messages need their waveform and duration in cleartext, so they are refused
@@ -129,10 +132,17 @@ export default definePlugin({
 
     /** Also in the text box, so that the message stays there if it can't be sent */
     async onBeforeMessageSend(channelId, message, _options, props) {
+        // The text is still in the text box, so this would send it twice
+        if (checking.has(channelId)) return { cancel: true };
+        checking.add(channelId);
         try {
-            message.content = await encodeOrRefuse({ channelId, content: message.content, hasStickerOrPoll: false }) ?? message.content;
+            const encoded = await encodeOrRefuse({ channelId, content: message.content, hasStickerOrPoll: false, part: "any" });
+            // Long ones are split and encrypted once Discord sends them
+            if (encoded && encoded.rest === undefined) message.content = encoded.content;
         } catch {
             return { cancel: true };
+        } finally {
+            checking.delete(channelId);
         }
         if (!props.hasAttachments || !isSecureChat(channelId)) return;
         const uploads = UploadAttachmentStore.getUploads(channelId, props.type?.drafts?.type ?? DraftType.ChannelMessage);
@@ -145,7 +155,7 @@ export default definePlugin({
     async onBeforeMessageEdit(channelId, editedId, message) {
         if (!message.content) return;
         try {
-            message.content = await encodeOrRefuse({ channelId, content: message.content, editedId, hasStickerOrPoll: false }) ?? message.content;
+            message.content = (await encodeOrRefuse({ channelId, content: message.content, editedId, hasStickerOrPoll: false }))?.content ?? message.content;
         } catch {
             return { cancel: true };
         }
@@ -159,7 +169,7 @@ export default definePlugin({
     },
 
     start() {
-        removeEncoder = addEncoder(encodeAndHide);
+        removeEncoder = addEncoder(encodeAndHide, channelId => isSecureChat(channelId) && !disabledChats.get(channelId));
         FluxDispatcher.addInterceptor(interceptEvent);
         startSecureChats(openSecureChatModal);
     },

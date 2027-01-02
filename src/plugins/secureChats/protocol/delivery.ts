@@ -81,6 +81,8 @@ interface Outgoing {
     phrase?: string;
 }
 
+/** Sending doesn't wait any longer for the disk. The message isn't hidden then */
+const MAX_SAVE_MS = 1000;
 const FIRST_CHECK_MS = 20_000;
 const RETRY_MS = 5000;
 const CONNECTED_MS = 3000;
@@ -299,7 +301,8 @@ export function createDelivery(platform: DeliveryPlatform, userId: string, saved
                 state.pending.push(entry);
                 if (chosen.phrase !== phrase) state.lastPhrase = chosen.phrase;
                 // If Discord is closed right after this, the message is checked the next time
-                return save().then(() => {
+                const limit = platform.wait(MAX_SAVE_MS).then(() => { throw new Error("Saving took too long"); });
+                return Promise.race([save(), limit]).then(() => {
                     schedule(FIRST_CHECK_MS);
                     return chosen.content;
                 }, error => {
