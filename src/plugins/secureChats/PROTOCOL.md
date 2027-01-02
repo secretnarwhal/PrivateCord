@@ -57,8 +57,11 @@ Every message is standard base64 with padding, at most 2000 characters. Decoding
 | `0x11` | REPLY | Hidden |
 | `0x12` | CONFIRM | Hidden |
 | `0x13` | REQUEST | Hidden |
-| `0x20` | GROUP_KEY | Hidden |
-| `0x21` | GROUP_SHARE | Hidden |
+| `0x20`, `0x21` | Group keys of SecureChats 1.0 and 1.1 | Hidden, and ignored |
+| `0x22` | PAIR | Hidden |
+| `0x23` | GROUP_KEY | Hidden |
+| `0x24` | GROUP_SHARE | Hidden |
+| `0x25` | GROUP_HISTORY | Hidden |
 | `0x30` | DEVICES | Hidden |
 
 Everything from `0x10` is hidden, also unknown types, and is always posted as base64. If it comes with an invisible text instead, it still counts, but it is shown: people without the plugin see the text in front of it, so the user has to see it too. An unknown type below that is shown as "Made by a newer version of SecureChats". Extra or missing bytes, unknown flags, a password check that isn't zeros without its flag, and wrong MACs make a message invalid, and **an invalid message changes nothing**. The one exception is a GROUP_KEY whose copies can't be opened, see there.
@@ -243,12 +246,13 @@ Discord's order is the same for everybody, so both decide the same. A rule like 
 | Bytes | |
 | --- | --- |
 | 7 | Magic and type `0x13` |
-| u8 | 1: REPLY, 2: CONFIRM, 3: group key, 4: key for an own device |
+| u8 | 1: REPLY, 2: CONFIRM, 3: group key, 4: key for an own device, 5: to be let into a group |
 | 8 | Start of `HASH("init", INIT)`, start of `HASH("reply", REPLY)`, or key id |
 
 At most one per minute and three per missing thing. Who gets an answer:
 - 1 and 2: only the other person of the chat. They get the same bytes as before. If their INIT lost against a newer one that they didn't see, they get that one. If it couldn't be answered before, it is now.
-- 3: only somebody who is in the member list **of that key** and has a secure chat with the one who answers. They get a GROUP_SHARE. To avoid many answers, member number n of the list waits n × 3 seconds and checks that nobody else answered.
+- 3: only somebody who was let in **with that key** and has a 1:1 or pair key with the one who answers. They get a GROUP_SHARE. To avoid many answers, member number n of the list waits n × 3 seconds and checks that nobody else answered.
+- 5: nobody by itself, see "Joining".
 - 4: only the user's own account. Linked devices that have or had this key answer with DEVICES, which only they can open.
 
 ## Texts
@@ -289,56 +293,107 @@ Version 1 (`"VCENC" 01 00 00`) stays as it was.
 
 Only group DMs, with up to 20 people including the user. Servers can only use passwords, with EncryptDMs.
 
-A group key is 32 random bytes. Its creator locks a copy for each member with the key of their 1:1 chat. All copies are in one message: 936 characters for 10 people, 1896 for 20.
+A group key is 32 random bytes. Its creator locks a copy for each person that was let in, with a key that only the two of them have. Nobody needs a secure 1:1 chat for that: the exchange can also happen in the group.
+
+### Pairs
+
+Two members of a group that have a **secure 1:1 chat use its key**, and nothing else: if that chat has a warning or no current key, there is no key for the two. All others can be a pair in this group. A pair follows all rules of a 1:1 chat, with its own state, and with these differences:
+
+- `channel` is the group. So `SCOPE`, and with it every key, belongs to this group and these two people.
+- Its hidden messages are posted in the group, in a PAIR message.
+- The safety code is that of the pair.
+- What is bound to `u64 user || u64 channel` for own devices (device box, DEVICES) is bound to `u64 user || u64 channel || u64 partner`, otherwise the keys of one pair could be passed off as those of another.
+- There are no texts or files with the key of a pair. Each copy of a group key counts as a message.
+- A first exchange is only answered without asking if the user asked to join, or if it comes with a proof (below). Otherwise the user is asked.
+
+### PAIR
+
+| Bytes | |
+| --- | --- |
+| 7 | Magic and type `0x22` |
+| u64 | The partner of the sender. Not the sender |
+| 32 | Proof, or zeros |
+| n | A whole INIT, REPLY, CONFIRM, REQUEST 1, 2 or 4, or DEVICES, with its magic and type |
+
+`proof = MAC(KDF(HISTORY of the group key, "pair proof", u64 sender || u64 partner), key id of the group key || message)`, with the newest group key of its sender. It shows that somebody who can read the group wrote this, so Discord alone can't put itself between two members that were introduced by a third one. Only a fresh INIT and the REPLY to it have one. **A proof that is there but wrong makes the message invalid. An INIT with a proof is only answered with a REPLY that has one, and a REPLY without one to an INIT that had one is invalid.** Receivers try the current group key and the one before it.
+
+A proof doesn't say who of the group wrote it, so it never leads to "Verified".
 
 ### GROUP_KEY
 
 | Bytes | | |
 | --- | --- | --- |
-| 7 | Magic and type `0x20` | `HEAD` |
+| 7 | Magic and type `0x23` | `HEAD` |
 | u32 | Key number | `HEAD` |
+| 8 | Id of the key that it replaces, zeros for the first one | `HEAD` |
 | 32 | `KDF(group key, "group commitment")` | `HEAD` |
 | u8 | Number of members | `HEAD` |
 | 8 each | All members including the creator, sorted from low to high, each once | `HEAD` |
+| u32 | Who was let in: bit n is member number n, from 0. The creator always is | `HEAD` |
 | u8 | Number of copies | |
-| 64 each | `u64 member \|\| id of the 1:1 key [8] \|\| locked key [48]` | |
+| 64 each | `u64 member \|\| id of the 1:1 or pair key [8] \|\| locked key [48]` | |
 
 ```
-GROUP HASH = HASH("group", u16 2 || u8 2 || u64 channel || u64 creator || HEAD)
+GROUP HASH = HASH("group", u16 2 || u8 3 || u64 channel || u64 creator || HEAD)
 KEY ID     = first 8 bytes of GROUP HASH
 HISTORY    = KDF(group key, "history", GROUP HASH)
-locked key = AES-256-GCM(KDF(HISTORY of the 1:1 key, "group key", GROUP HASH || u64 from || u64 to), nonce = 12 zero bytes, group key), ciphertext and tag
+locked key = AES-256-GCM(KDF(HISTORY of the 1:1 or pair key, "group key", GROUP HASH || u64 from || u64 to), nonce = 12 zero bytes, group key), ciphertext and tag
 ```
 
 Whoever opens a copy checks that the group key fits the commitment in `HEAD`, so everybody knows that they got the same key. The zero nonce is safe, because every one of these keys is for exactly one plaintext. Texts and files then work like in 1:1 chats, with this `HISTORY`.
 
+Type `0x20` (and its shares, `0x21`) is from SecureChats 1.0 and 1.1 and has no list of who was let in. Keep the keys from before to read, but ignore new messages of these types: otherwise they would be a way around the list.
+
 ### GROUP_SHARE
 
-For members that the creator has no secure chat with. Anybody who has the key and is a member can post it.
+For people that were let in, but that the creator has no key with. Anybody who was let in and has the key can post it.
 
 | Bytes | |
 | --- | --- |
-| 7 | Magic and type `0x21` |
+| 7 | Magic and type `0x24` |
 | u64 | Creator |
 | u8 | Length of `HEAD` |
-| n | `HEAD` of the GROUP_KEY, with its type `0x20` |
+| n | `HEAD` of the GROUP_KEY, with its type `0x23` |
 | u8 | Number of copies |
 | 64 each | As above, `from` is the one who shares |
 
+### GROUP_HISTORY
+
+Older keys for somebody who was let in, if the user chose that.
+
+`magic [6] || 0x25 || u64 recipient || key id of the 1:1 or pair key [8] || SEAL(KDF(HISTORY of that key, "group history", u64 channel || u64 sender || u64 recipient), u8 number || (u32 key number || key id [8] || u48 until || HISTORY [32])..., the 23 bytes before)`, with up to 28 keys.
+
+- Only taken from somebody who was let in, and only if the recipient asked to join or was let in by them. **These keys are only for reading.** They never replace a key that is already there, and are never used to send or for a proof.
+- Messages with them are labeled "Shared by X", because X could have made them up together with the key.
+
+### Joining
+
+- **Start:** the first key is made by whoever taps "Encrypt this group". Everybody they have a 1:1 key with is let in right away.
+- **Asking:** a device that sees a GROUP_KEY it wasn't let in with posts REQUEST 5 with that key id, at most once per key and 3 times in total until it is let in. **It is only a wish and proves nothing.** It isn't posted if the user turned encryption off in this group.
+- **Letting in:** the UI of everybody who was let in shows who asked. Nothing happens without the user's tap, and the tap is about one person. The UI asks whether they may also read older messages, and **the default is no**.
+  1. Without a 1:1 or pair key with them, a fresh INIT for the pair is posted.
+  2. Once there is a key with them, a new group key is made, with their bit set. So they can't read what was written before.
+  3. If the user chose to share older messages, GROUP_HISTORY follows once that key is in the chat.
+- **Ignoring** is only on this account's device and only hides the person. Others can still let them in.
+- **Removing** makes a new group key without their bit. They keep what they could read before, and the UI says so. Nobody can remove the last other person's own access to old messages.
+- Letting in and removing are saved until a key with that change is the current one in the chat. If somebody else's newer key has another key as the one that it replaces, they didn't know about the change, so it is made again with a new key. If it does build on the change, they decided something else, and that counts.
+
 ### Rules
 
-- **Before every message**, the sender compares the member list of the current key with who is in the group now. If they differ, it makes a new key first. So people who left never get a new message, and new people can't read old ones.
-- **The newest GROUP_KEY in the chat is the current one**, also for those who have no copy of it. The same rule as in 1:1 chats, so two at once are no problem. Only those whose sender is in the group now count. A copy that can't be opened is like none. All keys that could be opened are kept to read messages.
-- **A GROUP_KEY or GROUP_SHARE is invalid if it has a copy for somebody who isn't in its member list**, for its sender, or two for the same person. Otherwise somebody outside could make a key with a copy for themselves, and Discord could show it as the user's own.
+- **Before every message**, the sender compares the member list of the current key with who is in the group now. If they differ, it makes a new key first. Whoever left is no member and not let in anymore, also if they come back. Somebody new is a member, but isn't let in.
+- **The newest GROUP_KEY in the chat is the current one**, also for those who have no copy of it. The same rule as in 1:1 chats, so two at once are no problem. It only counts if its sender is in the group now and **was let in with the key that is the current one at this point**. A device that can't use the current key, because it has no copy or there is none, can't know that. It also follows a key with zeros as the one it replaces, if it has a copy of that.
+- **Nobody is let in by somebody else's device by itself.** When a device makes a key because of time, messages or members, it takes the list of the current key, without those who left.
+- **A GROUP_KEY or GROUP_SHARE is invalid if it has a copy for somebody who isn't let in with it**, for its sender, or two for the same person. Otherwise somebody outside could make a key with a copy for themselves, and Discord could show it as the user's own.
 - A GROUP_KEY that was handled before never counts again, also if it was ignored then, so repeating an old message does nothing. Remember the last 500 key ids.
 - A device that was just linked, or has no state of a group for another reason, can't know what is old. It makes a new group key before it sends there.
 - The number is the current one + 1, at most 2^31. It is only for people, and never decides anything.
-- **A group key is only used to send if its copy was locked with the 1:1 key that was current when it was opened**, and that chat had no warning. After the user accepted a new key of a member, make a new group key. Somebody with an old 1:1 key could have made it otherwise. With an older 1:1 key it can only be used to read. If the current key can't be used to send, ask for a share, or make a new one.
+- **A group key is only used to send if its copy was locked with the 1:1 or pair key that was current when it was opened**, and that chat had no warning. After the user accepted a new key of a member, make a new group key. Somebody with an old key could have made it otherwise. With an older one it can only be used to read. If the current key can't be used to send, ask for a share. Only make a new one if the list of who was let in is known.
 - Everybody can open the key from the chat later, so it is used right away. No CONFIRM is needed.
-- When somebody joined or left, or after 7 days or 300 messages, whoever writes next makes a new key first and sends their message with it. If two do that at once, the tie rule decides.
-- Each copy counts as a message of its 1:1 chat. 1:1 keys that are due are rotated first, also in chats where nobody writes. Otherwise an old stolen 1:1 key would open new group keys.
-- While a 1:1 chat has a warning, its partner gets no copy, and copies from them aren't used.
-- The UI lists who has no copy: no plugin, or no secure chat with anybody who has the key.
+- After 7 days or 300 messages, whoever writes next makes a new key first and sends their message with it. If two do that at once, the tie rule decides.
+- 1:1 and pair keys that are due are rotated first, also in chats where nobody writes. Otherwise an old stolen key would open new group keys.
+- While a 1:1 chat or pair has a warning, its partner gets no copy, and copies from them aren't used.
+- **Introducing:** whoever makes a group key and has no key with somebody who was let in posts an INIT with a proof for that pair, for at most 3 people at once. Until it is done, others share the key with them. So not everybody has to let in everybody.
+- The UI lists all members: you, encrypted, verified, wants to join, waiting, or no sign of the plugin.
 
 ## Own devices
 
