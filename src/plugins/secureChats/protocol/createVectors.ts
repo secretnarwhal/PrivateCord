@@ -182,7 +182,7 @@ export function createVectors() {
         short: messages.map(message => ({ message, content: shorten(message) })),
         // These are no messages, although they look like one
         notShort: [
-            ".hidden", ".EwThatIsSoLong", `.${"M".repeat(40)}`, withoutMark, `.${request.slice(8, -2)}`, `${shorten(texts[0].message)}=`, `${shorten(texts[0].message)} `, `${shorten(handshake.confirm)}AAAA`, shorten(group.message).slice(0, -4),
+            ".hidden", ".EwThatIsSoLong", `.E${"w".repeat(13)}`, `.EwE${"w".repeat(11)}`, `.${"M".repeat(40)}`, `.JQ${"q".repeat(126)}`, `.AQAA${"a".repeat(60)}`, `.EgAAAAAB${"o".repeat(229)}g`, withoutMark, `.${request.slice(8, -2)}`, `${shorten(texts[0].message)}=`, `${shorten(texts[0].message)} `, `${shorten(handshake.confirm)}AAAA`, shorten(group.message).slice(0, -4),
             // A type that doesn't exist, and key number 0
             `.Fw${shorten(texts[0].message).slice(3)}`, `.AQAAAACO${shorten(texts[0].message).slice(9)}`
         ]

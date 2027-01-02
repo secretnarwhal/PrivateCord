@@ -61,7 +61,8 @@ const isComplete = (bytes: Uint8Array, types?: number[]) => {
 /** Returns the whole base64 text of a short message, and everything else as it is */
 export function expand(content: string) {
     const [, rest, mark] = SHORT.exec(content) ?? [];
-    if (!rest) return content;
+    // Words can have the right length and first letters too. Without a digit, a message is posted in the long form
+    if (!rest || !mark && !/[0-9]/.test(rest)) return content;
     const text = MAGIC_TEXT + rest.padEnd(Math.ceil(rest.length / 4) * 4, "=");
     try {
         const bytes = fromBase64(text);
@@ -71,7 +72,7 @@ export function expand(content: string) {
     }
 }
 
-/** What to post instead of a base64 text. Types that other versions may not know stay long, because those would show them */
+/** What to post instead of a base64 text. What wouldn't be read again stays long, like types that other versions may not know */
 export function shorten(text: string) {
     if (!text.startsWith(MAGIC_TEXT)) return text;
     const short = `.${text.slice(MAGIC_TEXT.length).replace(/=+$/, "")}`;

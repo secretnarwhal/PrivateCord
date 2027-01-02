@@ -78,6 +78,9 @@ test("versions that don't know a type would show it, so that one isn't short", (
         assert(parse(text));
         assert.equal(expand(`.${text.slice(8)}`.replace(/=+$/, "")), `.${text.slice(8)}`.replace(/=+$/, ""));
     }
+    const word = `PrivDMv2AQAA${"a".repeat(60)}`;
+    assert(parse(word));
+    assert.equal(shorten(word), word);
     // Nor one that others couldn't tell from a text
     const text = encryptText("x", 0, { ...key, epoch: 65536 }, { channelId: CHANNEL, senderId: USER }, random);
     assert.equal(shorten(text), text);
@@ -100,6 +103,25 @@ test("what people write is never taken for a message", () => {
         for (const filling of ["A", "a", "Wow", "no/"]) assertNormal(`.${(start + filling.repeat(length)).slice(0, length)}`);
     }
     texts.forEach(assertNormal);
+});
+
+test("words never have the format of a message, whatever their length and first letters are", () => {
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    const words = (length: number) => Array.from(random(length), byte => letters[byte % 52]).join("");
+    const shapes = new Map(createMessages().map(text => {
+        const [, body] = /^\.([^=]+)/.exec(shorten(text))!;
+        return [`${body.length} ${/^[A-Za-z]*/.exec(body)![0].slice(0, 12)}`, body];
+    }));
+    for (const body of shapes.values()) {
+        const start = /^[A-Za-z]*/.exec(body)![0].slice(0, 12);
+        for (let length = 0; length <= start.length; length++) {
+            const assertWord = (rest: string) => assertNormal(`.${(start.slice(0, length) + rest).slice(0, body.length)}`);
+            for (let i = 0; i < 5; i++) assertWord(words(body.length));
+            for (const letter of length % 4 ? "AMQgw" : letters) assertWord(letter.repeat(body.length));
+        }
+        // As similar as it gets: only the digits and signs are different
+        assertNormal(`.${body.replace(/[^A-Za-z]/g, "x")}`);
+    }
 });
 
 test("random texts are never taken for a message", () => {

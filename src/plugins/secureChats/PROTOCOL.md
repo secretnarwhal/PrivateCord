@@ -90,7 +90,7 @@ Anything else is the password format of version 1, or not encrypted. Version 1 p
 
 - Replace `PrivDMv2` at the start with `.`, and leave out the `=` at the end.
 - REQUEST, GROUP_HISTORY and DEVICES always end with `==` after that, also if the long form has less of it. Apart from that only their length could be checked, and then a word like `.EwThatIsSoLong` would be a REQUEST.
-- Post the long form if reading the short one doesn't give the same message again. That is the case for types that aren't in the table below, and for key numbers from 65536. **A new type has to be posted in the long form** until every version knows it, because others would show it.
+- Post the long form if reading the short one doesn't give the same message again. That is the case for types that aren't in the table below, for key numbers from 65536, and for the rare message without any digit, which is about 1 in 30,000 of the shortest texts. **A new type has to be posted in the long form** until every version knows it, because others would show it.
 
 People write texts that start with a dot, and those may never be hidden or count as encrypted. So a text is a short message only if all of this is true, and a normal text if not:
 
@@ -112,7 +112,8 @@ People write texts that start with a dot, and those may never be hidden or count
 | JOIN | 8, number of tags up to 19, 8 for each, a whole INIT with its magic and type |
 | DEVICES | 29 + 60 for each of 0 to 23 entries |
 
-4. It ends with `==` if it is a REQUEST, GROUP_HISTORY or DEVICES, and doesn't if it is another type.
+4. It ends with `==` if it is a REQUEST, GROUP_HISTORY or DEVICES. Without that it is a normal text, like `.Ewwwwwwwwwwwww` or a dot with 40 M.
+5. If it is another type, it doesn't end with `==`, and has at least one digit from `0` to `9`. So nothing that only has letters is ever a message, whatever its length is.
 
 Turn short messages into the long form right when they are read, and compare only that. The same message can be in the chat in both forms, and is the same one in everything that compares texts: own messages that were posted, pending ones, edits, and what is sent again. Only the UI shows what is really in the chat.
 
