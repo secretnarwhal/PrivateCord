@@ -322,6 +322,15 @@ export function GroupMenu(chat: Chat) {
             {isSplit(view) && otherChats}
             {waiting.length > 0 && <Section title="Waiting for your answer">{waiting.map(renderRow)}</Section>}
             {(view.state === "in" || view.state === "choose") && <TurnOff {...chat} />}
+            {/* Above the members, so that nobody has to scroll to get out of this */}
+            {!["none", "in", "choose"].includes(view.state) && !isOff && (
+                <>
+                    <Title>{describeNoAnswer(view).title}</Title>
+                    <Body>{describeNoAnswer(view).text}</Body>
+                    {view.state !== "removed" && view.canStart && <Action text="Start a new secure chat" variant="secondary" onPress={() => engine.start(channelId)} />}
+                    <Button text="Turn encryption off here" variant="secondary" onPress={() => setOff(true)} />
+                </>
+            )}
             <Section title="Members">
                 <Row
                     userId={selfId}
@@ -332,14 +341,6 @@ export function GroupMenu(chat: Chat) {
             </Section>
             {view.state !== "none" && <PhrasesEntry storage={chat.storage} />}
             {view.hasChat && view.others.length > 0 && !isSplit(view) && otherChats}
-            {!["none", "in", "choose"].includes(view.state) && !isOff && (
-                <>
-                    <Title>{describeNoAnswer(view).title}</Title>
-                    <Body>{describeNoAnswer(view).text}</Body>
-                    {view.state !== "removed" && view.canStart && <Action text="Start a new secure chat" variant="secondary" onPress={() => engine.start(channelId)} />}
-                    <Button text="Turn encryption off here" variant="secondary" onPress={() => setOff(true)} />
-                </>
-            )}
         </>
     );
 }

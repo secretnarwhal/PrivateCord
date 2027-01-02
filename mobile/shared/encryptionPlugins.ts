@@ -8,7 +8,12 @@
 export interface Prepared {
     content: string;
     uploads: object[];
+    /** What didn't fit in this message and has to be sent after it. The uploads belong to the last one, so they aren't encrypted yet then */
+    rest?: string;
 }
+
+/** For texts that can be sent in parts. "encrypted" refuses to send it in another way, also if encryption was turned off while it had to wait */
+export type Part = "any" | "encrypted";
 
 interface Shared {
     /** SecureChats sets this while it's on */
@@ -17,9 +22,10 @@ interface Shared {
         /**
          * Resolves with nothing if this isn't a secure chat. Rejects if nothing may be sent.
          * EncryptDMs calls this before it uses a password. A chat can get its first key at any moment, so if both plugins
-         * only asked whether there is one, they could get different answers for the same message
+         * only asked whether there is one, they could get different answers for the same message.
+         * Without a part, which is how older versions call it, texts that are too long are refused
          */
-        prepare(channelId: string, content: string, uploads: object[], editedId?: string): Promise<Prepared | undefined>;
+        prepare(channelId: string, content: string, uploads: object[], editedId?: string, part?: Part): Promise<Prepared | undefined>;
     };
     /** EncryptDMs sets this while it's on. Returns the text if it was encrypted with a password */
     openPasswordText?(channelId: string, content: string): string | undefined;

@@ -169,7 +169,7 @@ async function encode(outgoing: Outgoing) {
     // Everything that Discord sends ends up here, so it may be encrypted already
     if (!content || parse(content) || await decrypt(content, password) != null) return;
     showEncodeTooltip();
-    return encrypt(content, password);
+    return { content: await encrypt(content, password) };
 }
 
 /** For messages that were encrypted right before the chat got its first key, or that failed back then */
@@ -258,7 +258,9 @@ export default definePlugin({
     /** Also in the text box, so that the message stays there if it can't be sent */
     async onBeforeMessageSend(channelId, message, _options, props) {
         try {
-            message.content = await encodeOrRefuse({ channelId, content: message.content, hasStickerOrPoll: false }) ?? message.content;
+            const encoded = await encodeOrRefuse({ channelId, content: message.content, hasStickerOrPoll: false, part: "any" });
+            // Long ones are split and encrypted once Discord sends them
+            if (encoded && encoded.rest === undefined) message.content = encoded.content;
         } catch {
             return { cancel: true };
         }
@@ -279,7 +281,7 @@ export default definePlugin({
     async onBeforeMessageEdit(channelId, editedId, message) {
         if (!message.content) return;
         try {
-            message.content = await encodeOrRefuse({ channelId, content: message.content, editedId, hasStickerOrPoll: false }) ?? message.content;
+            message.content = (await encodeOrRefuse({ channelId, content: message.content, editedId, hasStickerOrPoll: false }))?.content ?? message.content;
         } catch {
             return { cancel: true };
         }

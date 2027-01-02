@@ -7,17 +7,18 @@
 import { getPhrase, reveal } from "../../../src/plugins/secureChats/protocol/carrier";
 import { isEncryptedText, MAX_TEXT_BYTES } from "../../../src/plugins/secureChats/protocol/messages";
 import { defaultPhrases, PhraseSettings } from "../../../src/plugins/secureChats/protocol/phrases";
-import { getLabel, PLAIN, PROBLEMS } from "../../../src/plugins/secureChats/protocol/texts";
-import { addCommand, ENCRYPTED } from "../../shared/discord";
+import { splitFirst } from "../../../src/plugins/secureChats/protocol/split";
+import { ENCRYPTED_LABEL, getLabel, PLAIN, PROBLEMS, UNREAD } from "../../../src/plugins/secureChats/protocol/texts";
+import { addCommand, ENCRYPTED, showToast } from "../../shared/discord";
 import { startMedia } from "../../shared/encryptedMedia";
 import { refuse, startMessages } from "../../shared/encryptedMessages";
-import { Prepared, shared } from "../../shared/encryptionPlugins";
+import { Part, Prepared, shared } from "../../shared/encryptionPlugins";
 import { addTrayButton } from "../../shared/tray";
 import { Devices } from "./Devices";
 import { callNative } from "./native";
 import { PhrasesEntry } from "./Phrases";
 import { openSecureChat } from "./SecureChat";
-import { decryptChatFile, encryptChatFile, encryptForChat, FileKey, getDelivery, getDisplayName, getEngine, getProblem as getKeyProblem, isSecureChat, isUnexpectedlyPlain, prepareSend, readMessage, startSecureChats, useAttention, waitForKeys } from "./secureChats";
+import { decryptChatFile, encryptChatFile, encryptForChat, FileKey, getDelivery, getDisplayName, getEngine, getProblem as getKeyProblem, isSecureChat, isUnexpectedlyPlain, mayBeSecure, prepareSend, readMessage, startSecureChats, useAttention, waitForKeys } from "./secureChats";
 
 interface Settings {
     previewEverySite: boolean;
@@ -36,11 +37,16 @@ const KEY_PROBLEMS = {
     "not-let-in": "Not sent: somebody in this group has to let you in first",
     "no-copy": "Not sent: your phone doesn't have the newest key yet. It is asking the others, so try again in a minute"
 };
+const MUST_ASK = "Not sent: this phone can't read this chat. Ask to be let in";
 const NO_KEY = "Not sent: this chat doesn't have a key";
 const TOO_LONG = "Not sent: this is too long to encrypt. Split it into shorter messages";
 const NO_SETTINGS = "Not sent: the settings of SecureChats can't be read. Install it again to fix that";
 const NO_KEYS = "Not sent: the keys of this chat couldn't be loaded. Try again in a moment";
+const UNKNOWN_CHAT = "Not sent: SecureChats couldn't check whether this chat is encrypted. Check your connection and try again";
 const FAILED_FILE = "Not sent: a file couldn't be encrypted. It may be too big";
+
+/** The user waits for this, so it is shorter than what Discord's requests can take */
+const SEND_LIMIT_MS = 15_000;
 
 const getByteLength = (text: string) => encodeURIComponent(text).replace(/%../g, "x").length;
 
@@ -56,7 +62,8 @@ export default plugin<Settings>({
 
         const getSettings = () => jsonStorage.cache ?? defaultSettings;
         // Valenced ignores a broken file
-        const loadSettings = () => Promise.resolve(jsonStorage.cache ?? jsonStorage.get()).then(() => jsonStorage.cache ? undefined : refuse(NO_SETTINGS));
+        const loadSettings = () => Promise.resolve(jsonStorage.cache ?? jsonStorage.get()).catch(error => { console.error("SecureChats", error); })
+            .then(() => jsonStorage.cache ? undefined : refuse(NO_SETTINGS));
         const isOff = (channelId: string) => getSettings().disabledChats[channelId] ?? false;
         const setOff = (channelId: string, value: boolean) => { jsonStorage.set({ disabledChats: { [channelId]: value } }); };
 
@@ -70,15 +77,56 @@ export default plugin<Settings>({
             setOff: value => setOff(channelId, value)
         });
 
-        const getProblem = (channelId: string) => {
-            if (!isSecureChat(channelId) || isOff(channelId)) return;
-            if (!messages.canEncrypt()) return UNSUPPORTED;
-            const problem = getKeyProblem(channelId);
-            if (!problem) return;
-            // This asks the others for the key
-            if (problem === "no-copy") prepareSend(channelId).catch(error => console.error("SecureChats", error));
-            else openChat(channelId);
-            return KEY_PROBLEMS[problem];
+        const refuseWith = (channelId: string, problem: keyof typeof KEY_PROBLEMS): never => {
+            const view = problem === "no-copy" ? getEngine()?.getGroupView(channelId) : undefined;
+            const mustAsk = view?.canAsk && !view.hasAsked;
+            const text = mustAsk ? MUST_ASK : KEY_PROBLEMS[view?.hasAsked ? "not-let-in" : problem];
+            // First, so that the user sees it even if the menu can't be opened
+            showToast(text);
+            try {
+                if (problem !== "no-copy" || mustAsk || view?.hasAsked) openChat(channelId);
+            } catch (error) {
+                console.error("SecureChats", error);
+            }
+            throw new Error(text);
+        };
+
+        /** Resolves with nothing if this isn't a secure chat */
+        const getSendKey = (channelId: string, isSealed = false, mustEncrypt = false) => {
+            let timer: ReturnType<typeof setTimeout>;
+            const limit = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The keys took too long")), SEND_LIMIT_MS); });
+            const prepared = (isSealed ? waitForKeys() : Promise.resolve()).then(() => prepareSend(channelId));
+            return Promise.race([prepared, limit]).catch(error => {
+                console.error("SecureChats", error);
+                return refuse(getEngine() && !isSecureChat(channelId) ? UNKNOWN_CHAT : NO_KEYS);
+            }).then(key => {
+                clearTimeout(timer);
+                // The engine could have stopped in the meantime
+                if (!key) return mustEncrypt || isSecureChat(channelId) ? refuse(NO_KEY) : undefined;
+                if (!messages.canEncrypt()) refuse(UNSUPPORTED);
+                return typeof key === "string" ? refuseWith(channelId, key) : key;
+            });
+        };
+
+        const check = (channelId: string) => {
+            if (!mayBeSecure(channelId) || jsonStorage.cache && isOff(channelId)) return;
+            if (jsonStorage.cache && messages.canEncrypt() && getEngine()?.isUpToDate(channelId) && !getKeyProblem(channelId)) return;
+            return loadSettings().then(() => {
+                if (isOff(channelId)) return;
+                // Known without waiting for Discord
+                const problem = getKeyProblem(channelId);
+                if (problem === "no-copy") prepareSend(channelId).catch(error => console.error("SecureChats", error));
+                return problem ? refuseWith(channelId, problem) : getSendKey(channelId);
+            });
+        };
+
+        /** Groups where the user knows that somebody has another secure chat */
+        const splitNotices = new Set<string>();
+        const isEncrypting = (channelId: string) => isSecureChat(channelId) && !isOff(channelId);
+        const showSplit = (channelId: string) => {
+            if (splitNotices.has(channelId) || !getEngine()!.getAttention(channelId).isSplit) return;
+            splitNotices.add(channelId);
+            showToast(UNREAD);
         };
 
         const media = startMedia<FileKey>({
@@ -100,35 +148,32 @@ export default plugin<Settings>({
         };
 
         /** Resolves with nothing if this isn't a secure chat. This doesn't use async functions, because Hermes can lose what they return or throw */
-        const prepare = (channelId: string, content: string, uploads: object[], editedId?: string): Promise<Prepared | undefined> => {
+        const prepare = (channelId: string, content: string, uploads: object[], editedId?: string, part?: Part): Promise<Prepared | undefined> => {
             // Discord sends failed messages again as they are
             const isSealed = isEncryptedText(content);
-            // An edit of an encrypted message stays encrypted, also if encryption is off now
-            const wasEncrypted = isSealed || messages.wasEncrypted(editedId);
+            // Edits of encrypted messages and the rest of a long one stay encrypted, also if encryption is off now
+            const mustEncrypt = isSealed || messages.wasEncrypted(channelId, editedId) || part === "encrypted";
 
             return loadSettings().then(() => {
-                if (isOff(channelId) && !wasEncrypted) return;
-                return (isSealed ? waitForKeys() : Promise.resolve()).then(() => prepareSend(channelId)).catch(error => {
-                    console.error("SecureChats", error);
-                    return refuse(NO_KEYS);
-                }).then(key => {
-                    // The engine could have stopped in the meantime
-                    if (!key) return wasEncrypted || isSecureChat(channelId) ? refuse(NO_KEY) : undefined;
-                    if (!messages.canEncrypt()) refuse(UNSUPPORTED);
-                    if (typeof key === "string") {
-                        if (key !== "no-copy") openChat(channelId);
-                        return refuse(KEY_PROBLEMS[key]);
-                    }
-
+                if (isOff(channelId) && !mustEncrypt) return;
+                return getSendKey(channelId, isSealed, mustEncrypt).then(key => {
+                    if (!key) return;
                     const engine = getEngine()!;
                     const sealed = isSealed ? engine.reopen(channelId, content, editedId) : undefined;
                     const text = sealed?.text ?? shared.openPasswordText?.(channelId, content) ?? content;
-                    if (getByteLength(text) > MAX_TEXT_BYTES) refuse(TOO_LONG);
-                    const encrypted = !text || sealed?.keyId === key.keyId ? content : encryptForChat(channelId, text, key, editedId);
-                    return (uploads.length
-                        ? media.encryptUploads(uploads.map(upload => shared.passwordUploads.get(upload) ?? upload), engine.startFile(channelId, key)).catch(() => refuse(FAILED_FILE))
-                        : Promise.resolve(uploads)
-                    ).then(encryptedUploads => hideText(channelId, content, encrypted, editedId).then(hidden => ({ content: hidden, uploads: encryptedUploads })));
+                    if (!part && getByteLength(text) > MAX_TEXT_BYTES) refuse(TOO_LONG);
+                    const split = part ? splitFirst(text, MAX_TEXT_BYTES) : { part: text };
+                    const encrypted = !text || sealed?.keyId === key.keyId ? content : encryptForChat(channelId, split.part, key, editedId);
+                    if (!editedId) showSplit(channelId);
+                    // Files are sent with the last part
+                    const files = split.rest === undefined ? uploads : [];
+                    return (files.length
+                        ? media.encryptUploads(files.map(upload => shared.passwordUploads.get(upload) ?? upload), engine.startFile(channelId, key)).catch(error => {
+                            console.error("SecureChats", error);
+                            return refuse(FAILED_FILE);
+                        })
+                        : Promise.resolve(files)
+                    ).then(encryptedUploads => hideText(channelId, content, encrypted, editedId).then(hidden => ({ content: hidden, uploads: encryptedUploads, rest: split.rest })));
                 });
             });
         };
@@ -154,20 +199,24 @@ export default plugin<Settings>({
                     return result && result.kind !== "text" ? PROBLEMS[result.kind] : "not decrypted";
                 }
                 const labels = [isTextDecrypted && textLabels.get(id), hasDecryptedFiles && fileLabels.get(id)].filter(Boolean);
-                if (!labels.length && (isTextDecrypted || hasDecryptedFiles)) labels.push("encrypted");
+                if (!labels.length && (isTextDecrypted || hasDecryptedFiles)) labels.push(ENCRYPTED_LABEL);
                 // EncryptDMs has its own label for messages with a password
                 if (!ENCRYPTED.test(content) && !shared.passwordMessages.has(id)) {
                     const hasPlainPart = content ? !isTextDecrypted : attachments.some(({ url }) => url.startsWith("https:"));
                     if (!isReadable && isSecureChat(channel_id)) labels.push("not decrypted");
                     if (hasPlainPart && (content || isReadable) && isUnexpectedlyPlain(message)) labels.push(PLAIN);
                 }
-                return Array.from(new Set(labels)).join(", ");
+                // The text and the files can differ, and only what is unusual has more to say
+                const isUnusual = labels.some(label => label && label.startsWith(`${ENCRYPTED_LABEL} · `));
+                return Array.from(new Set(labels)).filter(label => !isUnusual || label !== ENCRYPTED_LABEL).join(", ");
             },
-            getProblem,
-            prepare: (channelId, content, uploads, editedId) => prepare(channelId, content, uploads, editedId).then(prepared => prepared ?? { content, uploads })
+            isEncrypting: channelId => jsonStorage.cache !== undefined && isEncrypting(channelId),
+            check,
+            open: (channelId, content) => isEncryptedText(content) ? getEngine()?.reopen(channelId, content)?.text : undefined,
+            prepare: (channelId, content, uploads, editedId, part) => prepare(channelId, content, uploads, editedId, part).then(prepared => prepared ?? { content, uploads })
         });
 
-        shared.secureChats = { isSecure: channelId => isSecureChat(channelId) && !isOff(channelId), prepare };
+        shared.secureChats = { isSecure: isEncrypting, prepare };
 
         cleanup(
             () => { shared.secureChats = undefined; },

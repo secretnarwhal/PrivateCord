@@ -5,7 +5,7 @@
  */
 
 import { DmState, Offer } from "./dm";
-import { GroupView, isSplit, Member, ReadResult } from "./engine";
+import { ASKED_AGAIN, GroupView, isSplit, Member, ReadResult } from "./engine";
 
 /** What to tell the user about an offer. isNew is true if the chat never had a key */
 export const WARNINGS: Record<Offer["kind"], (name: string, isNew: boolean) => { text: string; accept: string; decline?: string; }> = {
@@ -34,13 +34,14 @@ export const PROBLEMS: Record<Exclude<ReadResult["kind"], "text">, string> = {
 };
 
 export const PLAIN = "Not encrypted";
+export const ENCRYPTED_LABEL = "Encrypted";
 /** Somebody who knows the password could have written it */
 export const PASSWORD_ONLY = "Password only";
 
 /** What is shown under a message or file of a secure chat. getName returns the name of a member */
-export function getLabel(result: { epoch: number; time: number; isOutdated: boolean; isWrongTime: boolean; isCopy?: boolean; sharedBy?: string; }, getName: (id: string) => string) {
+export function getLabel(result: { time: number; isOutdated: boolean; isWrongTime: boolean; isCopy?: boolean; sharedBy?: string; }, getName: (id: string) => string) {
     return [
-        `Encrypted with key ${result.epoch}`,
+        ENCRYPTED_LABEL,
         result.isOutdated && "Old key: somebody who stole it could have written this",
         result.isWrongTime && `Written on ${new Date(result.time).toLocaleString()}`,
         result.sharedBy && `Shared by ${result.sharedBy === "0" ? "somebody in this group" : getName(result.sharedBy)}`,
@@ -192,6 +193,14 @@ export function describeAttention({ count, hasWarning, isSplit }: { count: numbe
     const people = count && `${count} ${count === 1 ? "person wants" : "people want"} to join`;
     return { count: count || undefined, label: [hasWarning && "Security warning", isSplit && "Somebody has another secure chat in this group", people].filter(Boolean).join(", ") };
 }
+
+/** For messages that the user writes while nobody else is in their chat, because others started another one */
+export const UNREAD = "Nobody else can read this yet, because somebody has another secure chat in this group. Open the secure chat to join it";
+
+/** What to tell the user if something in the menu fails */
+export const describeFailure = (error: unknown) => error instanceof Error && error.message === ASKED_AGAIN
+    ? "They asked again just now, so this was stopped to be safe. Look at it again and press the button once more"
+    : "That didn't work. Check your connection and try again";
 
 export const HISTORY = {
     question: (name: string) => `${name} can read everything that is written from now on. What about older messages?`,
