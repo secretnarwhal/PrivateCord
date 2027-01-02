@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ChatBarButton, ChatBarButtonMap, ChatBarProps } from "@api/ChatButtons";
+import { ChatBarBadge, ChatBarBadgeHook, ChatBarButton, ChatBarButtonMap, ChatBarProps } from "@api/ChatButtons";
 import { useSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { classes } from "@utils/misc";
@@ -18,6 +18,9 @@ import { cl, clamp, logger } from "./utils";
 
 /** The key ChatButtons.tsx gives the element holding *all* plugin buttons. */
 const VENCORD_BUTTONS_KEY = "vencord-chat-buttons";
+
+/** In front of the names of plugins in the ids of their buttons */
+const VENCORD_PREFIX = "vc:";
 
 /** Sentinel drop target: the caret itself, which means "put this in the tray" like Windows does. */
 const CARET_TARGET = "\0caret";
@@ -110,7 +113,7 @@ function expandVencordButtons(el: ReactElement, chatBarButtons: ChatBarButtonSet
         return Array.from(ChatBarButtonMap)
             .filter(([key]) => chatBarButtons[key]?.enabled !== false)
             .map(([key, { render: Button }]) => ({
-                id: `vc:${key}`,
+                id: VENCORD_PREFIX + key,
                 node: (
                     <ErrorBoundary noop key={key} onError={e => logger.error(`Failed to render ${key}`, e.error)}>
                         <Button {...chatProps} isMainChat={isMainChat} isAnyChat={isAnyChat} />
@@ -207,6 +210,37 @@ function barZone(row: HTMLElement): Box {
     return { left: 0, right: view.innerWidth, top: rect.top - BAR_ZONE_PAD, bottom: rect.bottom + BAR_ZONE_PAD };
 }
 
+/** One badge for everything that is in the tray */
+function mergeBadges(badges: (ChatBarBadge | undefined)[]): ChatBarBadge | undefined {
+    const shown = badges.filter(badge => badge !== undefined);
+    if (!shown.length) return;
+    return {
+        count: shown.reduce((sum, { count = 0 }) => sum + count, 0) || undefined,
+        label: shown.map(({ label }) => label).join(", ")
+    };
+}
+
+/** Needs another key if there are other hooks, because they have to be called in the same order every time */
+function Caret({ isOpen, count, hooks, channelId, onClick }: {
+    isOpen: boolean;
+    count: number;
+    hooks: ChatBarBadgeHook[];
+    channelId: string;
+    onClick(): void;
+}) {
+    const badge = mergeBadges(hooks.map(useBadge => useBadge(channelId)));
+    return (
+        <ChatBarButton
+            tooltip={isOpen ? "Close tray" : count ? `Tray (${count})` : "Tray"}
+            // The buttons themselves show it while they can be seen
+            badge={isOpen ? undefined : badge}
+            onClick={onClick}
+        >
+            <CaretIcon open={isOpen} />
+        </ChatBarButton>
+    );
+}
+
 export interface ButtonRowProps {
     className?: string;
     children: ReactNode[];
@@ -242,6 +276,9 @@ function ButtonRow({ className, children }: ButtonRowProps) {
     const fullOrder = mergeOrder(entries.map(e => e.id), store.barOrder);
     const barIds = fullOrder.filter(id => present.has(id) && !trayed.has(id));
     const trayIds = store.trayOrder.filter(id => present.has(id));
+
+    const channelId = (Array.isArray(children) ? children : [children]).find((child): child is ReactElement<ChatBarProps> => React.isValidElement(child) && child.key === VENCORD_BUTTONS_KEY)?.props.channel?.id;
+    const withBadge = trayIds.filter(id => channelId && id.startsWith(VENCORD_PREFIX) && ChatBarButtonMap.get(id.slice(VENCORD_PREFIX.length))?.useBadge);
 
     const columns = store.trayColumns;
 
@@ -547,12 +584,14 @@ function ButtonRow({ className, children }: ButtonRowProps) {
             ref={caretRef}
             className={cl("item", "caret", { "caret-target": dropHint?.overId === CARET_TARGET })}
         >
-            <ChatBarButton
-                tooltip={open ? "Close tray" : trayIds.length ? `Tray (${trayIds.length})` : "Tray"}
+            <Caret
+                key={withBadge.join()}
+                isOpen={open}
+                count={trayIds.length}
+                hooks={withBadge.map(id => ChatBarButtonMap.get(id.slice(VENCORD_PREFIX.length))!.useBadge!)}
+                channelId={channelId!}
                 onClick={() => setOpen(o => !o)}
-            >
-                <CaretIcon open={open} />
-            </ChatBarButton>
+            />
         </div>
     );
 

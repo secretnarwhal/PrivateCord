@@ -2,3 +2,33 @@
     display: flex;
     align-items: center;
 }
+
+.vc-chatbar-button > [role="button"] {
+    position: relative;
+}
+
+.vc-chatbar-badge {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    box-sizing: border-box;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--badge-notification-background, var(--status-danger));
+    color: var(--badge-notification-text, var(--white-500, #fff));
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    pointer-events: none;
+}
+
+.vc-chatbar-badge-dot {
+    top: 2px;
+    right: 2px;
+    min-width: 8px;
+    height: 8px;
+    padding: 0;
+}
