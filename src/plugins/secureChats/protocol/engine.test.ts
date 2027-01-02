@@ -257,6 +257,36 @@ test("a lost device goes on with a backup", async () => {
     assert.equal(discord.see(bob, dm, await discord.say(newAlice, dm, "I'm back")), "I'm back");
 });
 
+test("if a key was replaced after the backup, the other side is asked and then the chat works again", async () => {
+    const discord = createDiscord();
+    const [alice, bob] = [discord.addDevice(ALICE), discord.addDevice(BOB)];
+    const dm = discord.getDm(ALICE, BOB);
+    await discord.connect(alice, bob);
+    const transfer = { ...alice.engine.getTransfer(), linkKey: undefined };
+    // The new device sees this exchange in the chat, and must not wait for its end
+    await discord.pass(ROTATE_AFTER_MS);
+    await discord.say(bob, dm, "new key");
+    await discord.pass();
+    assert.equal(alice.engine.getRecord(dm)!.dm!.session!.epoch, 2);
+
+    alice.isOnline = false;
+    const newAlice = discord.addDevice(ALICE);
+    await newAlice.engine.importTransfer(transfer);
+    await discord.pass();
+    const getOffer = (device: Device) => device.engine.getRecord(dm)!.dm!.offer;
+    for (let i = 0; i < 3 && !getOffer(bob); i++) {
+        await discord.say(bob, dm, "are you there?");
+        await discord.pass(24 * 3600 * 1000);
+    }
+    assert.equal(getOffer(bob)?.kind, "old");
+    for (const device of [bob, newAlice]) {
+        await device.engine.accept(dm, getOffer(device)!);
+        await discord.pass();
+    }
+    assert.equal(discord.see(bob, dm, await discord.say(newAlice, dm, "I'm back")), "I'm back");
+    assert.equal(discord.see(newAlice, dm, await discord.say(bob, dm, "good")), "good");
+});
+
 test("nothing is posted before it is saved", async () => {
     const discord = createDiscord();
     let isBroken = false;
