@@ -13,6 +13,8 @@ export interface Outgoing {
     /** The message that is edited */
     editedId?: string;
     hasStickerOrPoll: boolean;
+    /** Discord sends it later, maybe while this isn't running */
+    isScheduled?: boolean;
 }
 
 /** The user already knows why */
@@ -41,7 +43,8 @@ function patchActions() {
 
     MessageActions._sendMessage = async function (channelId: string, message: MessageObject, options: any, ...rest: unknown[]) {
         const hasStickerOrPoll = Boolean(options?.stickerIds?.length || options?.poll);
-        const content = await encode({ channelId, content: message.content, hasStickerOrPoll });
+        const isScheduled = options?.scheduledTimestamp != null;
+        const content = await encode({ channelId, content: message.content, hasStickerOrPoll, isScheduled });
         return _sendMessage.call(this, channelId, { ...message, content }, options, ...rest);
     };
     MessageActions.editMessage = async function (channelId: string, messageId: string, message: MessageObject, ...rest: unknown[]) {

@@ -5,8 +5,10 @@
  */
 
 import { fromBase64, toBase64 } from "../../../src/plugins/secureChats/protocol/bytes";
+import { createDelivery, Delivery, DeliveryState } from "../../../src/plugins/secureChats/protocol/delivery";
 import { ACCOUNT, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "../../../src/plugins/secureChats/protocol/engine";
 import { isHidden, MessageKey, parse, startFile } from "../../../src/plugins/secureChats/protocol/messages";
+import { PhraseSettings } from "../../../src/plugins/secureChats/protocol/phrases";
 import { toRaw } from "../../../src/plugins/secureChats/protocol/raw";
 import { describeAttention, getLabel, needsAnswer } from "../../../src/plugins/secureChats/protocol/texts";
 import { Message, onModule, showToast } from "../../shared/discord";
@@ -23,6 +25,10 @@ interface Options {
     onSecured(channelId: string): void;
     /** Something changed */
     onChange(): void;
+    getPhrases(): PhraseSettings;
+    /** What the delivery needs the next time */
+    loadSent(userId: string): string | undefined;
+    saveSent(userId: string, text: string): Promise<unknown>;
 }
 
 const SUPPRESS_NOTIFICATIONS = 1 << 12;
@@ -33,6 +39,10 @@ const HTTP_UTILS = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
 
 let options: Options;
 let engine: Engine | undefined;
+let delivery: Delivery | undefined;
+/** Messages are only hidden if they can be compared with what Discord made of them, and replaced */
+let isWatching = false;
+let canReplace = false;
 let loading: Promise<Engine> | undefined;
 let loadingId: string | undefined;
 let hasFailed = false;
@@ -55,8 +65,11 @@ const withHttp = <T>(send: (http: any) => Promise<T>) => new Promise<T>((resolve
     onModule(HTTP_UTILS, ({ HTTP }) => { send(HTTP).then(resolve, reject); });
 });
 
+const fetchMessages = (channelId: string, query: Record<string, string | number>): Promise<any[]> =>
+    withHttp(http => http.get({ url: `/channels/${channelId}/messages`, query, retries: 2 })).then(({ body }: any) => body);
+
 const getMessages = (channelId: string, query: Record<string, string | number>): Promise<RawMessage[]> =>
-    withHttp(http => http.get({ url: `/channels/${channelId}/messages`, query, retries: 2 })).then(({ body }: any) => body.map(toRaw));
+    fetchMessages(channelId, query).then(messages => messages.map(toRaw));
 
 const getPrivateChannel = (channelId: string) => {
     const channel = getStores().ChannelStore.getChannel(channelId);
@@ -126,6 +139,28 @@ const createPlatform = (userId: string, saves = { last: Promise.resolve() as Pro
     onError: logError
 });
 
+function startDelivery(userId: string) {
+    let saved: DeliveryState | undefined;
+    try {
+        const text = options.loadSent(userId);
+        saved = text ? JSON.parse(text) : undefined;
+    } catch (error) {
+        logError(error);
+    }
+    return createDelivery({
+        now: Date.now,
+        wait: ms => new Promise(resolve => { setTimeout(resolve, ms); }),
+        save: state => options.saveSent(userId, JSON.stringify(state)),
+        fetch: fetchMessages,
+        edit: (channelId, messageId, body) => withHttp(http => http.patch({ url: `/channels/${channelId}/messages/${messageId}`, body, retries: 2 })).then(({ body: message }: any) => message),
+        getLastMessageId: channelId => getPrivateChannel(channelId)?.lastMessageId ?? undefined,
+        canRead: (channelId, text, messageId) => engine?.reopen(channelId, text, messageId) !== undefined,
+        getPhrases: options.getPhrases,
+        onChange: notify,
+        onError: logError
+    }, userId, saved);
+}
+
 function showWantsIn(channelId: string, memberId: string) {
     const member = engine?.getGroupView(channelId).members.find(({ id }) => id === memberId);
     if (!member || !needsAnswer(member, "in") || options.isOff(channelId)) return;
@@ -148,6 +183,7 @@ function load(): Promise<Engine> {
             throw new Error("The account changed");
         }
         engine = loaded;
+        delivery = startDelivery(userId);
         hasFailed = false;
         engine.subscribe(notify);
         notify();
@@ -166,7 +202,9 @@ function load(): Promise<Engine> {
 
 function unload() {
     engine?.stop();
+    delivery?.stop();
     engine = undefined;
+    delivery = undefined;
     loading = undefined;
     loadingId = undefined;
 }
@@ -177,15 +215,23 @@ const withEngine = (action: (loaded: Engine) => void) => {
     else loading?.then(action).catch(() => { });
 };
 
+const connect = () => {
+    load().then(loaded => {
+        delivery?.onConnected();
+        return loaded.onConnected();
+    }).catch(logError);
+};
+
 const sync = (channelId: string) => { load().then(loaded => loaded.sync(channelId)).catch(logError); };
 
 /** Discord doesn't get to see the messages of exchanges, so they aren't in the chat. Returns whether to drop the event */
 function interceptEvent(event: any): boolean {
     try {
+        delivery?.onEvent(event);
         switch (event.type) {
             case "CONNECTION_OPEN":
                 // Discord's stores have the chats only after this
-                setTimeout(() => { load().then(loaded => loaded.onConnected()).catch(logError); }, 0);
+                setTimeout(connect, 0);
                 return false;
             case "LOGOUT":
                 unload();
@@ -199,6 +245,11 @@ function interceptEvent(event: any): boolean {
                     loaded.onShown(channelId, [raw]);
                 });
                 return isHidden(message.content ?? "");
+            }
+            case "MESSAGE_UPDATE": {
+                const { message } = event;
+                if (message?.author && message.content && getPrivateChannel(message.channel_id)) withEngine(loaded => loaded.onShown(message.channel_id, [toRaw(message)]));
+                return false;
             }
             case "MESSAGE_DELETE":
                 engine?.onDeleted(event.channelId, event.id);
@@ -232,13 +283,18 @@ export function startSecureChats(newOptions: Options) {
     // Sending checks the keys by itself, so that has to go on working if Discord changed something here
     try {
         Dispatcher.addInterceptor(interceptEvent);
+        isWatching = true;
         // Otherwise CONNECTION_OPEN does it
-        if (getStores().GatewayConnectionStore.isConnected()) load().then(loaded => loaded.onConnected()).catch(logError);
+        if (getStores().GatewayConnectionStore.isConnected()) connect();
     } catch (error) {
         logError(error);
     }
 
+    const stopWaiting = onModule(HTTP_UTILS, ({ HTTP }) => { canReplace = typeof HTTP.patch === "function"; });
+
     return () => {
+        stopWaiting();
+        isWatching = false;
         Dispatcher._interceptors = Dispatcher._interceptors.filter((it: unknown) => it !== interceptEvent);
         unload();
         listeners.clear();
@@ -246,6 +302,7 @@ export function startSecureChats(newOptions: Options) {
 }
 
 export const getEngine = () => engine;
+export const getDelivery = () => isWatching && canReplace ? delivery : undefined;
 export const hasLoadFailed = () => hasFailed;
 /** Resolves once messages can be read */
 export const waitForKeys = (): Promise<unknown> => load();

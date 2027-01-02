@@ -20,6 +20,8 @@ import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { OptionType } from "@utils/types";
 
+import { PhrasesEntry } from "./Phrases";
+import { defaultPhrases } from "./protocol/phrases";
 import { openSettingsModal } from "./SettingsModal";
 
 // Keys aren't here, because settings can be synced to a server
@@ -33,6 +35,14 @@ export const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Load previews of links to every site by themselves. Whoever owns the site can then see your IP address, also if they sent you the link for that",
         default: false,
+    },
+    phrases: {
+        type: OptionType.CUSTOM,
+        default: defaultPhrases
+    },
+    editPhrases: {
+        type: OptionType.COMPONENT,
+        component: PhrasesEntry
     },
     manageSettings: {
         type: OptionType.COMPONENT,
