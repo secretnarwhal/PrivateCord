@@ -17,7 +17,7 @@ import { createGroupKey, createPair, readGroupKey } from "./group";
 import { createInit } from "./handshake";
 import { parse, Type } from "./messages";
 import { toRaw } from "./raw";
-import { ALICE, BOB, CAROL, createDiscord, createGroup, DAVE, Device, Discord, ERIN, getGroup, getStates, GROUP, letIn, link, removeMember, startGroup } from "./simulation";
+import { ALICE, BOB, CAROL, createDiscord, createGroup, DAVE, Device, Discord, ERIN, getGroup, getStates, GROUP, letIn, link, only, removeMember, startGroup } from "./simulation";
 import { describeGroup, describeMember } from "./texts";
 
 const countKeys = (discord: Discord) => discord.channels[GROUP].log.filter(({ text }) => parse(text)?.type === Type.GroupKey).length;
@@ -222,6 +222,161 @@ test("the user chooses if the search for the start had to stop", async () => {
     assert.equal(describeMember(getMember(carol, ERIN), view.state, view.hasChat).text, "Has SecureChats");
     await askToJoin(discord, carol, view.others[0].id);
     assert.equal(carol.engine.getGroupView(GROUP).hasAsked, true);
+});
+
+test("somebody who was removed can't hide that by deleting who they let in", async () => {
+    // wasOut: Alice was removed once before, so Bob knows her
+    for (const how of ["delete", "edit"]) for (const isStaying of [false, true]) for (const wasOut of [false, true]) {
+        const { discord, devices: [alice, bob, dave] } = createGroup(ALICE, BOB, DAVE);
+        await startGroup(discord, dave, bob, ...wasOut ? [alice] : []);
+        if (wasOut) {
+            await removeMember(discord, dave, ALICE);
+            await askToJoin(discord, alice);
+        }
+        for (const device of [bob, dave]) await say(discord, device);
+        bob.isOnline = false;
+        await letIn(discord, dave, ALICE);
+        await discord.pass();
+        await say(discord, alice);
+        const added = getLog(discord, DAVE, Type.GroupKey).at(-1)!;
+        await removeMember(discord, alice, DAVE);
+        await discord.pass();
+        const old = capture(dave);
+        if (how === "edit") added.text = "x";
+        else discord.remove(GROUP, added.id);
+
+        await connect(discord, bob);
+        // Dave can also ask to be let in, but he still counts as somebody who can read Bob's chat
+        forgeJoin(discord, DAVE, BOB, old.keyId);
+        await discord.pass();
+        const { state, others, hasChat, memberIds } = bob.engine.getGroupView(GROUP);
+        assert.deepEqual([state, hasChat, others.map(({ makerId }) => makerId), getWarnings(bob)], ["choose", false, [ALICE], true]);
+        assert(getStates(bob)[DAVE].startsWith("asks") && memberIds.includes(DAVE));
+        assert.equal(await discord.say(bob, GROUP, "secret"), "blocked");
+
+        if (isStaying) {
+            void bob.engine.stay(GROUP, others.map(({ id }) => id));
+            await discord.pass();
+            await say(discord, bob);
+            // The same person can't ask again
+            const { session } = createGroupKey({ channelId: GROUP, userId: ALICE, memberIds: [BOB, DAVE], allowedIds: [BOB], dmKeys: {} }, createRandom("unseen"));
+            forgeKey(discord, { as: ALICE, allowedIds: [BOB], replaces: session });
+            await discord.pass();
+            await say(discord, bob);
+            continue;
+        }
+        await askToJoin(discord, bob, others[0].id);
+        await letIn(discord, alice, BOB);
+        await discord.pass();
+        await assertSecret(discord, old, bob, alice);
+        assert.equal(getCurrent(bob).keyId, getCurrent(alice).keyId);
+        assert.deepEqual([getStates(bob)[ALICE], getStates(bob)[DAVE]], ["in", "asks-again"]);
+    }
+});
+
+test("somebody who was removed can't let newcomers into their own chat without a question", async () => {
+    const { discord, devices } = createGroup(ALICE, BOB, DAVE);
+    const [alice, bob, dave] = devices;
+    await only(discord, devices, bob, dave);
+    await startGroup(discord, dave);
+    await only(discord, devices, alice, dave);
+    await askToJoin(discord, alice);
+    await letIn(discord, dave, ALICE);
+    await discord.pass();
+    await say(discord, alice);
+    const added = getLog(discord, DAVE, Type.GroupKey).at(-1)!;
+    // His device goes on as if nothing happened
+    dave.hides = ({ senderId, text }) => senderId === ALICE && parse(text)?.type === Type.GroupKey;
+    await removeMember(discord, alice, DAVE);
+    await discord.pass();
+    discord.remove(GROUP, added.id);
+
+    await only(discord, devices, bob, dave);
+    assert.equal(bob.engine.getGroupView(GROUP).state, "out");
+    await askToJoin(discord, bob);
+    await letIn(discord, dave, BOB);
+    await discord.pass();
+    const { state, others } = bob.engine.getGroupView(GROUP);
+    assert.deepEqual([state, others.map(({ makerId }) => makerId)], ["choose", [ALICE]]);
+    assert.equal(await discord.say(bob, GROUP, "secret"), "blocked");
+
+    await only(discord, devices, alice, bob, dave);
+    await askToJoin(discord, bob, others[0].id);
+    await letIn(discord, alice, BOB);
+    await discord.pass();
+    const message = await say(discord, bob);
+    await discord.pass();
+    assert.deepEqual([alice, dave].map(device => discord.see(device, GROUP, message)), ["secret", "missing"]);
+});
+
+test("an outsider can ask only once, and somebody who is in both chats answers it", async () => {
+    const { discord, devices: [alice, bob, carol] } = createGroup(ALICE, BOB, CAROL, ERIN);
+    await startGroup(discord, alice, bob);
+    await say(discord, bob);
+    const ask = async (i: number) => {
+        const { session } = createGroupKey({ channelId: GROUP, userId: ERIN, memberIds: [ALICE, BOB, CAROL], allowedIds: [], dmKeys: {} }, createRandom(`unseen ${i}`));
+        const forged = forgeKey(discord, { as: ERIN, allowedIds: [ALICE, BOB, CAROL], replaces: session });
+        await discord.pass();
+        return forged;
+    };
+    const first = await ask(0);
+    // Nobody who isn't in there is asked
+    assert.deepEqual([alice, bob, carol].map(({ engine }) => engine.getGroupView(GROUP).state), ["choose", "choose", "out"]);
+    for (const device of [alice, bob]) {
+        const answering = device.engine.stay(GROUP, device.engine.getGroupView(GROUP).others.map(({ id }) => id));
+        await discord.pass();
+        await answering;
+    }
+    for (let i = 1; i < 4; i++) await ask(i);
+    for (const device of [alice, bob]) await assertSecret(discord, first, device);
+
+    // Starting another chat doesn't take back the question
+    const missed = createGroupKey({ channelId: GROUP, userId: CAROL, memberIds: [ALICE, BOB, ERIN], allowedIds: [], dmKeys: {} }, createRandom("missed carol")).session;
+    for (const replaces of [missed, undefined]) {
+        forgeKey(discord, { as: CAROL, allowedIds: [ALICE, BOB], replaces });
+        await discord.pass();
+        assert.equal(bob.engine.getGroupView(GROUP).state, "choose");
+        assert.equal(await discord.say(bob, GROUP, "secret"), "blocked");
+    }
+    // Alice missed the question of somebody else, and Bob goes on with that chat
+    const unseen = createGroupKey({ channelId: GROUP, userId: CAROL, memberIds: [ALICE, BOB, ERIN], allowedIds: [], dmKeys: {} }, createRandom("unseen carol")).session;
+    const other = forgeKey(discord, { as: CAROL, allowedIds: [ALICE, BOB], replaces: unseen });
+    await discord.pass();
+    assert.equal(alice.engine.getGroupView(GROUP).state, "choose");
+    forgeKey(discord, { as: BOB, allowedIds: [ALICE, CAROL], replaces: other });
+    await discord.pass();
+    assert.notEqual(alice.engine.getGroupView(GROUP).state, "choose");
+});
+
+test("the phone that somebody replaced doesn't come back with the 1:1 chat", async () => {
+    for (const isNew of [true, false]) {
+        const { discord, devices: [alice, old] } = createGroup(ALICE, BOB);
+        await discord.connect(alice, old);
+        await startGroup(discord, alice);
+        await say(discord, old);
+        old.isOnline = false;
+        const phone = discord.addDevice(BOB, {}, "new phone");
+        await connect(discord, phone);
+        await askToJoin(discord, phone);
+        await letIn(discord, alice, BOB);
+        await discord.pass();
+        await say(discord, phone);
+
+        await discord.pass(ROTATE_AFTER_MS);
+        await connect(discord, old);
+        await discord.say(old, discord.getDm(ALICE, BOB), "x");
+        await discord.pass();
+        assert.equal(discord.see(old, GROUP, await say(discord, alice)), "missing");
+        const { offer } = getMember(alice, BOB).exchange!.dm;
+        assert.equal(offer?.kind, "previous");
+
+        void (isNew ? alice.engine.decline : alice.engine.accept)(GROUP, offer!, BOB);
+        await discord.pass();
+        const message = await say(discord, alice);
+        await discord.pass();
+        assert.deepEqual([phone, old].map(device => discord.see(device, GROUP, message)), isNew ? ["secret", "missing"] : ["missing", "secret"]);
+        assert.equal(getWarnings(alice), false);
+    }
 });
 
 test("people who don't exist can't push out who was removed", async () => {

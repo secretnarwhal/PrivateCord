@@ -11,8 +11,8 @@ import { test } from "node:test";
 
 import { createRandom } from "./createVectors";
 import { DmState, Offer, ROTATE_AFTER_MS } from "./dm";
-import { ChatRecord, RawMessage } from "./engine";
-import { createGroupKey, createJoin, createPair, openGroupKey, openHistory, readGroupKey, readHistory, readJoin, shareGroupKey } from "./group";
+import { ChatRecord, GroupView, RawMessage } from "./engine";
+import { createGroupKey, createJoin, createPair, GroupChat, mustChoose, openGroupKey, openHistory, readGroupKey, readHistory, readJoin, shareGroupKey } from "./group";
 import { createInit, createReply, readInit } from "./handshake";
 import { createRequest, decryptText, isHidden, MessageKey, parse, toText, Type, Wanted } from "./messages";
 import { ALICE, BOB, CAROL, createDiscord, DAVE, Device, Discord, ERIN, getGroup, getStates, GROUP, names, show } from "./simulation";
@@ -24,8 +24,27 @@ const createNext = (seed: string) => {
     return (max: number) => (random(2)[0] * 256 + random(2)[1]) % max;
 };
 
-/** What the people do until everybody who should be in is in. isFake: what an attacker made, so the user finds out about it when they ask the other person */
-const settle = async (discord: Discord, friends: Device[], say: (device: Device) => Promise<unknown>, isFake: { chat(id: string): boolean; wish(hash?: string): boolean; offer(offer: Offer): boolean; }) => {
+type OtherView = GroupView["others"][number];
+/** What the others say when the user asks them in another way: what an attacker made, and who was removed */
+interface Truth {
+    isFakeChat(chat: OtherView): boolean;
+    isFakeWish(hash?: string): boolean;
+    isFakeOffer(offer: Offer): boolean;
+    isOut(memberId: string): boolean;
+}
+
+const removeOut = async ({ engine }: Device, { isOut }: Pick<Truth, "isOut">) => {
+    for (const id of engine.getGroupView(GROUP).memberIds) if (isOut(id)) await engine.removeMember(GROUP, id).catch(() => { });
+};
+const choose = (device: Device, truth: Pick<Truth, "isFakeChat" | "isOut">) => {
+    const { engine } = device;
+    const { others } = engine.getGroupView(GROUP);
+    const real = others.find(chat => !truth.isFakeChat(chat));
+    void (real ? engine.askToJoin(GROUP, real.id) : engine.stay(GROUP, others.map(({ id }) => id)).then(() => removeOut(device, truth))).catch(() => { });
+};
+
+/** What the people do until everybody who should be in is in */
+const settle = async (discord: Discord, friends: Device[], say: (device: Device, isHarmless: boolean) => Promise<unknown>, truth: Truth) => {
     const ids = friends.map(({ userId }) => userId);
     for (let round = 0; round < 15; round++) {
         friends.forEach(({ engine }) => void engine.onConnected());
@@ -37,17 +56,21 @@ const settle = async (discord: Discord, friends: Device[], say: (device: Device)
         void friends.find(({ engine }) => !engine.isSecure(GROUP) || (!isIn || round === 6 || round === 10) && engine.getGroupView(GROUP).canStart)?.engine.start(GROUP).catch(() => { });
         await discord.pass();
         for (const device of friends) {
-            const message = await say(device);
+            void removeOut(device, truth);
+            await discord.pass(5000);
+            // They can't remove anybody without the newest key. Until then they see who is on the list, and write nothing that matters
+            const message = await say(device, device.engine.getGroupView(GROUP).memberIds.some(truth.isOut));
             await discord.pass(70_000);
             const { state, others, canAsk } = device.engine.getGroupView(GROUP);
-            const real = others.filter(({ id, makerId }) => !isFake.chat(id) && ids.includes(makerId));
+            const real = others.filter(chat => !truth.isFakeChat(chat) && ids.includes(chat.makerId));
             // Two groups of people that don't know each other's keys, so they have to agree on one
             const chosen = friends[round % friends.length];
             const other = real.find(({ makerId }) => makerId === chosen.userId) ?? (state === "in" ? undefined : real[0]);
-            if (other && device !== chosen) void device.engine.askToJoin(GROUP, other.id).catch(() => { });
+            if (other && device !== chosen && state !== "choose") void device.engine.askToJoin(GROUP, other.id).catch(() => { });
+            else if (state === "choose") choose(device, truth);
             else if (canAsk) void device.engine.askToJoin(GROUP).catch(() => { });
             await discord.pass(5000);
-            const members = device.engine.getGroupView(GROUP).members.filter(({ id, wish }) => ids.includes(id) && !isFake.wish(wish));
+            const members = device.engine.getGroupView(GROUP).members.filter(({ id, wish }) => ids.includes(id) && !truth.isFakeWish(wish));
             const member = members.find(({ state }) => state.startsWith("asks")) ?? (message === "no-members" ? members.find(({ state, canLetIn }) => canLetIn && state === "plugin") : undefined);
             if (member && state === "in") void device.engine.letIn(GROUP, member.id, false).catch(() => { });
             // Somebody says that they aren't in, but it looks like they are. Or they are in, but still not connected, so nobody can read the other
@@ -58,7 +81,7 @@ const settle = async (discord: Discord, friends: Device[], say: (device: Device)
             // A warning needs an answer
             for (const { id, exchange } of device.engine.getGroupView(GROUP).members) {
                 const offer = exchange?.dm.offer;
-                if (offer && ids.includes(id)) void (isFake.offer(offer) ? device.engine.decline : device.engine.accept)(exchange.channelId, offer, exchange.partnerId).catch(() => { });
+                if (offer && ids.includes(id)) void (truth.isFakeOffer(offer) ? device.engine.decline : device.engine.accept)(exchange.channelId, offer, exchange.partnerId).catch(() => { });
             }
             await discord.pass(5000);
         }
@@ -93,8 +116,11 @@ const runRandom = async (seed: number) => {
     const sent: RawMessage[] = [];
     const running: Promise<unknown>[] = [];
     const inGroup = ({ userId }: Device) => channel.userIds.includes(userId);
+    /** Somebody had to choose a chat, although nobody attacks */
+    let wasAsked = false;
 
     const check = () => {
+        wasAsked ||= friends.some(({ engine }) => engine.getGroupView(GROUP).state === "choose");
         for (const message of sent) for (const reader of devices) {
             const result = reader.engine.read(GROUP, message, discord.getNow());
             if (result?.kind !== "text") continue;
@@ -161,10 +187,11 @@ const runRandom = async (seed: number) => {
     channel.userIds = [...people, ERIN];
     devices.forEach(device => { device.isOnline = true; });
     void spy.engine.onConnected();
-    await settle(discord, friends, say, { chat: () => false, wish: () => false, offer: () => false });
+    await settle(discord, friends, say, { isFakeChat: () => false, isFakeWish: () => false, isFakeOffer: () => false, isOut: () => false });
     if (isLost(friends)) return "lost";
     await assertSame(discord, friends, say);
     check();
+    if (wasAsked) return "asked";
 };
 
 /**
@@ -181,15 +208,20 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
     const people = [ALICE, BOB, CAROL, DAVE, ERIN];
     channel.userIds = people;
     const fakeKeys = new Set<string>();
-    /** Somebody joined a chat that the attacker made. That is only possible for people who just asked to be let in, and only if Discord helps */
+    /** Somebody joined a chat that the attacker made. That is only possible for people whose wish to join is still open, which can be 30 days old, and only if Discord helps */
     let isFooled = false;
     let wasImpossible = false;
+    const isOut = (id: string) => id === ERIN || wasCaptured && id === DAVE;
+    const truth = { isOut, isFakeChat: ({ id, memberIds }: OtherView) => fakeKeys.has(id) || memberIds.some(isOut) };
+    /** Nothing is sent before the user chose a chat or got the newest key */
+    const isInFake = (group?: GroupChat) => group?.current !== undefined && !group.next && fakeKeys.has(group.current.keyId) && !mustChoose(group);
     const noteFooled = (before: ChatRecord | undefined, after: ChatRecord) => {
-        const keyId = after.group?.current?.keyId;
-        if (!keyId || !fakeKeys.has(keyId) || before?.group?.current?.keyId === keyId) return;
+        if (!isInFake(after.group) || isInFake(before?.group)) return;
         isFooled = true;
         const wasAsking = before?.group?.join !== undefined && !before.group.current;
-        wasImpossible ||= !hasDiscord || !wasAsking;
+        // They stay there if Discord hides the real one. But they know about Dave then, and remove him as soon as they can
+        const hasChosen = after.group!.decidedIds.length > 0;
+        wasImpossible ||= !hasDiscord || !wasAsking && !hasChosen;
     };
     const friends = [ALICE, BOB, CAROL].map(id => {
         const disk: Record<string, unknown> = {};
@@ -249,16 +281,19 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
             assert.equal(result, undefined, `The attacker reads ${names[senderId]}`);
         }
     };
-    const say = async (device: Device) => {
-        const isSecret = dropped.has(device);
+    const say = async (device: Device, isHarmless = false) => {
+        // Somebody who had to choose asked the others, and knows who shouldn't be on the list
+        const isCareful = isHarmless || getGroup(device)?.decidedIds.length > 0 && device.engine.getGroupView(GROUP).memberIds.some(isOut);
+        // Without the help of Discord, everybody knows that Dave is out as soon as they are online
+        const isSecret = hasDiscord ? dropped.has(device) && !isCareful : wasCaptured;
         const message = await discord.say(device, GROUP, "x").catch(error => `failed: ${error.message}`);
         if (isSecret) assert.notEqual(message, "plain", "Sent without a key");
         if (isSecret && typeof message === "object") secrets.push(message);
         return message;
     };
-    const capture = async () => {
+    const capture = async (removerId?: string) => {
         const removers = friends.filter(device => device.isOnline && getStates(device)[DAVE] === "in");
-        const remover = removers.find(device => getGroup(device).changes[DAVE]) ?? pick(removers);
+        const remover = removers.find(device => getGroup(device).changes[DAVE]) ?? removers.find(({ userId }) => userId === removerId) ?? pick(removers);
         // Nobody else may have let him in just now
         if (!remover || friends.some(device => device !== remover && getGroup(device)?.changes[DAVE])) return;
         const addLock = (memberId: string, dm?: DmState) => [dm?.session, dm?.ready?.session, ...Object.values(dm?.replies ?? {}).map(reply => reply.session), ...dm?.history ?? []].forEach(key => {
@@ -305,7 +340,7 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
         const others = people.filter(id => id !== as);
         const lockFor = (id: string) => as === DAVE ? pick(withDave[id] ?? []) : id === DAVE ? pick(withDave[as] ?? []) : undefined;
         const { current: used, next: newest } = getGroup(victim) ?? {};
-        switch (next(8)) {
+        switch (next(9)) {
             case 0:
             case 1: {
                 const allowedIds = others.filter(() => next(3));
@@ -325,8 +360,12 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
             }
             case 3: {
                 const old = pick(channel.log.filter(({ text }) => isHidden(text)));
-                if (old) send(hasDiscord && next(2) ? old.senderId : as, old.text);
-                return;
+                if (!old) return;
+                const senderId = hasDiscord && next(2) ? old.senderId : as;
+                const message = parse(old.text)!;
+                // With another sender it is another key, if it is one at all
+                if (message.type === Type.GroupKey && senderId !== old.senderId) try { fakeKeys.add(readGroupKey(message.bytes, message.type, GROUP, senderId).keyId); } catch { }
+                return void send(senderId, old.text);
             }
             case 4: {
                 const old = channel.log.filter(({ text }) => parse(text)?.type === Type.Join).at(-1 - next(3));
@@ -346,6 +385,14 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
                 if (as === victim.userId) return;
                 const { init } = createInit({ channelId: GROUP, userId: as, partnerId: victim.userId }, undefined, random);
                 return void send(as, createPair(as, victim.userId, init, pick([undefined, ...groupKeys.values()])));
+            }
+            case 7: {
+                // Maybe the key that let somebody in
+                const own = pick(channel.log.filter(message => message.senderId === DAVE && !message.movedIds && [Type.GroupKey, Type.GroupShare].some(type => type === parse(message.text)?.type)));
+                if (!own) return;
+                if (next(2)) own.text = "x";
+                else discord.remove(GROUP, own.id);
+                return;
             }
             default: {
                 if (!hasDiscord) return void (newest ?? used ? send(as, createRequest(Wanted.GroupKey, Buffer.from((newest ?? used)!.keyId, "hex"))) : undefined);
@@ -367,6 +414,13 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
         const device = pick(friends)!;
         const other = pick([...friends, ...wasCaptured || !dave.isOnline ? [] : [dave]])!;
         const { isOnline } = device;
+        const asking = wasCaptured || !dave.isOnline ? [] : dave.engine.getGroupView(GROUP).members.filter(({ id, state }) => id !== ERIN && state.startsWith("asks"));
+        if (asking.length && next(2)) {
+            void dave.engine.letIn(GROUP, asking[0].id, next(2) === 0).catch(() => { });
+            await discord.pass(5000);
+            // Then they may remove him before the others are back
+            if (next(2)) await capture(asking[0].id);
+        }
         if (wasCaptured) attack();
         else if (i % 4 === 0) await capture();
         switch (next(8)) {
@@ -383,7 +437,9 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
                 if (isOnline && state?.startsWith("asks") && !fakeWishes.has(wish ?? "")) running.push(device.engine.letIn(GROUP, other.userId, next(2) === 0, wish));
                 break;
             }
-            case 5: if (isOnline && ["removed", "lost"].includes(device.engine.getGroupView(GROUP).state)) running.push(device.engine.askToJoin(GROUP)); break;
+            case 5:
+                if (isOnline && device.engine.getGroupView(GROUP).state === "choose") choose(device, truth);
+                if (isOnline && ["removed", "lost"].includes(device.engine.getGroupView(GROUP).state)) running.push(device.engine.askToJoin(GROUP)); break;
             default: if (isOnline) await say(device);
         }
         running.forEach(promise => promise.catch(() => { }));
@@ -397,9 +453,9 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
         device.hides = () => false;
     });
     await settle(discord, friends, say, {
-        chat: id => fakeKeys.has(id),
-        wish: hash => fakeWishes.has(hash ?? ""),
-        offer: offer => "session" in offer ? locks.has(offer.session.keyId) : "init" in offer && fakeWishes.has(offer.hash)
+        ...truth,
+        isFakeWish: hash => fakeWishes.has(hash ?? ""),
+        isFakeOffer: offer => "session" in offer ? locks.has(offer.session.keyId) : "init" in offer && fakeWishes.has(offer.hash)
     });
     check();
     if (isLost(friends)) return "lost";

@@ -181,6 +181,12 @@ test("a newcomer chooses if it isn't clear which chat is used", async () => {
         assert.deepEqual([view.state, view.hasChat, view.hasAsked, getLog(discord, CAROL, Type.Join).length], ["out", false, false, 0], reason);
         assert.equal(await discord.say(carol, GROUP, "x"), "not-let-in");
 
+        // Dave's chat could be what theirs became, so they are asked once
+        for (const { engine } of [alice, bob]) {
+            const { state, others } = engine.getGroupView(GROUP);
+            assert.equal(state, reason === "rival" ? "choose" : "in");
+            void engine.stay(GROUP, others.map(({ id }) => id));
+        }
         // The next key shows a chat to choose
         await discord.pass(ROTATE_AFTER_MS);
         await say(discord, alice);
@@ -256,13 +262,17 @@ test("somebody with a changed key isn't verified, and there is no code for the o
         assert.deepEqual([getMember().state, getMember().canCompare], ["in", false]);
 
         if (!hasDm) continue;
-        // Once the real 1:1 chat has a new key it counts again, and then the group gets a new key as well
+        // The real one goes on with the 1:1 chat, so the user has to decide. Then it counts again, and the group gets a new key as well
         bob.isOnline = true;
         bob.hides = ({ senderId }) => senderId === BOB;
         await discord.pass(25 * 3_600_000);
         await discord.say(alice, channelId, "x");
         await discord.pass();
         assert.notEqual(getMember().state, "verified");
+        const { offer } = getMember().exchange!.dm;
+        assert.equal(offer?.kind, "previous");
+        void alice.engine.accept(GROUP, offer!, BOB);
+        await discord.pass();
         await assertSecret(discord, session, alice);
         assert.equal(getMember().state, "verified");
     }
