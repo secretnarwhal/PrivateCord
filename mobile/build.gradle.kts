@@ -6,6 +6,9 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.4.10" apply false
 }
 
+// These share the code for files, links and encryption
+val encryptionPlugins = setOf("encrypt-dms", "secure-chats")
+
 subprojects {
     if (!file("src/main").isDirectory) return@subprojects
     apply(plugin = "com.android.library")
@@ -14,6 +17,7 @@ subprojects {
         namespace = "privatecord." + name.replace("-", "")
         compileSdk = 36
         defaultConfig { minSdk = 24 }
+        if (name in encryptionPlugins) sourceSets.named("main") { kotlin.directories += "$rootDir/shared/kotlin" }
         compileOptions {
             sourceCompatibility = JavaVersion.VERSION_17
             targetCompatibility = JavaVersion.VERSION_17
@@ -29,7 +33,7 @@ subprojects {
     }
 
     dependencies {
-        if (name == "encrypt-dms") add("bundled", "com.google.zxing:core:3.5.3")
+        if (name == "secure-chats") add("bundled", "com.google.zxing:core:3.5.3")
         // Valenced has this at runtime
         add("compileOnly", "app.valenced:api:1.1.0")
         add("compileOnly", "de.robv.android.xposed:api:82")

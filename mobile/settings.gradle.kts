@@ -18,4 +18,4 @@ dependencyResolutionManagement {
 rootProject.name = "privatecord-mobile"
 
 // The plugins with native code
-include(":plugins:dm-bubbles", ":plugins:encrypt-dms", ":plugins:voice-preview")
+include(":plugins:dm-bubbles", ":plugins:encrypt-dms", ":plugins:secure-chats", ":plugins:voice-preview")

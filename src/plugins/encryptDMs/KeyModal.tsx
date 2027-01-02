@@ -18,12 +18,13 @@
 
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
+import { getChannelLabel, KeyedStore } from "@plugins/secureChats/store";
+import { cl } from "@plugins/secureChats/utils";
 import { Margins } from "@utils/margins";
 import { RenderModalProps } from "@vencord/discord-types";
 import { Modal, openModal, React, useRef, useState } from "@webpack/common";
 
-import { channelKeys, getChannelLabel, KeyedStore, userKeys } from "./keys";
-import { cl } from "./utils";
+import { channelKeys, userKeys } from "./keys";
 
 interface KeyModalProps {
     rootProps: RenderModalProps;

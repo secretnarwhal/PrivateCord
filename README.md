@@ -1,5 +1,6 @@
 # Feats
 - Encrypt your messages with AES-256-GCM encryption
+- Secure Chats (encrypted DMs and groups, no password needed)
 - Private IRC Group Chat
 - Ghost Messages
 - Spoof Messages

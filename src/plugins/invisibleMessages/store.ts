@@ -19,7 +19,7 @@
 // Per-channel passwords and the last-used decrypt password live in IndexedDB via
 // @api/DataStore — NEVER in definePluginSettings — because plugin settings are
 // uploaded to Vencord's cloud sync backend when the user enables it, and these
-// are secrets. Mirrors encryptDMs/keys.ts (memoized load, subscribers, hook).
+// are secrets. Mirrors secureChats/store.ts (memoized load, subscribers, hook).
 
 import * as DataStore from "@api/DataStore";
 import { useEffect, useState } from "@webpack/common";

@@ -16,16 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { classNameFactory } from "@utils/css";
-
-export const cl = classNameFactory("vc-encryptdms-");
-
 export const AES_LABEL = "AES-256-GCM Encrypted";
-
-export interface ConversionResult {
-    text: string;
-    encoding: string;
-}
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -62,12 +53,6 @@ const KEY_CACHE_MAX = 50;
 const keyCache = new Map<string, CryptoKey>();
 
 const SALT = new TextEncoder().encode("vencord-baseconv-v1");
-
-/** The same key as bytes, to check in an exchange whether both sides have the same password */
-export async function derivePasswordKey(secret: string) {
-    const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveBits"]);
-    return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt: SALT, iterations: 100_000, hash: "SHA-256" }, material, 256));
-}
 
 async function getAesKey(secret: string): Promise<CryptoKey> {
     if (keyCache.has(secret)) {
@@ -178,17 +163,11 @@ export async function decrypt(text: string, secret: string): Promise<string | nu
     }
 }
 
-// Convenience wrapper returning a labelled result for the accessory/cache layer.
-export async function decryptMessage(text: string, secret: string): Promise<ConversionResult | null> {
-    const plain = await decrypt(text, secret);
-    return plain == null ? null : { text: plain, encoding: AES_LABEL };
-}
-
 /** Returns what the first key that fits gives */
-export async function decryptWithKeys(text: string, keys: { key: string; }[]): Promise<ConversionResult | null> {
+export async function decryptWithKeys(text: string, keys: { key: string; }[]): Promise<string | null> {
     for (const { key } of keys) {
-        const result = await decryptMessage(text, key);
-        if (result) return result;
+        const result = await decrypt(text, key);
+        if (result != null) return result;
     }
     return null;
 }
