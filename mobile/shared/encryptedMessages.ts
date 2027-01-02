@@ -4,9 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { createSender } from "../../src/plugins/secureChats/protocol/parts";
 import { Message, onModule, showChanges, showToast } from "./discord";
 import { hasSealedFiles, startMedia, withoutVoiceMessage } from "./encryptedMedia";
-import { Prepared, shared } from "./encryptionPlugins";
+import { Part, Prepared, shared } from "./encryptionPlugins";
+import { attempt, getBoxText, isStillThere, keepUnsent, notePress } from "./unsent";
 
 interface Shown {
     /** Nothing in it is encrypted for Discord's interface anymore, or never was */
@@ -25,21 +27,29 @@ interface Options {
     decrypt(message: Message): string | undefined;
     /** Shown next to a message, like "edited" */
     getLabel(message: Message, shown: Shown): string | undefined;
-    /** Why nothing can be sent in this chat now */
-    getProblem(channelId: string): string | undefined;
+    /** Whether messages that are sent now have to be encrypted */
+    isEncrypting(channelId: string): boolean;
+    /** Called before Discord empties the text box. Rejects if nothing can be sent in this chat now, and returns nothing if there is nothing to wait for */
+    check(channelId: string): Promise<unknown> | undefined;
+    /** The text of a message that was encrypted already, because Discord sends failed messages again as they are */
+    open(channelId: string, content: string): string | undefined;
     /** Encrypts what is sent. Nothing is sent if this rejects */
-    prepare(channelId: string, content: string, uploads: object[], editedId?: string): Promise<Prepared>;
+    prepare(channelId: string, content: string, uploads: object[], editedId?: string, part?: Part): Promise<Prepared>;
 }
 
 const RETRY_DELAY = 500;
+const NOT_SENT = "Not sent";
 
 /** Shows decrypted messages, and encrypts what is sent */
-export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decrypt, getLabel, getProblem, prepare }: Options) {
+export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decrypt, getLabel, isEncrypting, check, open, prepare }: Options) {
     const decrypted = shared.decrypted[pluginId] ??= new Map();
     /** Messages that couldn't be decrypted */
     const failed = new Map<string, Message>();
     let canEncrypt = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const sendInOrder = createSender();
+    /** Chats where the text box waits for an answer */
+    const checking = new Set<string>();
 
     /** What was decrypted can look like something encrypted, for example a hash */
     const isSealed = ({ id, content }: Message) =>
@@ -63,16 +73,67 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
         }
     };
 
+    const giveBack = (channelId: string, text: string, uploads: object[], error: Error): Promise<never> =>
+        keepUnsent(channelId, open(channelId, text) ?? text, uploads).then(where => {
+            showToast([getReason(error), where].filter(Boolean).join(". "));
+            throw error;
+        });
+
+    const send = (channelId: string, message: { content: string; }, options: any, post: (message: object, options: any) => Promise<any>) => {
+        const files: object[] = options?.attachmentsToUpload ?? [];
+        const mustEncrypt = isEncrypting(channelId);
+        return sendInOrder(channelId, message.content, {
+            prepare: (text: string, isFirst: boolean) =>
+                new Promise<Prepared>(resolve => { resolve(prepare(channelId, text, files, undefined, isFirst && !mustEncrypt ? "any" : "encrypted")); }).catch(error => giveBack(channelId, text, files, error)),
+            post({ content, uploads }: Prepared, isFirst: boolean, isLast: boolean) {
+                let newOptions = options;
+                // A reply, stickers and the like belong to the first part, and files to the last one
+                if (!isFirst) newOptions = { ...newOptions, messageReference: undefined, stickerIds: undefined, poll: undefined, nonce: undefined };
+                if (!isLast) newOptions = { ...newOptions, attachmentsToUpload: undefined };
+                else if (uploads.length) newOptions = { ...newOptions, flags: uploads.some(media.isEncryptedUpload) ? withoutVoiceMessage(options.flags) : options.flags, attachmentsToUpload: uploads };
+                return post({ ...message, content }, newOptions);
+            },
+            giveBack({ prepared, text, rest, isUnanswered }: { prepared: Prepared; text: string; rest: string; isUnanswered: boolean; }) {
+                // Discord keeps messages that failed in the chat, where they can be sent again
+                const sentTexts = [prepared.content, open(channelId, prepared.content)];
+                const hasFailed = attempt(() => valenced.discord.flux.Stores.MessageStore.getMessages(channelId)._array
+                    .some(({ state, content }: any) => state === "SEND_FAILED" && sentTexts.includes(content)));
+                if (isUnanswered) return giveBack(channelId, rest, files, new Error("Not sent completely: Discord didn't answer, so check what arrived"));
+                return hasFailed
+                    ? giveBack(channelId, rest, files, new Error("Not sent completely: tap the message that failed to send it again. This is for what comes after it"))
+                    : giveBack(channelId, text, files, new Error("Not sent completely: Discord refused a part of your message"));
+            }
+        });
+    };
+
+    /** Discord only empties the text box in sendNow, so everything stays there until the message can be encrypted */
+    const sendFromBox = (options: any, sendNow: () => unknown) => {
+        const press = notePress(options);
+        const { channelId } = press;
+        if (checking.has(channelId)) return showToast("The keys of this chat are still being checked. Your message is sent after that");
+        const checked = check(channelId);
+        if (!checked) return sendNow();
+
+        const text = getBoxText(press);
+        checking.add(channelId);
+        checked.then(() => {
+            if (!isStillThere(press)) refuse("Not sent: you left the chat before its keys were checked");
+            const newText = getBoxText(press);
+            if (text && !newText) return giveBack(channelId, text, [], new Error("Not sent: the text box was emptied before the keys of this chat were checked"));
+            if (newText !== text) refuse("Not sent: the text changed before the keys of this chat were checked. Send it again");
+            sendNow();
+        }).catch(error => {
+            console.error("PrivateCord", error);
+            if (!isRefused(error)) showToast(getReason(error));
+        }).then(() => { checking.delete(channelId); });
+    };
+
     cleanup(
         () => clearTimeout(retryTimer),
         onModule("actions/MessageActionCreators.tsx", ({ default: actions }) => {
             // Everything that sends a message ends up in this function
             cleanup(valenced.patcher.instead(actions, "_sendMessage", ([channelId, message, options, ...rest], original) =>
-                prepare(channelId, message.content, options?.attachmentsToUpload ?? []).then(({ content, uploads }) => {
-                    const flags = uploads.some(media.isEncryptedUpload) ? withoutVoiceMessage(options.flags) : options?.flags;
-                    const newOptions = uploads.length ? { ...options, flags, attachmentsToUpload: uploads } : options;
-                    return original(channelId, { ...message, content }, newOptions, ...rest);
-                })
+                send(channelId, message, options, (newMessage, newOptions) => original(channelId, newMessage, newOptions, ...rest))
             ));
             cleanup(valenced.patcher.instead(actions, "editMessage", ([channelId, id, message, ...rest], original) =>
                 prepare(channelId, message.content, [], id)
@@ -80,11 +141,11 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
             ));
             canEncrypt = true;
         }),
-        // Keeps the message in the text box if it can't be sent
+        // Keeps the message in the text box until it can be sent
         onModule("modules/chat_input/native/accessories/ChatInputSendUtils.tsx", exports => {
             cleanup(valenced.patcher.instead(exports, "chatInputHandleSendText", ([options, ...rest], original) => {
-                const problem = getProblem(options.params.channel.id);
-                return problem ? showToast(problem) : original(options, ...rest);
+                const sendNow = () => original(options, ...rest);
+                return options?.params?.channel?.id ? sendFromBox(options, sendNow) : sendNow();
             }));
         }),
         onModule("modules/messages/native/renderer/RowGenerator.tsx", ({ default: RowManager }) => {
@@ -116,7 +177,9 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
 
     return {
         canEncrypt: () => canEncrypt,
-        wasEncrypted: (id: string | undefined) => id !== undefined && decrypted.has(id),
+        /** Also if it was never decrypted here */
+        wasEncrypted: (channelId: string, id: string | undefined) => id !== undefined
+            && (decrypted.has(id) || isEncrypted(valenced.discord.flux.Stores.MessageStore.getMessage(channelId, id)?.content ?? "")),
         /** Messages that are already on the screen aren't drawn again when a key changes */
         retry() {
             clearTimeout(retryTimer);
@@ -128,7 +191,10 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
     };
 }
 
-/** Tells the user why nothing was sent */
+const isRefused = (error: any) => String(error?.message).startsWith(NOT_SENT);
+const getReason = (error: any): string => isRefused(error) ? error.message : `${NOT_SENT}: something went wrong while encrypting`;
+
+/** Tells the user why nothing was sent. The problem has to start with "Not sent" */
 export function refuse(problem: string): never {
     showToast(problem);
     throw new Error(problem);

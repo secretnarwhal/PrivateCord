@@ -272,8 +272,11 @@ export const isSecureChat = (channelId: string) => engine?.isSecure(channelId) ?
 /** Why messages can't be sent, as far as this is known without waiting */
 export const getProblem = (channelId: string) => engine?.getProblem(channelId);
 
+/** Whether sending has to wait for prepareSend */
+export const mayBeSecure = (channelId: string) => getPrivateChannel(channelId) !== undefined || isSecureChat(channelId);
+
 export const prepareSend = (channelId: string): Promise<SendKey> =>
-    getPrivateChannel(channelId) || isSecureChat(channelId) ? load().then(loaded => loaded.prepareSend(channelId)) : Promise.resolve(undefined);
+    mayBeSecure(channelId) ? load().then(loaded => loaded.prepareSend(channelId)) : Promise.resolve(undefined);
 
 export const encryptForChat = (channelId: string, text: string, key: MessageKey, editedId?: string) =>
     engine!.encrypt(channelId, text, key, editedId);

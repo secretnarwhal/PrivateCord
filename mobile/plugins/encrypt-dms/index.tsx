@@ -9,7 +9,7 @@ import { PASSWORD_ONLY } from "../../../src/plugins/secureChats/protocol/texts";
 import { addCommand, ENCRYPTED, showToast } from "../../shared/discord";
 import { startMedia } from "../../shared/encryptedMedia";
 import { refuse, startMessages } from "../../shared/encryptedMessages";
-import { shared } from "../../shared/encryptionPlugins";
+import { Part, shared } from "../../shared/encryptionPlugins";
 import { openAlert } from "../../shared/sheets";
 import { addTrayButton } from "../../shared/tray";
 
@@ -63,10 +63,17 @@ export default plugin<Settings>({
             return typeof chat?.paused === "boolean" ? !chat.paused : Boolean(chat?.key) || getSettings().encryptEverything;
         };
 
-        const getProblem = (channelId: string) => {
-            if (!isEncrypting(channelId) || isSecureChat(channelId)) return;
-            if (!messages.canEncrypt()) return UNSUPPORTED;
-            if (!getKey(channelId)) return MISSING_KEY;
+        // Valenced ignores a broken file
+        const loadSettings = () => Promise.resolve(jsonStorage.cache ?? jsonStorage.get()).catch(error => { console.error("EncryptDMs", error); })
+            .then(() => jsonStorage.cache ? undefined : refuse(NO_SETTINGS));
+
+        const check = (channelId: string) => {
+            if (jsonStorage.cache && (!isEncrypting(channelId) || isSecureChat(channelId))) return;
+            return loadSettings().then(() => {
+                if (!isEncrypting(channelId) || isSecureChat(channelId)) return;
+                if (!messages.canEncrypt()) refuse(UNSUPPORTED);
+                if (!getKey(channelId)) refuse(MISSING_KEY);
+            });
         };
 
         // Others can have used the key of another chat, like on desktop, where a person can have a key for every chat
@@ -98,14 +105,13 @@ export default plugin<Settings>({
         const openText = (channelId: string, content: string) => isEncrypted(content) ? tryDecrypt(channelId, content) : undefined;
 
         // This doesn't use async functions, because Hermes can lose what they return or throw
-        const prepare = (channelId: string, content: string, uploads: object[], editedId?: string) =>
-            Promise.resolve(jsonStorage.cache ?? jsonStorage.get()).then(() => {
-                // Valenced ignores a broken file
-                if (!jsonStorage.cache) refuse(NO_SETTINGS);
-                // An edit of an encrypted message stays encrypted, also if encryption is off now
-                if (!isEncrypting(channelId) && !messages.wasEncrypted(editedId)) return { content, uploads };
+        const prepare = (channelId: string, content: string, uploads: object[], editedId?: string, part?: Part) =>
+            loadSettings().then(() => {
+                // An edit of an encrypted message stays encrypted, also if encryption is off now. So does the rest of a long one
+                if (!isEncrypting(channelId) && !messages.wasEncrypted(channelId, editedId) && part !== "encrypted") return { content, uploads };
 
-                return Promise.resolve(shared.secureChats?.prepare(channelId, content, uploads, editedId)).then(prepared => {
+                // Not every chat has to be a secure one, because there is still the password
+                return Promise.resolve(shared.secureChats?.prepare(channelId, content, uploads, editedId, part && "any")).then(prepared => {
                     if (prepared) return prepared;
                     if (!messages.canEncrypt()) refuse(UNSUPPORTED);
                     const key = getKey(channelId) || refuse(MISSING_KEY);
@@ -138,7 +144,9 @@ export default plugin<Settings>({
                 // SecureChats has its own label for the rest
                 if (isEncrypting(channel_id) && !isEncryptedText(content) && (!isSecure || isEncrypted(content))) return "not decrypted";
             },
-            getProblem,
+            isEncrypting: channelId => jsonStorage.cache !== undefined && isEncrypting(channelId),
+            check,
+            open: openText,
             prepare
         });
 
