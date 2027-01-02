@@ -9,12 +9,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MAGIC, toBase64 } from "./bytes";
+import { concat, MAGIC, toBase64 } from "./bytes";
 import { createRandom } from "./createVectors";
 import { addQrCode, createQrCodes, readQrTransfer, writeTransfer } from "./devices";
 import { ROTATE_AFTER_MS } from "./dm";
 import { RawMessage } from "./engine";
-import { createRequest, Wanted } from "./messages";
+import { createRequest, header, isHidden, toText, Wanted } from "./messages";
+import { shorten } from "./short";
 import { ALICE, BOB, CAROL, createDiscord, DAVE, Device, getGroup, getStates, GROUP, letIn, link, startGroup } from "./simulation";
 
 const getKeyId = ({ engine }: Device, channelId: string) => engine.getRecord(channelId)?.dm?.session?.keyId;
@@ -367,6 +368,33 @@ test("nothing is sent if a secure chat isn't loaded", async () => {
     await discord.connect(alice, bob);
     delete discord.channels[dm];
     await assert.rejects(alice.engine.prepareSend(dm));
+});
+
+test("a message of a type that only newer versions read is hidden and changes nothing", async () => {
+    const discord = createDiscord();
+    discord.channels[GROUP].userIds = [ALICE, BOB];
+    const [alice, bob] = [discord.addDevice(ALICE), discord.addDevice(BOB)];
+    await discord.connect(alice, bob);
+    await startGroup(discord, alice, bob);
+    const roles = toText(concat(header(0x27), createRandom("roles")(1241)));
+    assert.notEqual(shorten(roles), roles);
+    for (const channelId of [GROUP, discord.getDm(ALICE, BOB)]) for (const text of [roles, shorten(roles)]) {
+        assert(isHidden(text));
+        const getState = () => {
+            const { dm, group } = bob.engine.getRecord(channelId)!;
+            return structuredClone({ dm, group, events: bob.events, errors: bob.errors });
+        };
+        await discord.say(alice, channelId, "x");
+        await discord.pass();
+        const before = getState();
+        const count = discord.channels[channelId].log.length;
+        const message = discord.send(channelId, ALICE, text);
+        await discord.pass();
+        assert.deepEqual(getState(), before);
+        assert.equal(discord.channels[channelId].log.length, count + 1);
+        assert.equal(discord.see(bob, channelId, message), "hidden");
+        assert.equal(discord.see(bob, channelId, await discord.say(alice, channelId, "after that")), "after that");
+    }
 });
 
 test("a stopped engine doesn't save", async () => {
