@@ -12,10 +12,8 @@ import { Logger } from "@utils/Logger";
 import { Message } from "@vencord/discord-types";
 import { AuthenticationStore, ChannelStore, Constants, MessageStore, RelationshipStore, RestAPI, showToast, useEffect, useReducer } from "@webpack/common";
 
-import { hide } from "./protocol/carrier";
 import { ACCOUNT, Account, ChatRecord, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "./protocol/engine";
 import { isHidden, MessageKey, parse } from "./protocol/messages";
-import { settings } from "./settings";
 import { disabledChats, getChannelLabel } from "./store";
 
 const logger = new Logger("SecureChats");
@@ -201,7 +199,7 @@ export const prepareSend = (channelId: string): Promise<SendKey> =>
 export const encryptsChat = (channelId: string) => isSecureChat(channelId) && !disabledChats.get(channelId);
 
 export const encryptForChat = (channelId: string, text: string, key: MessageKey, editedId?: string) =>
-    hide(engine!.encrypt(channelId, text, key, editedId), settings.store.coverText);
+    engine!.encrypt(channelId, text, key, editedId);
 
 /** Whether others could have read this message, although the chat is encrypted */
 export const isUnexpectedlyPlain = (message: Message) =>

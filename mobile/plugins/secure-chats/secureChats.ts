@@ -5,7 +5,6 @@
  */
 
 import { fromBase64, toBase64 } from "../../../src/plugins/secureChats/protocol/bytes";
-import { hide } from "../../../src/plugins/secureChats/protocol/carrier";
 import { getSendKey } from "../../../src/plugins/secureChats/protocol/dm";
 import { ACCOUNT, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "../../../src/plugins/secureChats/protocol/engine";
 import { isHidden, MessageKey, parse, startFile } from "../../../src/plugins/secureChats/protocol/messages";
@@ -16,7 +15,6 @@ import { fromJson, toJson } from "./json";
 import { callNative, callNativeSync } from "./native";
 
 interface Options {
-    getCover(): string;
     /** There is a key now, so encryption has to be on again */
     onSecured(channelId: string): void;
     /** Something changed */
@@ -253,7 +251,7 @@ export const prepareSend = (channelId: string): Promise<SendKey> =>
     getPrivateChannel(channelId) || isSecureChat(channelId) ? load().then(loaded => loaded.prepareSend(channelId)) : Promise.resolve(undefined);
 
 export const encryptForChat = (channelId: string, text: string, key: MessageKey, editedId?: string) =>
-    hide(engine!.encrypt(channelId, text, key, editedId), options.getCover());
+    engine!.encrypt(channelId, text, key, editedId);
 
 const getMessageTime = ({ editedTimestamp, timestamp }: Message) => Number(editedTimestamp ?? timestamp);
 
