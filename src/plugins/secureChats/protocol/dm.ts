@@ -289,9 +289,10 @@ const isRecent = (time: number, now: number) => now - time < EXCHANGE_MS;
 
 export const shouldRotate = ({ session, pending, ready, offer, approval, otherInit, replies, since, messages, isRestored }: DmState, now: number) =>
     session !== undefined && !pending && !ready && !offer && !approval
-    && !(otherInit && isRecent(otherInit.time, now))
-    && !Object.values(replies).some(({ time, isDeclined }) => !isDeclined && isRecent(time, now))
-    && (isRestored || now - since >= ROTATE_AFTER_MS || messages >= ROTATE_AFTER_MESSAGES);
+    // After a backup was restored, an exchange in the chat can be one that ended long ago
+    && (isRestored || !(otherInit && isRecent(otherInit.time, now))
+        && !Object.values(replies).some(({ time, isDeclined }) => !isDeclined && isRecent(time, now))
+        && (now - since >= ROTATE_AFTER_MS || messages >= ROTATE_AFTER_MESSAGES));
 
 export function rotate(state: DmState, chat: Chat, random: Random): DmState {
     if (!state.session) return state;
@@ -475,7 +476,8 @@ function handleRequest(state: DmState, chat: Chat, bytes: Uint8Array, messageId:
         const base = isUnanswered ? readInit(unanswered!.init).base : state.pending?.base;
         found = reply?.bytes ?? (isIgnored && base === state.pending!.base ? state.pending!.init : undefined);
         if (!found && !state.offer && isUnanswered && unanswered && base) {
-            if (!isFresh(base) && base === state.previous) {
+            const isForeign = state.session !== undefined && !state.missing && !isKnown(state, base);
+            if (!isFresh(base) && (base === state.previous || isForeign)) {
                 // Maybe they only miss the confirmation. If they still wait after that, they really use the key from before
                 if (unanswered.isAsked) return warn({ ...state, unanswered: undefined }, { kind: "old", init: unanswered.init, hash: unanswered.hash });
                 const next = { ...state, unanswered: { ...unanswered, isAsked: true } };

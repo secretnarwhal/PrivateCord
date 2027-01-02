@@ -1064,6 +1064,9 @@ const checkState = ({ state }: Device) => {
     assert(!state.history.some(({ keyId }) => Object.values(state.replies).some(({ session }) => session.keyId === keyId)), "An old root is still there");
 };
 
+/** How often honest devices could only go on after the users answered a warning */
+let asked = 0;
+
 /** Honest devices that go offline, post before they have read everything, and lose messages */
 function runHonest(seed: number) {
     const { next, pick } = createNumbers(seed);
@@ -1114,41 +1117,63 @@ function runHonest(seed: number) {
         begin(devices[0]);
         settleWithRequests(server, ...devices);
     }
+    // Two starts at once, or a deleted confirmation, can lead to a warning. Then nothing goes on before the users answer, and after that it has to
+    let isAsked = false;
     // A rotation makes up for whatever was lost
     for (let i = 0; i < 4; i++) {
         server.now += ROTATE_AFTER_MS;
+        if (devices.every(({ state }) => getSendKey(state) === "blocked") && devices.some(({ state }) => state.offer)) {
+            assert(!isAsked, "The users are asked again");
+            isAsked = true;
+            asked++;
+            for (const it of devices) {
+                if (it.state.offer?.kind === "device") acceptOffer(server, it);
+                else it.state = decline(it.state);
+                settleWithRequests(server, ...devices);
+            }
+            server.now += ROTATE_AFTER_MS;
+        }
         const device = devices.find(({ state }) => shouldRotate(state, server.now));
         assert(device, "Nobody can rotate");
         renew(device);
         settleWithRequests(server, ...devices);
     }
     devices.forEach(checkState);
-    return { devices, verified, isStartRace };
+    return { devices, verified, isStartRace, isAsked };
 }
 
-function fuzz(name: string, run: (seed: number) => void) {
-    const end = Date.now() + SECONDS * 1000;
+/** found: seeds that failed once. They always run */
+function fuzz(name: string, run: (seed: number) => void, found: number[] = []) {
     const failures: Record<string, number[]> = {};
-    let runs = 0;
-    for (let seed = FIRST_SEED; Date.now() < end; seed++, runs++) {
+    const check = (seed: number) => {
         try {
             run(seed);
         } catch (error) {
             (failures[(error as Error).message.split("\n")[0]] ??= []).push(seed);
         }
-    }
+    };
+    found.forEach(check);
+    const end = Date.now() + SECONDS * 1000;
+    let runs = 0;
+    for (let seed = FIRST_SEED; Date.now() < end; seed++, runs++) check(seed);
     console.log(`${runs} ${name} runs`);
     assert.deepEqual(Object.fromEntries(Object.entries(failures).map(([message, seeds]) => [message, [seeds.length, ...seeds.slice(0, 5)]])), {});
 }
 
-test("fuzzer: honest devices always end up with the same key", () => fuzz("honest", seed => {
-    const { devices, verified, isStartRace } = runHonest(seed);
+function checkHonest(seed: number) {
+    const { devices, verified, isStartRace, isAsked } = runHonest(seed);
     if (devices.some(({ events }) => events.includes("behind"))) return;
     assertSame(...devices);
     if (isStartRace) return;
     assertCanSend(...devices);
-    devices.forEach(({ state }, i) => assert.equal(state.isVerified, verified[i], "Verified changed"));
-}));
+    // Whoever takes another key after a warning has to compare the codes again
+    devices.forEach(({ state }, i) => assert(state.isVerified === verified[i] || isAsked && !state.isVerified, "Verified changed"));
+}
+
+test("fuzzer: honest devices always end up with the same key", () => {
+    fuzz("honest", checkHonest, [52001118, 53001284]);
+    console.log(`${asked} times the users had to answer a warning`);
+});
 
 /** Like runHonest, but the users also accept, decline, start again and restore backups at the worst moments */
 function runUsers(seed: number) {
@@ -1239,7 +1264,7 @@ function runUsers(seed: number) {
     devices.forEach(checkState);
 }
 
-test("fuzzer: whatever the users do, different keys are noticed and can be repaired", () => fuzz("user", runUsers));
+test("fuzzer: whatever the users do, different keys are noticed and can be repaired", () => fuzz("user", runUsers, [52001290]));
 
 /** How often an attacker got a key because the user accepted it */
 let attacked = 0;
@@ -1267,9 +1292,14 @@ function runAttack(seed: number, canAccept: boolean) {
 
     /** Everybody sees their own selection of the chat in their own order */
     const show = (device: Device, message: Message) => {
+        const { pending } = device.state;
         const { state, events } = handle(device.state, device.chat, { ...message, id: server.log.at(-1)!.id }, server.now, device.random);
         device.state = state;
         device.events.push(...events);
+        // Who starts from the beginning answers a later init instead of waiting for a reply to the own one. Discord could also answer that one
+        const all = choices.get(device);
+        const own = pending && toHex(hashInit(pending.init));
+        if (all && own && all.at(-1) === own && !state.pending && state.approval?.init) choices.set(device, [...all.slice(0, -1), state.approval.init]);
     };
     if (canAccept) {
         begin(attackers[1]);
@@ -1333,7 +1363,7 @@ function runAttack(seed: number, canAccept: boolean) {
 
 test("fuzzer: Discord never gets a key without the user", () => fuzz("attack", seed => runAttack(seed, false)));
 test("fuzzer: a device only gets a key of Discord if the user accepted it there or on a linked device", () => {
-    fuzz("accepting attack", seed => runAttack(seed, true));
+    fuzz("accepting attack", seed => runAttack(seed, true), [53000715]);
     console.log(`${attacked} accepted attacker keys`);
     assert(attacked > 0);
 });
