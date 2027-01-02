@@ -5,7 +5,7 @@
  */
 
 import { GroupView, Member } from "../../../src/plugins/secureChats/protocol/engine";
-import { ASKS_AGAIN, describeGroup, describeMember, HISTORY, needsAnswer, NO_ANSWER, REMOVE, sortMembers, Tone, WARNINGS } from "../../../src/plugins/secureChats/protocol/texts";
+import { ASKS_AGAIN, describeGroup, describeMember, describeOther, HISTORY, needsAnswer, NO_ANSWER, REMOVE, sortMembers, Tone, WARNINGS } from "../../../src/plugins/secureChats/protocol/texts";
 import { Action, Body, Chat, Code, OffWarning, Title, TurnOff } from "./chatParts";
 import { getDisplayName, getEngine, getUser } from "./secureChats";
 
@@ -30,12 +30,13 @@ const TONES: Record<Tone, { icon: string; color: string; }> = {
     muted: { icon: "LockIcon", color: "text-muted" }
 };
 
-let useStyles: (() => Record<"summary" | "row" | "person" | Tone, object>) | undefined;
+let useStyles: (() => Record<"summary" | "other" | "row" | "person" | Tone, object>) | undefined;
 
 function getStyles() {
     const { colors } = valenced.discord.common.tokens.Tokens.default;
     useStyles ??= valenced.discord.design.Design.createStyles({
         summary: { flexDirection: "row", alignItems: "center", gap: 12, padding: 16, borderRadius: 16, backgroundColor: colors.BACKGROUND_MOD_SUBTLE },
+        other: { gap: 8, marginTop: 8, padding: 16, borderRadius: 16, backgroundColor: colors.BACKGROUND_MOD_SUBTLE },
         row: { flexDirection: "row", alignItems: "center", gap: 8 },
         person: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, minHeight: 64, paddingVertical: 8 },
         ...Object.fromEntries(Object.entries(TONES).map(([tone, { color }]) => [tone, { tintColor: colors[color.toUpperCase().replace(/-/g, "_")] }]))
@@ -203,7 +204,7 @@ function Warning({ member: { id, exchange } }: PersonProps) {
 function PersonPage(props: PersonProps) {
     const { channelId, view, member, open } = props;
     const { Button, Text } = valenced.discord.design.Design;
-    const { id, state, exchange, canLetIn } = member;
+    const { id, state, exchange, canLetIn, canCompare } = member;
     const name = getDisplayName(id);
     const offer = exchange?.dm.offer;
     const isIn = state === "in" || state === "verified";
@@ -219,7 +220,7 @@ function PersonPage(props: PersonProps) {
                     <Text variant="text-sm/medium" color="text-muted">If you ignore this, others can still let {name} in.</Text>
                 </>
             )}
-            {!offer && isIn && (exchange?.dm.session
+            {!offer && isIn && (exchange && canCompare
                 ? <Code channelId={exchange.channelId} memberId={exchange.partnerId} state={exchange.dm} name={name} isGroup />
                 : <Body>You can compare a code with {name} once both of you were online.</Body>)}
             {isIn && <Button text="Remove from this chat…" variant="secondary" onPress={() => open({ kind: "remove", memberId: id })} />}
@@ -237,6 +238,28 @@ function Section({ title, children }: { title: string; children: React.ReactNode
             <Text variant="text-sm/semibold" color="text-muted" accessibilityRole="header">{title}</Text>
             {children}
         </View>
+    );
+}
+
+/** The button is about the chat that is shown here, so it does nothing if that one changed in the meantime */
+function OtherChats({ channelId, view }: { channelId: string; view: GroupView; }) {
+    const { Text } = valenced.discord.design.Design;
+    const { View } = valenced.react.ReactNative;
+    const selfId: string = valenced.discord.flux.Stores.UserStore.getCurrentUser().id;
+    return (
+        <>
+            {view.others.map(other => {
+                const { title, text, warning } = describeOther(other, view, getDisplayName, selfId);
+                return (
+                    <View key={other.id} style={getStyles().other}>
+                        <Text variant="text-md/semibold" color="text-default">{title}</Text>
+                        <Body>{text}</Body>
+                        {warning && <Text variant="text-sm/medium" color="text-muted">{warning}</Text>}
+                        <Action text="Ask to join this one" variant={view.hasChat ? "secondary" : undefined} onPress={() => getEngine()!.askToJoin(channelId, other.id)} />
+                    </View>
+                );
+            })}
+        </>
     );
 }
 
@@ -262,7 +285,7 @@ export function GroupMenu(chat: Chat) {
         return <PageOfMember key={`${page.kind} ${page.memberId}`} channelId={channelId} view={view} member={member} open={open} />;
     }
 
-    const { title, text, tone, action } = describeGroup(view, getDisplayName);
+    const { title, text, tone, action } = describeGroup(view);
     const waiting = view.members.filter(it => needsAnswer(it, view.state));
     const others = sortMembers(view.members.filter(it => !waiting.includes(it)));
     const renderRow = (it: Member) => <MemberRow key={it.id} channelId={channelId} view={view} member={it} open={open} />;
@@ -279,6 +302,7 @@ export function GroupMenu(chat: Chat) {
             </View>
             {action === "start" && <Action text="Encrypt this group" onPress={() => engine.start(channelId)} />}
             {action === "ask" && <Action text="Ask to be let in" onPress={() => engine.askToJoin(channelId)} />}
+            {!view.hasChat && <OtherChats channelId={channelId} view={view} />}
             {view.state !== "none" && <OffWarning {...chat} />}
             {waiting.length > 0 && <Section title="Waiting for your answer">{waiting.map(renderRow)}</Section>}
             <Section title="Members">
@@ -289,12 +313,13 @@ export function GroupMenu(chat: Chat) {
                 />
                 {others.map(renderRow)}
             </Section>
+            {view.hasChat && view.others.length > 0 && <Section title="Other secure chats in this group"><OtherChats channelId={channelId} view={view} /></Section>}
             {view.state === "in" && <TurnOff {...chat} />}
             {view.state !== "none" && view.state !== "in" && !isOff && (
                 <>
                     <Title>{NO_ANSWER.title}</Title>
                     <Body>{NO_ANSWER.text}</Body>
-                    {(view.state === "out" || view.state === "lost") && <Action text="Start a new secure chat" variant="secondary" onPress={() => engine.start(channelId)} />}
+                    {view.state === "out" && <Action text="Start a new secure chat" variant="secondary" onPress={() => engine.start(channelId)} />}
                     <Button text="Turn encryption off here" variant="secondary" onPress={() => setOff(true)} />
                 </>
             )}

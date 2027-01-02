@@ -46,6 +46,10 @@ export type Offer =
     | { kind: "device"; session: Session; }
     /** The partner uses a key that the user accepted and then declined */
     | { kind: "confirmed"; session: Session; }
+    /** The partner let the user into a group with another key than before. It needs the confirmation */
+    | { kind: "answer"; session: Session; confirm: Uint8Array; }
+    /** The partner still uses the key from before the user let them into a group with a new one */
+    | { kind: "previous"; session: Session; }
     /** A device of the user that isn't linked made its own key */
     | { kind: "unlinked"; };
 
@@ -311,8 +315,9 @@ const countAnswer = ({ answers }: DmState, now: number) => isRecent(answers.sinc
 export function accept(state: DmState, chat: Chat, offer: Offer, now: number, random: Random): DmState {
     if (state.offer !== offer) return state;
     const accepted: DmState = { ...state, offer: undefined };
-    if (offer.kind === "device" || offer.kind === "confirmed") {
-        return shareKeys(switchTo(accepted, offer.session, now, now, { isContinued: false, isKept: "ready" }).state, chat, random);
+    if (hasSession(offer)) {
+        const next = shareKeys(switchTo(accepted, offer.session, now, now, { isContinued: false, isKept: "ready" }).state, chat, random);
+        return offer.kind === "answer" ? addMine({ ...next, resend: [...next.resend, offer.confirm] }, offer.confirm) : next;
     }
     if (offer.kind === "new") {
         return answer({ ...accepted, replies: declineReplies(state.replies), approval: state.isSecure ? { init: offer.hash } : undefined, answers: { count: 0, since: 0 } }, chat, readInit(offer.init), now, random);
@@ -403,9 +408,21 @@ function handleReply(state: DmState, chat: Chat, bytes: Uint8Array, random: Rand
  * For a wish to join a group, which any member can answer. The partner made a new key for it, but there is one already,
  * so the user has to agree to that first
  */
-export function offerReply(state: DmState, chat: Chat, pending: Pending, bytes: Uint8Array): Result {
+export function offerReply(state: DmState, chat: Chat, pending: Pending, bytes: Uint8Array, random: Random): Result {
     const session = acceptReply(chat, undefined, pending, bytes);
-    return session && !isKnown(state, session.keyId) ? warn(state, { kind: "confirmed", session }) : unchanged(state);
+    if (!session || isKnown(state, session.keyId) || state.ready?.session.keyId === session.keyId) return unchanged(state);
+    return warn(state, { kind: "answer", session, confirm: createConfirm(chat, session, state.session?.keyId ?? NO_KEY_ID, bytes, random).bytes });
+}
+
+/**
+ * For a group: the partner still uses the key from before the user let them in with a new one. Either somebody else was faster with letting them in,
+ * or the one who asked wasn't them. The older key mustn't come back silently, so the user has to decide. keyId is that of the key that they used
+ */
+export function offerPrevious(state: DmState, keyId: string): Result {
+    const { session, replies } = state;
+    const lock = getLockKey(state);
+    const isUnused = session?.keyId === keyId && Object.values(replies).some(({ isMine, session: answered }) => isMine && answered === lock);
+    return isUnused ? warn({ ...state, session: undefined, replies: {}, approval: undefined, isVerified: false }, { kind: "previous", session }) : unchanged(state);
 }
 
 /** An own device that isn't linked has a key */

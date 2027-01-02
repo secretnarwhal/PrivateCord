@@ -9,9 +9,9 @@
 import { fromBase64, getTime, isEqual, toBase64, toHex, toSnowflake } from "./bytes";
 import { Random } from "./crypto";
 import { createDevicesMessage, Entry, EntryKind, isPairOf, MAX_ENTRIES, openDevicesMessage, Transfer } from "./devices";
-import { accept, confirmByUse, createState, decline, DmEvent, DmState, findKey, getEntries, getLockKey, getOutbox, getRecentKeys, getRequests, getSendKey, handle, handleDeleted, handleDeviceKeys, Offer, offerReply, restoreBackup, rotate, ROTATE_AFTER_MESSAGES, ROTATE_AFTER_MS, shareKeys, shouldRotate, start, verify } from "./dm";
-import { addGroupKeys, addId, addSharedKeys, Change, checkProof, COPY_WAIT_MS, createGroup, createGroupKey, createHistory, createJoin, createPair, getAllowed, getProvenInit, getReplaced, GroupChat, GroupKey, handleGroupKey, handleGroupShare, handleUnknownKey, hasJoinKey, MAX_MEMBERS, openGroupKey, openHistory, openLinkedKey, Pair, readGroupKey, readHistory, readJoin, readPair, shareGroupKey, updateLacking, upgradeGroup } from "./group";
-import { Chat, createInit, hashInit, isFresh, NO_KEY_ID } from "./handshake";
+import { accept, confirmByUse, createState, decline, DmEvent, DmState, findKey, getEntries, getLockKey, getOutbox, getRecentKeys, getRequests, getSendKey, handle, handleDeleted, handleDeviceKeys, Offer, offerPrevious, offerReply, restoreBackup, rotate, ROTATE_AFTER_MESSAGES, ROTATE_AFTER_MS, shareKeys, shouldRotate, start, verify } from "./dm";
+import { addGroupKeys, addId, addSharedKeys, canFollow, Change, checkProof, chooseChat, COPY_WAIT_MS, createGroup, createGroupKey, createHistory, createJoin, createPair, findChat, getAllowed, getList, getProvenInit, getReplaced, GroupChat, GroupKey, handleGroupKey, handleGroupShare, handleUnknownKey, hasJoinKey, isBack, isReader, isReplaced, MAX_MEMBERS, openGroupKey, openHistory, openLinkedKey, Pair, readGroupKey, readHistory, readJoin, readPair, shareGroupKey, stopReading, updateLacking, upgradeGroup } from "./group";
+import { acceptReply, Chat, createInit, createReply, hashInit, isFresh, NO_KEY_ID, readInit, readReply } from "./handshake";
 import { createRequest, decryptText, encryptText, hexToBytes, isHidden, MessageKey, parse, readFileHeader, readRequest, readText, startFile, toText, Type, Wanted } from "./messages";
 
 /** Messages can arrive in another order than that of their ids */
@@ -36,8 +36,14 @@ const MAX_INTRODUCTIONS = 3;
 const RESTART_MS = 24 * 60 * 60 * 1000;
 const MAX_JOINS = 3;
 const MAX_PROOFS = 8;
-/** Two members can let the same person in at the same time. After this, the private key of the wish to join is deleted */
-const JOIN_MS = 10 * 60 * 1000;
+/** Waiting for a copy normally ends by itself. After this the user can ask to be let in again */
+const ASK_AGAIN_MS = 60 * 60 * 1000;
+/** The private keys of a wish to join are deleted after this, if nobody let the user in */
+const MAX_JOIN_MS = 30 * 24 * 60 * 60 * 1000;
+/** Replies of one member to a wish to join */
+const MAX_JOIN_ANSWERS = 3;
+/** How far back a device looks for the start of a secure chat in a group that it doesn't know yet */
+const MAX_START_MESSAGES = 1000;
 /** Chats that this device doesn't know yet are checked for what came while Discord was closed */
 const MAX_NEW_CHATS = 25;
 const NEW_CHAT_MS = 30 * 24 * 60 * 60 * 1000;
@@ -66,8 +72,8 @@ export interface Platform {
     wait(ms: number): Promise<unknown>;
     save(name: string, value: ChatRecord | Account): Promise<unknown>;
     post(channelId: string, text: string): Promise<unknown>;
-    /** The oldest messages after an id, or the newest ones without one */
-    fetch(channelId: string, after: string | undefined, limit: number): Promise<RawMessage[]>;
+    /** The oldest messages after an id, or the newest ones without one. With before: the newest ones before that id */
+    fetch(channelId: string, after: string | undefined, limit: number, before?: string): Promise<RawMessage[]>;
     exists(channelId: string, messageId: string): Promise<boolean>;
     /** Returns undefined for everything that isn't a DM or group DM */
     getChannel(channelId: string): Channel | undefined;
@@ -104,6 +110,8 @@ export interface Account {
 
 export interface ChatRecord {
     dm?: DmState;
+    /** Of a 1:1 chat. Discord doesn't know it anymore if the user closed the DM */
+    partnerId?: string;
     group?: GroupChat;
     /** Everything up to this message was handled */
     cursor?: string;
@@ -138,6 +146,8 @@ interface Runtime {
     unseenKeys: number;
     /** Waits for other members that could give away copies of the group key */
     isSharing: boolean;
+    /** The keys of the only secure chat in a group that is seen for the first time, see findChat */
+    start?: string[];
 }
 
 /**
@@ -170,15 +180,23 @@ export interface Member {
     wish?: string;
     /** They were let in, but weren't online since then */
     isWaiting: boolean;
+    /** An unlinked device has the key with them. They get nothing before there is a new one, which needs both to be online */
+    isUnsafe: boolean;
+    /** The code of the exchange is that of the key that group keys are locked with for them. Otherwise comparing it says nothing */
+    canCompare: boolean;
 }
 
 export interface GroupView {
     /** "out": somebody has to let the user in. "removed": and it was somebody's decision. "no-copy": the newest key is on its way. "lost": the user is in, but not with this device */
     state: "none" | "in" | "out" | "removed" | "no-copy" | "lost";
+    /** Whether the user can ask to be let in (again) */
+    canAsk: boolean;
     /** The user's wish to join is in the chat */
     hasAsked: boolean;
-    /** Who started another secure chat in this group, which the user can't read */
-    otherId?: string;
+    /** Whether the user follows a secure chat. Otherwise there are several or its start is missing, and the user has to choose one */
+    hasChat: boolean;
+    /** Other secure chats in this group, see askToJoin. memberIds: who is in there, but only according to makerId */
+    others: { id: string; makerId: string; memberIds: string[]; }[];
     members: Member[];
 }
 
@@ -203,6 +221,8 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     const runtimes = new Map<string, Runtime>();
     const listeners = new Set<() => void>();
     const nonces = new Map<string, string>();
+    /** Shared keys that fit a message */
+    const proven = new WeakSet<Uint8Array>();
     let { linkKey, checked } = account;
     let isStopped = false;
 
@@ -225,11 +245,15 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     const setPair = (channelId: string, memberId: string, changes: Partial<Pair>) =>
         setGroup(channelId, { pairs: { ...getGroup(channelId).pairs, [memberId]: { ...getPair(channelId, memberId), ...changes } } });
     const setState = (channelId: string, dm: DmState, memberId?: string) => memberId ? setPair(channelId, memberId, { dm }) : setRecord(channelId, { dm });
+    /** Also if the user closed the DM, otherwise a changed key would look like a new person in groups */
+    const getDm = (partnerId: string) => platform.getDm(partnerId) ?? Object.keys(records).find(id => records[id].dm && records[id].partnerId === partnerId);
     const isGroup = (channelId: string) => platform.getChannel(channelId)?.isGroup ?? records[channelId]?.group !== undefined;
 
     // Another engine can have the same keys after this one was stopped
     const save = (channelId: string): Promise<unknown> => {
         if (isStopped) return Promise.reject(new Error("Stopped"));
+        const channel = platform.getChannel(channelId);
+        if (channel && !channel.isGroup) setRecord(channelId, { partnerId: channel.userIds[0] });
         if (isSecure(channelId) && !getRecord(channelId).secureSince) {
             setRecord(channelId, { secureSince: now() });
             platform.onEvent(channelId, "secured");
@@ -263,6 +287,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const { unsafe, dm } = getRecord(channelId);
         const isSafeAgain = unsafe !== undefined && dm?.session !== undefined && !unsafe.includes(dm.session.keyId);
         if (isSafeAgain) setRecord(channelId, { unsafe: undefined });
+        Object.keys(records).filter(id => records[id].group?.pairs[partnerId] && endReplaced(id, partnerId)).forEach(id => scheduleSync(id));
         if (!events.includes("established") && !isSafeAgain) return;
         for (const id of getGroupsWith(partnerId)) {
             // Somebody else may have had the key before
@@ -289,21 +314,42 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         if (isSafeAgain || hadKey && events.includes("established")) setGroup(channelId, { isStale: true });
     };
 
+    const getDmKeyId = (memberId: string) => {
+        const id = getDm(memberId);
+        return id ? records[id]?.dm?.session?.keyId : undefined;
+    };
+
+    /** Once the 1:1 chat has another key than the one that the user replaced here, it counts again. Whoever had the replacing one may not have the next group key */
+    const endReplaced = (channelId: string, memberId: string) => {
+        const { replacesDm } = getPair(channelId, memberId);
+        const keyId = getDmKeyId(memberId);
+        if (!replacesDm || !keyId || replacesDm === keyId) return false;
+        setPair(channelId, memberId, { replacesDm: undefined });
+        setGroup(channelId, { isStale: true });
+        return true;
+    };
+
     /** The 1:1 chat with a member, if it has a key. Then only that one counts, otherwise its warnings could be avoided in a group */
     const getSecureDm = (channelId: string, memberId: string) => {
-        const id = platform.getDm(memberId);
+        const id = getDm(memberId);
         const dm = id ? records[id]?.dm : undefined;
-        return dm?.session && getPair(channelId, memberId).replacesDm !== dm.session.keyId ? { id: id!, dm } : undefined;
+        return dm?.session && !getPair(channelId, memberId).replacesDm ? { id: id!, dm } : undefined;
     };
 
     const getMemberDm = (channelId: string, memberId: string) => getSecureDm(channelId, memberId)?.dm ?? getState(channelId, memberId);
 
+    /** The key with a member that counts here, and whether an unlinked device has it */
+    const getMemberKey = (channelId: string, memberId: string) => {
+        const secure = getSecureDm(channelId, memberId);
+        const key = secure ? getSendKey(secure.dm) : getLockKey(getState(channelId, memberId));
+        const { unsafe = [] } = secure ? records[secure.id] : getPair(channelId, memberId);
+        return typeof key === "object" ? { key, isUnsafe: unsafe.includes(key.keyId) } : undefined;
+    };
+
     /** The key that group keys are locked with for a member */
     const getLock = (channelId: string, memberId: string): MessageKey | undefined => {
-        const secure = getSecureDm(channelId, memberId);
-        if (!secure) return getLockKey(getState(channelId, memberId));
-        const key = getSendKey(secure.dm);
-        return typeof key === "object" ? key : undefined;
+        const found = getMemberKey(channelId, memberId);
+        return found?.isUnsafe ? undefined : found?.key;
     };
 
     const getLocks = (channelId: string, memberIds: string[]) => {
@@ -315,48 +361,79 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         return locks;
     };
 
+    /**
+     * What a member answered to the user's wish to join. Discord can make that up, so it is only good for the group key that lets the user in.
+     * After that the wish is over, and everybody else has to show a proof
+     */
+    const getJoinAnswers = (channelId: string, memberId: string) => {
+        const { pending = [], answers = [] } = getGroup(channelId).join ?? {};
+        return answers.filter(answer => answer.memberId === memberId).flatMap(({ id, text }) => {
+            const { bytes } = parse(text)!;
+            const initHash = toHex(readReply(bytes).initHash);
+            const answered = pending.find(({ init }) => toHex(hashInit(init)) === initHash);
+            const key = answered && acceptReply(getPairChat(channelId, memberId), undefined, answered, bytes);
+            return key ? [{ id, text, key, pending: answered }] : [];
+        });
+    };
+
     const findDmKey = (channelId: string, time: number) => (memberId: string, keyId: string) => {
         const current = getLock(channelId, memberId);
         if (current?.keyId === keyId) return { key: current, isCurrent: true };
-        const dmId = platform.getDm(memberId);
+        const answer = getSecureDm(channelId, memberId) ? undefined : getJoinAnswers(channelId, memberId).find(({ key }) => key.keyId === keyId);
+        if (answer) return { key: answer.key, isCurrent: true };
+        const dmId = getDm(memberId);
         const states = [dmId ? records[dmId]?.dm : undefined, getState(channelId, memberId)];
         // Not with one that was replaced before this, or that the user didn't accept: somebody else could have it
         const found = states.map(state => state && findKey(state, keyId, time)).find(it => it && !it.isOutdated);
         return found && { key: found.key, isCurrent: false };
     };
 
-    const handleGroupKeyMessage = (channelId: string, { id, senderId }: RawMessage, type: number, bytes: Uint8Array, userIds: string[]) => {
+    /** The user has this group key from the member, so the key of the two that it was locked with is real too */
+    const confirmMember = (channelId: string, memberId: string, lock: string, messageId: string, answer?: ReturnType<typeof getJoinAnswers>[number]) => {
+        const before = getState(channelId, memberId);
+        const chat = getPairChat(channelId, memberId);
+        const { state, events } = answer
+            ? handle({ ...createState(), pending: { ...answer.pending, isPosted: true } }, chat, { id: answer.id, senderId: memberId, text: answer.text }, now(), random)
+            : confirmByUse(before, chat, lock, messageId, now(), random);
+        if (state === before) return;
+        setPair(channelId, memberId, { dm: state });
+        onPairEvents(channelId, memberId, before.session !== undefined, events);
+    };
+
+    /** isChosen: the user chose the chat of this key, which was in the chat before */
+    const handleGroupKeyMessage = (channelId: string, { id, senderId, text }: RawMessage, userIds: string[], isChosen = false) => {
+        const { type, bytes } = parse(text)!;
         const message = readGroupKey(bytes, type, channelId, senderId);
         const { keyId, wraps } = message;
-        const isShare = type === Type.GroupShare;
-        const group = getGroup(channelId);
+        const isShare = type === Type.GroupShare || isChosen;
+        const runtime = getRuntime(channelId);
         const time = getTime(id);
-        const made = group.made.find(session => session.keyId === keyId);
-        if (made) getRuntime(channelId).unseenKeys = 0;
+        const made = getGroup(channelId).made.find(session => session.keyId === keyId);
+        if (made) runtime.unseenKeys = 0;
 
-        const opened = made ? { session: made, isCurrent: true } : openLinkedKey(group, message) ?? openGroupKey(message, userId, findDmKey(channelId, time));
-        const context = { userId, userIds, time, now: now() };
+        const lock = wraps.find(({ recipientId }) => recipientId === userId)?.dmKeyId;
+        const answer = getJoinAnswers(channelId, senderId).find(({ key }) => key.keyId === lock);
+        const opened = made ? { session: made, isCurrent: true } : openLinkedKey(getGroup(channelId), message) ?? openGroupKey(message, userId, findDmKey(channelId, time));
+        if (senderId !== userId && lock && opened && !opened.isCurrent && !getSecureDm(channelId, senderId)) {
+            const { state: dm, events } = offerPrevious(getState(channelId, senderId), lock);
+            if (events.length) setPair(channelId, senderId, { dm });
+            onPairEvents(channelId, senderId, true, events);
+        }
+        const group = getGroup(channelId);
+        const context = { userId, time, now: now(), message: { id, senderId, text }, start: runtime.start };
         const handled = (isShare ? handleGroupShare : handleGroupKey)(group, message, opened, context);
-        const next = handled !== group || isShare ? updateLacking(handled, message, isShare) : group;
+        const next = handled !== group || isShare ? updateLacking(handled, message, isShare && !isChosen) : group;
         if (next === group) return;
         setGroup(channelId, next);
         if (!next.current || next.current === group.current) return;
-        if (group.join && group.joinedAt === undefined) {
-            platform.onEvent(channelId, "let-in");
-            // Then the private key of the wish can be deleted
-            inBackground(platform.wait(JOIN_MS + SETTLE_MS).then(() => isStopped ? undefined : sync(channelId)));
+        if (!group.current || getList(group)?.includes(userId) === false) {
+            // It could have been turned off for the time without a key
+            if (getRecord(channelId).secureSince) platform.onEvent(channelId, "secured");
+            if (group.join && !made) platform.onEvent(channelId, "let-in");
         }
 
         // The message with the confirmation may have been deleted, but this shows that they have the key
-        const lock = wraps.find(({ recipientId }) => recipientId === userId)?.dmKeyId;
-        if (senderId !== userId && lock && opened?.isCurrent && group.pairs[senderId]) {
-            const before = getState(channelId, senderId);
-            const { state, events } = confirmByUse(before, getPairChat(channelId, senderId), lock, id, now(), random);
-            if (state !== before) {
-                setPair(channelId, senderId, { dm: state });
-                onPairEvents(channelId, senderId, before.session !== undefined, events);
-            }
-        }
+        if (senderId !== userId && lock && opened?.isCurrent && !getSecureDm(channelId, senderId)) confirmMember(channelId, senderId, lock, id, answer);
 
         // These needed a copy of the group key
         for (const [memberId, { waiting, dm }] of Object.entries(getGroup(channelId).pairs)) {
@@ -388,16 +465,18 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
                 }
                 pair = { ...pair, proofs: lastOf({ ...pair.proofs, [init]: proofKeyId }, MAX_PROOFS), waiting: undefined };
             } else {
-                const isJoining = group.joinedAt === undefined || getTime(id) - group.joinedAt < JOIN_MS;
-                const pending = isJoining ? group.join?.pending.find(it => toHex(hashInit(it.init)) === init) : undefined;
+                const pending = group.join?.pending.find(it => toHex(hashInit(it.init)) === init);
                 if (pair.proofs[init] ? !proofKeyId : !pending) return;
-                // An own wish to join is for everybody, so each answer starts an exchange with its sender
-                if (pending && pair.dm.session) {
-                    const { state: dm, events } = offerReply(pair.dm, getPairChat(channelId, memberId), pending, bytes);
+                if (pending && (pair.dm.session || pair.dm.ready)) {
+                    const { state: dm, events } = offerReply(pair.dm, getPairChat(channelId, memberId), pending, bytes, random);
                     setPair(channelId, memberId, { dm });
                     return onPairEvents(channelId, memberId, true, events);
                 }
-                if (pending) pair = { ...pair, dm: { ...createState(), pending: { ...pending, isPosted: true } } };
+                if (pending) {
+                    const { join } = group;
+                    const answers = [...join!.answers.filter(it => it.memberId === memberId), { memberId, id, text: toText(bytes) }].slice(-MAX_JOIN_ANSWERS);
+                    return setGroup(channelId, { join: { ...join!, answers: [...join!.answers.filter(it => it.memberId !== memberId), ...answers] } });
+                }
             }
         }
 
@@ -416,14 +495,21 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const join = readJoin(bytes);
         const { init, hash } = join;
         if (!userIds.includes(senderId) || group.seenJoins.includes(hash)) return;
-        setGroup(channelId, { seenJoins: [...group.seenJoins, hash].slice(-MAX_TRACKED * 2) });
+        // Throws if the public key is invalid, because then nobody could be let in with it
+        createReply(getPairChat(channelId, senderId), undefined, readInit(init), random);
+        setGroup(channelId, {
+            seenJoins: [...group.seenJoins, hash].slice(-MAX_TRACKED * 2),
+            // They gave up the one that they started
+            others: group.others.filter(({ makerId }) => makerId !== senderId)
+        });
         const hasKey = hasJoinKey(join, channelId, senderId, userId, getRecentKeys(getMemberDm(channelId, senderId)));
-        const isIn = group.current?.allowedIds.includes(senderId);
+        const canAnswer = group.current !== undefined && !group.next;
         // Then they only miss a copy
-        if (isIn && hasKey && !group.next) return setGroup(channelId, { lacking: addId(group.lacking, senderId) });
-        const isIgnored = group.asked[senderId]?.isIgnored;
-        setGroup(channelId, { asked: { ...group.asked, [senderId]: { init, hash, messageId: id, hasKey, isIgnored } } });
-        if (group.current && !group.next && !isIgnored) platform.onEvent(channelId, "wants-in", senderId);
+        if (isReader(group, senderId) && hasKey && canAnswer) return setGroup(channelId, { lacking: addId(group.lacking, senderId) });
+        const { isIgnored, isAnnounced } = group.asked[senderId] ?? {};
+        const isNews = canAnswer && !isIgnored && !isAnnounced;
+        setGroup(channelId, { asked: { ...group.asked, [senderId]: { init, hash, messageId: id, hasKey, isIgnored, isAnnounced: isAnnounced || isNews } } });
+        if (isNews) platform.onEvent(channelId, "wants-in", senderId);
     };
 
     const handleHistory = (channelId: string, { id, senderId }: RawMessage, bytes: Uint8Array) => {
@@ -433,7 +519,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         if (senderId === userId) {
             const change = group.changes[recipientId];
             if (change) setGroup(channelId, { changes: { ...group.changes, [recipientId]: { ...change, isShared: true } } });
-        } else if (recipientId === userId && group.current?.allowedIds.includes(senderId)) {
+        } else if (recipientId === userId && group.current?.allowedIds.includes(senderId) && isReader(group, senderId)) {
             const found = findDmKey(channelId, getTime(id))(senderId, dmKeyId);
             if (found?.isCurrent) setGroup(channelId, addSharedKeys(group, openHistory(history, channelId, senderId, found.key)));
         }
@@ -441,16 +527,18 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
 
     const addLinkedKeys = (channelId: string, entries: Entry[]) => {
         const own = entries.find(({ kind }) => kind === EntryKind.Group);
-        const group = addGroupKeys(getGroup(channelId), ...entries.filter(({ kind }) => kind !== EntryKind.Group).map(toGroupKey));
-        setGroup(channelId, group);
-        const { current, next, linked } = group;
-        if (!own || current && !next || linked?.keyId === own.keyId || next && next.keyId !== own.keyId) return;
+        const before = getGroup(channelId);
+        setGroup(channelId, addGroupKeys(before, ...entries.filter(({ kind }) => kind !== EntryKind.Group).map(toGroupKey)));
+        const { current, next, linked, others } = before;
+        // Discord can repeat an older message of the other device
+        if (!own || isReplaced(before, own.keyId)) return;
+        if (current && !next || linked?.keyId === own.keyId || next?.head && next.keyId !== own.keyId) return;
         setGroup(channelId, { linked: { keyId: own.keyId, key: own.secret } });
-        if (!next?.head || !next.creatorId) return;
-        const { keyId, head, creatorId } = next;
-        const opened = openLinkedKey(getGroup(channelId), { keyId, head, creatorId, channelId });
-        const userIds = [...platform.getChannel(channelId)?.userIds ?? [], userId];
-        setGroup(channelId, handleGroupShare(getGroup(channelId), { keyId, senderId: userId }, opened, { userId, userIds, time: next.time, now: now() }));
+        const known = next?.head ? next : others.find(({ keyId }) => keyId === own.keyId);
+        if (!known) return;
+        const { keyId, epoch, head, creatorId, allowedIds, time } = known;
+        const message = { keyId, epoch, head: head!, creatorId: creatorId!, allowedIds: allowedIds!, channelId, senderId: userId, replaces: NO_KEY_ID, wraps: [] };
+        setGroup(channelId, handleGroupShare(getGroup(channelId), message, openLinkedKey(getGroup(channelId), message), { userId, time, now: now() }));
     };
 
     const handleGroupMessage = (channelId: string, message: RawMessage, userIds: string[]): void => {
@@ -463,7 +551,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         if (isKnown && !isOwn && userIds.includes(senderId)) setGroup(channelId, { withPlugin: addId(getGroup(channelId).withPlugin, senderId) });
 
         if (type === Type.GroupKey || type === Type.GroupShare) {
-            handleGroupKeyMessage(channelId, message, type, bytes, userIds);
+            handleGroupKeyMessage(channelId, message, userIds);
         } else if (type === Type.Pair) {
             handlePair(channelId, message, bytes, userIds);
         } else if (type === Type.Join) {
@@ -482,9 +570,9 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
             addLinkedKeys(channelId, openDevicesMessage(bytes, linkKey, userId, channelId));
         } else if (type === Type.Request) {
             const { wanted, id: wantedId } = readRequest(bytes);
-            const { current, next, lacking } = getGroup(channelId);
-            const { keyId, allowedIds } = next ?? current ?? {};
-            if (wanted === Wanted.GroupKey && !isOwn && keyId === toHex(wantedId) && allowedIds?.includes(senderId)) setGroup(channelId, { lacking: addId(lacking, senderId) });
+            const group = getGroup(channelId);
+            const isNewest = (group.next ?? group.current)?.keyId === toHex(wantedId);
+            if (wanted === Wanted.GroupKey && !isOwn && isNewest && isReader(group, senderId)) setGroup(channelId, { lacking: addId(group.lacking, senderId) });
             if (wanted === Wanted.DeviceKey && isOwn) inBackground(enqueue(channelId, () => answerDevice(channelId, toHex(wantedId))));
         }
     };
@@ -500,9 +588,9 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     };
 
     const getCopies = (channelId: string) => {
-        const { current, next, lacking } = getGroup(channelId);
+        const group = getGroup(channelId);
         const { userIds = [] } = platform.getChannel(channelId) ?? {};
-        return current && !next ? getLocks(channelId, lacking.filter(id => userIds.includes(id))) : {};
+        return group.current && !group.next ? getLocks(channelId, group.lacking.filter(id => userIds.includes(id) && isReader(group, id))) : {};
     };
 
     /** Gives copies to those whose key the sender of the group key didn't know. Members wait for each other, so that only one does it */
@@ -511,7 +599,10 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const { current } = getGroup(channelId);
         if (!current || runtime.isSharing || !has(getCopies(channelId))) return;
         runtime.isSharing = true;
-        const sharing = platform.wait(current.allowedIds.indexOf(userId) * SHARE_DELAY_MS + SETTLE_MS).then(() => {
+        // They may not have the key of an answer that they didn't confirm, because somebody else let them in first
+        const isLast = Object.keys(getCopies(channelId)).some(id => isWaiting(channelId, id));
+        const turn = current.allowedIds.indexOf(userId) + (isLast ? current.allowedIds.length : 0);
+        const sharing = platform.wait(turn * SHARE_DELAY_MS + SETTLE_MS).then(() => {
             runtime.isSharing = false;
             return Promise.all(getGroup(channelId).lacking.map(syncDm));
         }).then(() => enqueue(channelId, () => syncNow(channelId).then(() => {
@@ -538,47 +629,49 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
 
     /** Asks to be let in. That has a public key, so whoever lets the user in can lock the group key for them right away */
     const makeJoin = (channelId: string, isWish: boolean) => {
-        const { next, current, keys, join, wantsIn, other } = getGroup(channelId);
+        const { next, current, keys, join } = getGroup(channelId);
         const keyId = next?.keyId ?? current?.keyId ?? keys.at(-1)?.keyId ?? NO_KEY_ID;
         const { text: _, ...pending } = createInit({ channelId, userId, partnerId: "0" }, undefined, random);
         setGroup(channelId, {
-            wantsIn: isWish ? [...next?.allowedIds ?? [], ...other?.allowedIds ?? []] : wantsIn,
-            joinedAt: undefined,
-            join: { pending: [...join?.pending ?? [], pending].slice(-MAX_JOINS), count: isWish ? 1 : (join?.count ?? 0) + 1, bytes: createJoin(channelId, userId, keyId, pending.init, getLocks(channelId, platform.getChannel(channelId)?.userIds ?? [])), keyId }
+            join: {
+                pending: [...join?.pending ?? [], pending].slice(-MAX_JOINS),
+                answers: join?.answers ?? [],
+                time: now(),
+                count: isWish ? 1 : (join?.count ?? 0) + 1,
+                bytes: createJoin(channelId, userId, keyId, pending.init, getLocks(channelId, platform.getChannel(channelId)?.userIds ?? [])),
+                keyId
+            }
         });
     };
 
-    /** Somebody who was removed doesn't ask by themselves, and neither does a device whose user is already in with another one */
+    /** Somebody who was removed doesn't ask by themselves, and neither does a device whose user is already in with another one, or that doesn't know which chat to ask */
     const shouldJoin = (channelId: string) => {
-        const { isSecure, current, next, join } = getGroup(channelId);
-        if (!isSecure || !next || platform.isOff(channelId) || join && join.count >= MAX_JOINS) return false;
-        const isIn = next.allowedIds?.includes(userId);
-        // No exchange with whoever made it was ever finished, and nobody else gave away a copy
-        if (isIn && current && now() - next.since > COPY_WAIT_MS && !getMemberDm(channelId, next.creatorId!).session) return join?.keyId !== next.keyId;
+        const { isUnclear, current, next, join } = getGroup(channelId);
+        if (isUnclear || !next?.allowedIds || platform.isOff(channelId) || join && join.count >= MAX_JOINS) return false;
+        if (current) return false;
+        const isIn = next.allowedIds.includes(userId);
         // They used a key that this device lost
-        if (join) return isIn === true && next.isLocked === true && join.keyId !== next.keyId;
-        if (current || isIn) return false;
-        const isDeviceAsked = (getRecord(channelId).requests[createRequest(Wanted.DeviceKey, hexToBytes(next.keyId))]?.count ?? 0) > 1;
-        return next.allowedIds !== undefined || !linkKey || isDeviceAsked;
+        return join ? isIn && next.isLocked === true && join.keyId !== next.keyId : !isIn;
     };
 
     const tidyGroup = (channelId: string, memberIds: string[]) => {
         const { group } = getRecord(channelId);
         if (!group) return;
-        const { current, gone, asked, changes, join, joinedAt } = group;
         const keep = <T>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([id]) => memberIds.includes(id)));
-        const left = (current?.allowedIds ?? []).filter(id => id !== userId && !memberIds.includes(id));
+        // If they come back, somebody has to let them in again. Only those who are in can decide that
+        const left = (group.current ? getList(group)! : []).filter(id => id !== userId && !memberIds.includes(id));
         setGroup(channelId, {
-            gone: left.reduce(addId, gone),
-            asked: keep(asked),
-            changes: keep(changes),
-            join: joinedAt !== undefined && now() - joinedAt > JOIN_MS ? undefined : join
+            out: { ...group.out, ...Object.fromEntries(left.map(id => [id, []])) },
+            asked: keep(group.asked),
+            changes: keep(group.changes),
+            join: group.join && now() - group.join.time >= MAX_JOIN_MS ? { ...group.join, pending: [], answers: [] } : group.join
         });
+        Object.keys(group.pairs).forEach(memberId => endReplaced(channelId, memberId));
         if (shouldJoin(channelId)) makeJoin(channelId, false);
     };
 
     const syncDm = (partnerId: string): Promise<unknown> => {
-        const channelId = platform.getDm(partnerId);
+        const channelId = getDm(partnerId);
         if (!channelId || !records[channelId]?.dm || getRuntime(channelId).isSynced) return Promise.resolve();
         return enqueue(channelId, () => syncNow(channelId));
     };
@@ -622,6 +715,29 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
             return after === undefined || page.length < PAGE || !sorted.length ? all : fetchAll(channelId, sorted.at(-1)!.id, all);
         });
 
+    /** Without a list nobody knows who is in, so this looks for the start of the secure chat */
+    const isNewGroup = (channelId: string) => {
+        const { group } = getRecord(channelId);
+        return isGroup(channelId) && (!group || !getList(group) && !group.linked && !group.isUnclear);
+    };
+    const fetchStart = (channelId: string, found: RawMessage[] = []): Promise<RawMessage[]> =>
+        platform.fetch(channelId, undefined, PAGE, found[0]?.id).then(page => {
+            const older = page.filter(({ id }) => !found.length || isAfter(found[0].id, id)).sort((a, b) => isAfter(a.id, b.id) ? 1 : -1);
+            const all = [...older, ...found];
+            const isEncrypted = getRecord(channelId).unknownKeyId !== undefined || all.some(({ text }) => parse(text));
+            return isEncrypted && older.length && page.length >= PAGE && all.length < MAX_START_MESSAGES ? fetchStart(channelId, all) : all;
+        });
+    const load = (channelId: string): Promise<RawMessage[]> => {
+        if (!isNewGroup(channelId)) return fetchAll(channelId, getRecord(channelId).cursor);
+        return fetchStart(channelId).then(messages => {
+            const start = findChat(messages, channelId);
+            getRuntime(channelId).start = start;
+            const isEncrypted = messages.some(({ text }) => [Type.Text, Type.GroupKey].some(type => type === parse(text)?.type));
+            if (!start && isEncrypted) setGroup(channelId, { isSecure: true, isUnclear: true });
+            return messages;
+        });
+    };
+
     /** Only call this inside of enqueue */
     const syncNow = (channelId: string): Promise<unknown> => {
         const channel = platform.getChannel(channelId);
@@ -635,7 +751,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const wasSecure = isSecure(channelId);
         const startedAt = now();
 
-        return fetchAll(channelId, getRecord(channelId).cursor).then(messages => {
+        return load(channelId).then(messages => {
             // Group keys are locked with the keys of 1:1 chats, so those have to be up to date
             const senders = channel.isGroup ? Array.from(new Set(messages.filter(({ text }) => isHidden(text)).map(({ senderId }) => senderId))) : [];
             return Promise.all(senders.map(syncDm)).then(() => channel.isGroup ? undefined : getChat(channelId, channel.userIds[0])).then(chat => {
@@ -653,6 +769,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
                     setRecord(channelId, { cursor: message.id, ...(message.senderId === userId ? {} : { active: message.id }) });
                     noteActive(channelId, message);
                 }
+                runtime.start = undefined;
                 // Those that should be there by now were deleted
                 runtime.inFlight.forEach((time, text) => { if (time !== undefined && startedAt - time >= SETTLE_MS) runtime.inFlight.delete(text); });
                 settleUnknownKey(channelId);
@@ -687,9 +804,9 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const { unknownKeyId, dm, group } = getRecord(channelId);
         if (!unknownKeyId) return;
         setRecord(channelId, { unknownKeyId: undefined });
-        if (isSecure(channelId) || getKey(channelId, unknownKeyId, now())) return;
+        if (isSecure(channelId) || getKeys(channelId, unknownKeyId, now()).length) return;
         if (!isGroup(channelId)) return setRecord(channelId, { dm: { ...dm ?? createState(), isSecure: true } });
-        setGroup(channelId, { isSecure: true, next: group?.next ?? { epoch: 0, keyId: unknownKeyId, time: now(), since: now() } });
+        setGroup(channelId, { isSecure: true, isUnclear: true, next: group?.next ?? { epoch: 0, keyId: unknownKeyId, time: now(), since: now() } });
     };
 
     const retryLater = (channelId: string) => {
@@ -744,7 +861,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const { join, pairs } = group;
         const { userIds = [] } = platform.getChannel(channelId) ?? {};
         return [
-            ...join && !join.messageId ? [toText(join.bytes)] : [],
+            ...join?.pending.length && !join.messageId ? [toText(join.bytes)] : [],
             ...Object.entries(pairs).filter(([memberId]) => userIds.includes(memberId)).flatMap(([memberId, pair]) => getOutbox(pair.dm).flatMap(bytes => toPairText(group, memberId, pair, bytes)))
         ];
     };
@@ -799,11 +916,16 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const ofPairs = Object.entries(group.pairs).filter(([memberId]) => userIds.includes(memberId)).flatMap(([memberId, pair]) =>
             getRequests(pair.dm).map(text => ({ text: createPair(userId, memberId, fromBase64(text)), active: isForPartner(text) ? { id: pair.active } : undefined })));
 
-        const { next, current, linked, keys, legacyIds } = group;
-        const wanted = next?.keyId ?? (current || legacyIds ? undefined : linked?.keyId ?? keys.at(-1)?.keyId);
-        if (!wanted || next?.allowedIds && !next.allowedIds.includes(userId)) return ofPairs;
-        const fromDevice = createRequest(Wanted.DeviceKey, hexToBytes(wanted));
-        const fromMember = createRequest(Wanted.GroupKey, hexToBytes(wanted));
+        const { next, linked, others } = group;
+        const list = getList(group);
+        if (!list) {
+            // Another device of the user may know which chat it is
+            const wanted = linkKey ? [(linked ?? next)?.keyId, ...others.map(({ keyId }) => keyId)] : [];
+            return [...ofPairs, ...wanted.flatMap(keyId => keyId ? [{ text: createRequest(Wanted.DeviceKey, hexToBytes(keyId)) }] : [])];
+        }
+        if (!next || !list.includes(userId)) return ofPairs;
+        const fromDevice = createRequest(Wanted.DeviceKey, hexToBytes(next.keyId));
+        const fromMember = createRequest(Wanted.GroupKey, hexToBytes(next.keyId));
         const isDeviceAsked = !linkKey || (requests[fromDevice]?.count ?? 0) > 0;
         return [
             ...ofPairs,
@@ -832,8 +954,8 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         if (getDue(channelId).length && !runtime.isChecking) {
             runtime.isChecking = true;
             const { group } = getRecord(channelId);
-            // Linked devices know right away what is missing
-            const delay = group?.linked ? 0 : group?.next ? GROUP_REQUEST_DELAY_MS : REQUEST_DELAY_MS;
+            // Linked devices know right away what is missing, and nobody else knows that a copy can't be opened
+            const delay = group?.linked ? 0 : group?.next?.isLocked ? SETTLE_MS : group?.next ? GROUP_REQUEST_DELAY_MS : REQUEST_DELAY_MS;
             inBackground(platform.wait(delay).then(() => enqueue(channelId, () => {
                 return syncNow(channelId).then(() => askNow(channelId));
             })).then(() => { runtime.isChecking = false; }, error => {
@@ -870,7 +992,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
             const { pairs, join } = record.group;
             setGroup(channelId, {
                 pairs: Object.fromEntries(Object.entries(pairs).map(([memberId, pair]) => [memberId, { ...pair, ...change(pair), dm: change(pair).dm! }])),
-                join: join?.messageId && ids.includes(join.messageId) && !getGroup(channelId).joinedAt ? { ...join, messageId: undefined } : join
+                join: join?.messageId && ids.includes(join.messageId) ? { ...join, messageId: undefined } : join
             });
         } else {
             setRecord(channelId, change(record));
@@ -915,15 +1037,23 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         Array.from(getRuntime(channelId).inFlight.keys()).some(text => parse(text)?.type === type);
 
     /** What the user decided that can be part of a new key now */
-    const getReadyChanges = (channelId: string): [string, Change][] =>
-        Object.entries(getGroup(channelId).changes).filter(([memberId, { keyId, isLetIn }]) => !keyId && (!isLetIn || getLock(channelId, memberId)));
+    const getReadyChanges = (channelId: string): [string, Change][] => {
+        const group = getGroup(channelId);
+        return Object.entries(group.changes).filter(([memberId, { keyId, isLetIn }]) => !keyId && (!isLetIn || getLock(channelId, memberId) && !isBack(group, memberId)));
+    };
+    /** Somebody who came back is let in with two keys. The first one is without them, so that everybody sees that this is a new decision */
+    const mustLeaveFirst = (channelId: string) => {
+        const group = getGroup(channelId);
+        return Object.entries(group.changes).some(([memberId, { keyId, isLetIn }]) => !keyId && isLetIn && isBack(group, memberId));
+    };
 
     const getNewList = (channelId: string, userIds: string[]) => {
         const allowed = getAllowed(getGroup(channelId), userId, [...userIds, userId], now());
         return allowed && getReadyChanges(channelId).reduce((ids, [memberId, { isLetIn }]) => isLetIn ? addId(ids, memberId) : ids.filter(id => id !== memberId), allowed);
     };
 
-    const makeGroupKey = (channelId: string, allowedIds: string[], replaces = getReplaced(getGroup(channelId))): Promise<unknown> => {
+    /** isStart: without the key from before. If the user gives up another chat for this one, it has to count here whatever others do */
+    const makeGroupKey = (channelId: string, allowedIds: string[], isStart = false): Promise<unknown> => {
         const { userIds } = platform.getChannel(channelId)!;
         if (userIds.length >= MAX_MEMBERS) return Promise.reject(new Error("Too many members"));
         const runtime = getRuntime(channelId);
@@ -931,6 +1061,8 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         runtime.unseenKeys++;
 
         const locks = getLocks(channelId, allowedIds);
+        const { isUnclear, next } = getGroup(channelId);
+        const replaces = isStart ? undefined : getReplaced(getGroup(channelId));
         const { session, text } = createGroupKey({ channelId, userId, memberIds: userIds, allowedIds, dmKeys: locks, replaces }, random);
         const ofPairs: string[] = [];
         for (const memberId of Object.keys(locks)) {
@@ -939,11 +1071,19 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
             if (dmId) inBackground(enqueue(dmId, () => rotateIfDue(dmId) ?? save(dmId)));
             else ofPairs.push(memberId);
         }
-        setGroup(channelId, { made: [...getGroup(channelId).made, session].slice(-MAX_REQUESTS) });
-        return save(channelId).then(() => post(channelId, text)).then(() => {
+        setGroup(channelId, { made: [...getGroup(channelId).made, session].slice(-MAX_REQUESTS), restart: isStart && (isUnclear || next) ? session.keyId : undefined });
+        // Linked devices can't open the copies for others, so they get it like this
+        const forDevices = linkKey && createDevicesMessage(linkKey, userId, channelId, getGroupEntries({ keys: [{ ...session, until: 0 }], current: session }), random);
+        return save(channelId).then(() => post(channelId, text)).then(() => forDevices && post(channelId, forDevices)).then(() => {
             const due = ofPairs.filter(memberId => shouldRotate(getState(channelId, memberId), now()));
             if (due.length) inBackground(enqueue(channelId, () => inOrder(due, memberId => rotateIfDue(channelId, memberId))));
         });
+    };
+
+    /** Nobody who is in could give this device a copy of the newest key, or open one that it makes. Only asking to be let in again helps */
+    const isStuck = (channelId: string) => {
+        const group = getGroup(channelId);
+        return group.next !== undefined && !has(getLocks(channelId, (getList(group) ?? []).filter(id => canFollow(group, id))));
     };
 
     const settle = (channelId: string) => platform.wait(SETTLE_MS).then(() => syncNow(channelId));
@@ -952,13 +1092,14 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const { userIds } = platform.getChannel(channelId)!;
         return Promise.all(userIds.map(syncDm)).then((): SendKey | Promise<SendKey> => {
             const group = getGroup(channelId);
-            const { current, next, isStale, since, messages, gone } = group;
+            const { current, next, isStale, since, messages } = group;
             const allowed = getNewList(channelId, userIds);
             if (!allowed) return (next ? next.allowedIds?.includes(userId) ?? current !== undefined : group.linked !== undefined) ? "no-copy" : "not-let-in";
             if (allowed.length === 1) return "no-members";
+            if (isStuck(channelId)) return "no-copy";
             const isDue = now() - since >= ROTATE_AFTER_MS || messages >= ROTATE_AFTER_MESSAGES;
             const isSame = current?.allowedIds.every(id => allowed.includes(id)) && current.memberIds.length === userIds.length + 1 && userIds.every(id => current.memberIds.includes(id));
-            if (current && !next && !isStale && !isDue && isSame && !gone.length && !getReadyChanges(channelId).length) return current;
+            if (current && !next && !isStale && !isDue && isSame && !getReadyChanges(channelId).length) return current;
             if (!attempts) throw new Error("The new group key isn't in the chat");
             return (isInFlight(channelId, Type.GroupKey) ? Promise.resolve() : makeGroupKey(channelId, allowed))
                 .then(() => settle(channelId))
@@ -966,16 +1107,18 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         });
     };
 
-    /** The first key of a group, or a new start for somebody who can't read the newest one. Those the user has a key with are in */
+    /** The first key of a group, or a new start for somebody who was never let in, which the others can join if they want. Those the user has a key with are in */
     const startGroup = (channelId: string, wasSecure: boolean): Promise<unknown> => {
         const { userIds } = platform.getChannel(channelId)!;
         return Promise.all(userIds.map(syncDm)).then((): Promise<unknown> => {
-            const { current, next, legacyIds } = getGroup(channelId);
-            if (next ? false : current || legacyIds) return prepareGroup(channelId);
+            const group = getGroup(channelId);
+            if (!group.next && getList(group)) return prepareGroup(channelId);
             // Somebody else was faster, so now this is about joining them
             if (!wasSecure && isSecure(channelId)) return Promise.resolve();
+            // The others think that the user can read this chat
+            if (getList(group)?.includes(userId)) throw new Error("The user is in this chat already, and can ask to be let in with this device");
             getRuntime(channelId).unseenKeys = 0;
-            return makeGroupKey(channelId, [userId, ...Object.keys(getLocks(channelId, userIds))], next?.head && next).then(() => settle(channelId)).then(() => {
+            return makeGroupKey(channelId, [userId, ...Object.keys(getLocks(channelId, userIds))], true).then(() => settle(channelId)).then(() => {
                 if (!getRecord(channelId).group?.isSecure) throw new Error("The group key isn't in the chat");
             });
         });
@@ -984,14 +1127,15 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     /** Members that somebody else let in, and that the user has no key with yet */
     const getStrangers = (channelId: string): string[] => {
         const { userIds = [] } = platform.getChannel(channelId) ?? {};
-        const { current, next, pairs, proofKeys } = getGroup(channelId);
+        const group = getGroup(channelId);
+        const { current, next, pairs, proofKeys } = group;
         if (!current || next) return [];
         const isBusy = (memberId: string) => {
             const { dm, proofs, waiting, startedAt = 0 } = pairs[memberId] ?? {};
             const init = dm?.pending && isFresh(dm.pending.base) ? proofs[toHex(hashInit(dm.pending.init))] : undefined;
             return waiting || dm?.offer || dm?.ready || init && proofKeys.includes(init) && now() - startedAt < RESTART_MS;
         };
-        const strangers = current.allowedIds.filter(id => userIds.includes(id) && !getLock(channelId, id) && !getSecureDm(channelId, id));
+        const strangers = current.allowedIds.filter(id => userIds.includes(id) && isReader(group, id) && !getMemberKey(channelId, id) && !getSecureDm(channelId, id));
         const free = strangers.filter(id => !isBusy(id));
         return free.slice(0, Math.max(MAX_INTRODUCTIONS - strangers.length + free.length, 0));
     };
@@ -1027,8 +1171,8 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const channel = platform.getChannel(channelId);
         if (!channel?.isGroup || !has(records[channelId]?.group?.changes ?? {}) || isInFlight(channelId, Type.GroupKey)) return;
         const allowed = getNewList(channelId, channel.userIds);
-        const isOpen = getReadyChanges(channelId).length > 0;
-        if (isOpen && (!allowed || getRuntime(channelId).unseenKeys >= MAX_UNSEEN_POSTS)) return;
+        const isOpen = getReadyChanges(channelId).length > 0 || mustLeaveFirst(channelId);
+        if (isOpen && (!allowed || isStuck(channelId) || getRuntime(channelId).unseenKeys >= MAX_UNSEEN_POSTS)) return;
         return Promise.resolve(isOpen ? makeGroupKey(channelId, allowed!) : shareHistory(channelId)).catch(error => {
             platform.onError(error);
             retryLater(channelId);
@@ -1047,6 +1191,13 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         })));
     };
 
+    /** Whether letting them in makes a new key with the one in their wish. Also if an exchange with them was started, because without a group key they can't answer that */
+    const needsNewKey = (channelId: string, memberId: string) => {
+        const asked = getGroup(channelId).asked[memberId];
+        if (!asked?.hasKey) return asked !== undefined;
+        return !getLock(channelId, memberId) && !getSecureDm(channelId, memberId) && !getState(channelId, memberId).offer;
+    };
+
     /**
      * Nobody has to be online for this: the wish to join has a public key, and the answer to it is enough to lock the group key.
      * wish is the one that the user saw, because another one could come from somebody else
@@ -1054,14 +1205,13 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     const letIn = (channelId: string, memberId: string, withHistory: boolean, wish = getGroup(channelId).asked[memberId]?.hash) => decideMember(channelId, memberId, () => {
         const { asked: { [memberId]: asked } } = getGroup(channelId);
         if (asked?.hash !== wish) throw new Error("They asked again in the meantime");
-        if (asked && !asked.hasKey) {
+        if (needsNewKey(channelId, memberId)) {
             const chat = getPairChat(channelId, memberId);
             let { state } = handle(getState(channelId, memberId), chat, { id: asked.messageId, senderId: memberId, text: toText(asked.init) }, now(), random);
             if (state.offer?.kind === "new" && state.offer.hash === asked.hash) state = accept(state, chat, state.offer, now(), random);
-            setPair(channelId, memberId, { dm: state, replacesDm: getSecureDm(channelId, memberId)?.dm.session!.keyId });
-        } else if (!getLock(channelId, memberId)) {
-            throw new Error("There is no key with this member");
+            setPair(channelId, memberId, { dm: state, replacesDm: getDmKeyId(memberId) });
         }
+        if (!getLock(channelId, memberId)) throw new Error("There is no key with this member");
         return { isLetIn: true, withHistory };
     });
 
@@ -1074,47 +1224,73 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         return pair && { channelId, partnerId: memberId, dm: pair.dm };
     };
 
+    /** Codes are only about the key that group keys are locked with. It can be a newer one than that of the session, until they confirm it */
+    const canCompare = (channelId: string, memberId: string) => {
+        const keyId = getExchange(channelId, memberId)?.dm.session?.keyId;
+        return keyId !== undefined && getLock(channelId, memberId)?.keyId === keyId;
+    };
+
     const getMemberState = (channelId: string, memberId: string): MemberState => {
-        const { current, next, changes, asked, withPlugin, legacyIds = [] } = getGroup(channelId);
+        const group = getGroup(channelId);
+        const { changes, asked, withPlugin, isStale } = group;
         const change = changes[memberId];
-        const isIn = (next?.allowedIds ?? current?.allowedIds ?? legacyIds).includes(memberId);
-        const dmId = platform.getDm(memberId);
+        const isIn = isReader(group, memberId);
+        const dmId = getDm(memberId);
         if (change && !change.keyId) return change.isLetIn ? "joining" : "leaving";
         if (asked[memberId] && !asked[memberId].isIgnored) return !asked[memberId].hasKey && (isIn || getMemberDm(channelId, memberId).session) ? "asks-again" : "asks";
-        if (isIn) return getLock(channelId, memberId) && getExchange(channelId, memberId)?.dm.isVerified ? "verified" : "in";
+        // If it's stale, somebody else may still have the group key
+        if (isIn) return !isStale && canCompare(channelId, memberId) && getExchange(channelId, memberId)!.dm.isVerified ? "verified" : "in";
         if (asked[memberId]) return "ignored";
         return withPlugin.includes(memberId) || getLock(channelId, memberId) || dmId && records[dmId]?.hasPlugin ? "plugin" : "none";
     };
 
     /** They didn't confirm the answer to their wish to join yet */
     const isWaiting = (channelId: string, memberId: string) => {
-        const { session, replies = {} } = getExchange(channelId, memberId)?.dm ?? {};
-        return !session && Object.values(replies).some(({ isMine, isPosted, isDeclined, isReplaced }) => isMine && isPosted && !isDeclined && !isReplaced);
+        const keyId = getLock(channelId, memberId)?.keyId;
+        return Object.values(getExchange(channelId, memberId)?.dm.replies ?? {}).some(({ isMine, isPosted, session }) => isMine && isPosted && session.keyId === keyId);
     };
 
     const getGroupState = (channelId: string): GroupView["state"] => {
-        const { isSecure, current, next, linked, legacyIds } = getGroup(channelId);
+        const group = getGroup(channelId);
+        const { isSecure, isUnclear, current, next, linked } = group;
+        // They may still be finishing an exchange
+        const canWait = current !== undefined && next !== undefined && now() - next.since < COPY_WAIT_MS;
+        const list = getList(group);
         if (!isSecure) return "none";
-        if (!next) return current || legacyIds ? "in" : linked ? "no-copy" : "lost";
-        if (!next.allowedIds) return current ? "no-copy" : "out";
-        if (!next.allowedIds.includes(userId)) return current ? "removed" : "out";
-        return current || has(getLocks(channelId, next.allowedIds)) ? "no-copy" : "lost";
+        if (!list) return linked ? "no-copy" : isUnclear ? "out" : "lost";
+        if (!next) return "in";
+        if (!list.includes(userId)) return current ? "removed" : "out";
+        return canWait || !isStuck(channelId) ? "no-copy" : "lost";
+    };
+
+    /** Whoever has the key for this device may never be online again, so the user doesn't have to wait for it */
+    const canAsk = (channelId: string) => {
+        const { next } = getGroup(channelId);
+        const state = getGroupState(channelId);
+        return ["out", "removed", "lost"].includes(state) || state === "no-copy" && next?.allowedIds !== undefined && now() - next.since >= ASK_AGAIN_MS;
     };
 
     const getGroupView = (channelId: string): GroupView => {
-        const { join, joinedAt, asked, current, next, other } = getGroup(channelId);
+        const group = getGroup(channelId);
+        const { join, asked, current, next, others } = group;
         const { userIds = [] } = platform.getChannel(channelId) ?? {};
+        const list = getList(group);
+        const inGroup = (id: string) => id === userId || userIds.includes(id);
         return {
             state: getGroupState(channelId),
-            hasAsked: join !== undefined && joinedAt === undefined,
-            otherId: other && userIds.includes(other.id) ? other.id : undefined,
+            canAsk: canAsk(channelId),
+            hasAsked: has(join?.pending ?? []),
+            hasChat: list !== undefined,
+            others: others.filter(({ makerId }) => inGroup(makerId) && !list?.includes(makerId)).map(({ keyId, makerId, allowedIds }) => ({ id: keyId, makerId, memberIds: allowedIds.filter(inGroup) })),
             members: userIds.map(id => ({
                 id,
                 state: getMemberState(channelId, id),
                 exchange: getExchange(channelId, id),
-                canLetIn: current !== undefined && !next && (asked[id]?.hasKey === false || getLock(channelId, id) !== undefined),
+                canLetIn: current !== undefined && !next && (needsNewKey(channelId, id) || getLock(channelId, id) !== undefined),
                 wish: asked[id]?.hash,
-                isWaiting: isWaiting(channelId, id)
+                isWaiting: isWaiting(channelId, id),
+                isUnsafe: getMemberKey(channelId, id)?.isUnsafe ?? false,
+                canCompare: canCompare(channelId, id)
             }))
         };
     };
@@ -1180,11 +1356,27 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
 
     // Reading messages
 
-    const getKey = (channelId: string, keyId: string, time: number) => {
+    interface FoundKey {
+        key: MessageKey;
+        isOutdated: boolean;
+        sharedBy?: string;
+    }
+
+    /** What members shared can be wrong, so there can be several keys with one id. First the one that a message was decrypted with */
+    const getKeys = (channelId: string, keyId: string, time: number): FoundKey[] => {
         const { dm, group } = getRecord(channelId);
-        if (dm) return findKey(dm, keyId, time);
-        const key = group?.keys.find(it => it.keyId === keyId);
-        return key && { key, sharedBy: key.sharedBy, isOutdated: key.until > 0 && time > key.until + WRONG_TIME_MS };
+        if (dm) return [findKey(dm, keyId, time)].flatMap(found => found ? [found] : []);
+        return (group?.keys ?? []).filter(it => it.keyId === keyId).sort((a, b) => Number(proven.has(b.secret)) - Number(proven.has(a.secret)))
+            .map(key => ({ key, sharedBy: key.sharedBy, isOutdated: key.until > 0 && time > key.until + WRONG_TIME_MS }));
+    };
+
+    const canOpen = (...args: Parameters<typeof decryptText>) => {
+        try {
+            decryptText(...args);
+            return true;
+        } catch {
+            return false;
+        }
     };
 
     /** time is when it was sent or last edited. Returns undefined if the text isn't a message of this version */
@@ -1195,9 +1387,11 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         if (message.type !== Type.Text) return { kind: "newer" };
         try {
             const { keyId, epoch, sealed } = readText(message.bytes);
-            const found: { key: MessageKey; isOutdated: boolean; sharedBy?: string; } | undefined = getKey(channelId, keyId, time);
-            if (!found) return { kind: "missing" };
+            const keys = getKeys(channelId, keyId, time);
+            if (!keys.length) return { kind: "missing" };
+            const found = keys.find((it, i) => i === keys.length - 1 || canOpen(message.bytes, it.key, { channelId, senderId }, id))!;
             const result = decryptText(message.bytes, found.key, { channelId, senderId }, id);
+            if (found.sharedBy) proven.add(found.key.secret);
 
             const nonce = toHex(sealed.slice(0, 12));
             const first = nonces.get(nonce);
@@ -1215,7 +1409,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     const openFile = (channelId: string, senderId: string, head: Uint8Array, time: number) => {
         const header = readFileHeader(head);
         if (!header) return;
-        const found: { key: MessageKey; isOutdated: boolean; sharedBy?: string; } | undefined = getKey(channelId, header.keyId, time);
+        const found: FoundKey | undefined = getKeys(channelId, header.keyId, time)[0];
         return found ? { ...startFile(found.key, { channelId, senderId }), epoch: header.epoch, isOutdated: found.isOutdated, sharedBy: found.sharedBy } : "missing";
     };
 
@@ -1240,8 +1434,8 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         userId,
         time: now(),
         passwords: [],
-        chats: Object.entries(records).flatMap(([channelId, { dm, group }]) => {
-            if (dm?.isSecure) return [{ channelId, partnerId: platform.getChannel(channelId)?.userIds[0] ?? "0", entries: getEntries(dm) }].filter(({ partnerId }) => partnerId !== "0");
+        chats: Object.entries(records).flatMap(([channelId, { dm, group, partnerId }]) => {
+            if (dm?.isSecure) return [{ channelId, partnerId: platform.getChannel(channelId)?.userIds[0] ?? partnerId ?? "0", entries: getEntries(dm) }].filter(({ partnerId }) => partnerId !== "0");
             if (!group?.isSecure) return [];
             const pairs = Object.entries(group.pairs).filter(([, pair]) => pair.dm.isSecure).map(([partnerId, pair]) => ({ channelId, partnerId, entries: getEntries(pair.dm) }));
             return [{ channelId, partnerId: "0", entries: getGroupEntries(group) }, ...pairs];
@@ -1251,7 +1445,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     const toEntry = ({ epoch, keyId, secret, until, sharedBy }: GroupKey): Entry =>
         ({ kind: EntryKind.ReadOnly, isVerified: false, isShared: sharedBy !== undefined, epoch, keyId, previous: NO_KEY_ID, until: until || now(), secret });
 
-    const getGroupEntries = ({ keys, current, next }: GroupChat): Entry[] => [
+    const getGroupEntries = ({ keys, current, next }: Pick<GroupChat, "keys" | "current" | "next">): Entry[] => [
         ...keys.map(toEntry),
         ...current && !next ? [{ kind: EntryKind.Group, isVerified: false, epoch: current.epoch, keyId: current.keyId, previous: NO_KEY_ID, until: 0, secret: current.key }] : []
     ];
@@ -1285,6 +1479,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
                 const before = getState(channelId, memberId);
                 const { state, events } = (isBackup ? restoreBackup : handleDeviceKeys)(before, entries, transfer.time, now());
                 setState(channelId, state, memberId);
+                if (!memberId) setRecord(channelId, { partnerId });
                 (memberId ? onPairEvents : onEvents)(channelId, partnerId, before.session !== undefined, events);
             }
             return save(channelId);
@@ -1370,7 +1565,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
                     return [];
                 }
             });
-            const unknownKeyId = keyIds.find(keyId => !getKey(channelId, keyId, now()));
+            const unknownKeyId = keyIds.find(keyId => !getKeys(channelId, keyId, now()).length);
             if (!unknownKeyId) return;
             const { lastMessageId = messages[0].id } = channel;
             if (!records[channelId] && linkKey) setRecord(channelId, { cursor: toSnowflake(getTime(lastMessageId) - CATCH_UP_MS) });
@@ -1418,7 +1613,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
             const changed = Object.keys(records).filter(channelId => {
                 const { lastMessageId } = platform.getChannel(channelId) ?? {};
                 const { unsafe, group } = records[channelId];
-                const isOpen = group !== undefined && (group.next !== undefined || Object.values(group.pairs).some(pair => pair.unsafe) || Object.values(group.changes).some(change => !change.keyId));
+                const isOpen = group !== undefined && (group.join?.pending.length || group.next !== undefined || Object.values(group.pairs).some(pair => pair.unsafe) || Object.values(group.changes).some(change => !change.keyId));
                 if (unsafe || isOpen || getTexts(channelId).length) return true;
                 return lastMessageId !== undefined && isAfter(lastMessageId, records[channelId].cursor);
             });
@@ -1451,10 +1646,20 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         }),
         /** They keep what they could read before */
         removeMember: (channelId: string, memberId: string) => decideMember(channelId, memberId, () => ({ isLetIn: false })),
-        /** Only needed if this device was removed or lost its keys. Otherwise this happens by itself */
-        askToJoin: (channelId: string) => enqueue(channelId, () => syncNow(channelId).then(() => {
-            makeJoin(channelId, true);
-            return save(channelId).then(() => flush(channelId));
+        /**
+         * Only needed if this device was removed or lost its keys, or if there are several chats. Otherwise this happens by itself.
+         * otherId is for another chat than the one that is followed now, see GroupView.others. The user has to choose that one and nothing else
+         */
+        askToJoin: (channelId: string, otherId?: string) => enqueue(channelId, () => syncNow(channelId).then(() => {
+            const group = getGroup(channelId);
+            const other = group.others.find(({ keyId }) => keyId === otherId);
+            if (otherId && !other) throw new Error("That secure chat changed in the meantime");
+            if (!other && !canAsk(channelId)) return;
+            setGroup(channelId, other ? chooseChat(group, other, now()) : stopReading(group, now()));
+            const { userIds = [] } = platform.getChannel(channelId) ?? {};
+            if (other?.message) handleGroupKeyMessage(channelId, other.message, [...userIds, userId], true);
+            if (!getGroup(channelId).current) makeJoin(channelId, true);
+            return save(channelId).then(() => flush(channelId)).then(() => ask(channelId));
         })),
 
         /** Makes sure that there is a key for the user's devices */

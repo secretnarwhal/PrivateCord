@@ -18,7 +18,7 @@ import { ReactNode } from "react";
 
 import { DisabledWarning, useAction, VerifySection } from "./chatParts";
 import { GroupView, Member } from "./protocol/engine";
-import { ASKS_AGAIN, describeGroup, describeMember, HISTORY, needsAnswer, NO_ANSWER, REMOVE, sortMembers, Tone, WARNINGS } from "./protocol/texts";
+import { ASKS_AGAIN, describeGroup, describeMember, describeOther, HISTORY, needsAnswer, NO_ANSWER, REMOVE, sortMembers, Tone, WARNINGS } from "./protocol/texts";
 import { getEngine } from "./secureChats";
 import { ShieldIcon } from "./ShieldIcon";
 import { disabledChats, getDisplayName } from "./store";
@@ -168,7 +168,7 @@ function RemovePage({ channelId, member: { id }, open }: PersonProps) {
 
 function PersonPage({ channelId, view, member, open }: PersonProps) {
     const { isBusy, run } = useAction();
-    const { id, state, exchange, canLetIn } = member;
+    const { id, state, exchange, canLetIn, canCompare } = member;
     const name = getDisplayName(id);
     const engine = getEngine()!;
     const offer = exchange?.dm.offer;
@@ -193,8 +193,8 @@ function PersonPage({ channelId, view, member, open }: PersonProps) {
                 </div>
             )}
             {isAsking && <Paragraph className={cl("hint")}>If you ignore this, others can still let {name} in.</Paragraph>}
-            {!offer && isIn && exchange?.dm.session && <VerifySection channelId={exchange.channelId} memberId={exchange.partnerId} state={exchange.dm} name={name} isGroup />}
-            {!offer && isIn && !exchange?.dm.session && <Paragraph>You can compare a code with {name} once both of you were online.</Paragraph>}
+            {!offer && isIn && exchange && canCompare && <VerifySection channelId={exchange.channelId} memberId={exchange.partnerId} state={exchange.dm} name={name} isGroup />}
+            {!offer && isIn && !canCompare && <Paragraph>You can compare a code with {name} once both of you were online.</Paragraph>}
             {isIn && (
                 <Button className={cl("remove")} variant="dangerSecondary" size="small" onClick={() => open({ kind: "remove", memberId: id })}>Remove from this chat…</Button>
             )}
@@ -211,6 +211,22 @@ function Section({ title, children }: { title: string; children: ReactNode; }) {
             <ul className={cl("rows")}>{children}</ul>
         </section>
     );
+}
+
+/** The button is about the chat that is shown here, so it does nothing if that one changed in the meantime */
+function OtherChats({ channelId, view }: { channelId: string; view: GroupView; }) {
+    const { isBusy, run } = useAction();
+    return view.others.map(other => {
+        const { title, text, warning } = describeOther(other, view, getDisplayName, UserStore.getCurrentUser().id);
+        return (
+            <div key={other.id} className={cl("other")} role="group" aria-label={title}>
+                <Heading tag="h5">{title}</Heading>
+                <Paragraph>{text}</Paragraph>
+                {warning && <Paragraph className={cl("hint")}>{warning}</Paragraph>}
+                <Button size="small" variant={view.hasChat ? "secondary" : "primary"} disabled={isBusy} onClick={run(() => getEngine()!.askToJoin(channelId, other.id))}>Ask to join this one</Button>
+            </div>
+        );
+    });
 }
 
 /** Somebody else can answer at the same time, and then a page makes no sense anymore */
@@ -235,7 +251,7 @@ export function GroupMenu({ channelId, children }: { channelId: string; children
         return <PageOfMember key={`${page.kind} ${page.memberId}`} channelId={channelId} view={view} member={member} open={open} />;
     }
 
-    const { title, text, tone, action } = describeGroup(view, getDisplayName);
+    const { title, text, tone, action } = describeGroup(view);
     const Icon = view.state === "none" ? OpenLockIcon : TONES[tone];
     const waiting = view.members.filter(it => needsAnswer(it, view.state));
     const others = sortMembers(view.members.filter(it => !waiting.includes(it)));
@@ -253,6 +269,7 @@ export function GroupMenu({ channelId, children }: { channelId: string; children
             </div>
             {action === "start" && <Button className={Margins.top16} disabled={isBusy} onClick={run(() => engine.start(channelId))}>Encrypt this group</Button>}
             {action === "ask" && <Button className={Margins.top16} disabled={isBusy} onClick={run(() => engine.askToJoin(channelId))}>Ask to be let in</Button>}
+            {!view.hasChat && <OtherChats channelId={channelId} view={view} />}
             {view.state !== "none" && <DisabledWarning channelId={channelId} />}
             {waiting.length > 0 && <Section title="Waiting for your answer">{waiting.map(renderRow)}</Section>}
             <Section title="Members">
@@ -261,12 +278,18 @@ export function GroupMenu({ channelId, children }: { channelId: string; children
                 </Row>
                 {others.map(renderRow)}
             </Section>
+            {view.hasChat && view.others.length > 0 && (
+                <section className={Margins.top16}>
+                    <Heading tag="h4" className={cl("section-title")}>Other secure chats in this group</Heading>
+                    <OtherChats channelId={channelId} view={view} />
+                </section>
+            )}
             {view.state !== "none" && view.state !== "in" && !isOff && (
                 <section className={Margins.top16}>
                     <Heading tag="h4" className={cl("section-title")}>{NO_ANSWER.title}</Heading>
                     <Paragraph className={Margins.bottom8}>{NO_ANSWER.text}</Paragraph>
                     <div className={cl("choices")}>
-                        {(view.state === "out" || view.state === "lost") && <Button variant="secondary" size="small" disabled={isBusy} onClick={run(() => engine.start(channelId))}>Start a new secure chat</Button>}
+                        {view.state === "out" && <Button variant="secondary" size="small" disabled={isBusy} onClick={run(() => engine.start(channelId))}>Start a new secure chat</Button>}
                         <Button variant="dangerSecondary" size="small" onClick={() => disabledChats.set(channelId, true)}>Turn encryption off here</Button>
                     </div>
                 </section>

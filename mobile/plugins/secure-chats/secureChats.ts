@@ -106,7 +106,7 @@ const createPlatform = (userId: string, saves = { last: Promise.resolve() as Pro
         body: { content: text, flags: SUPPRESS_NOTIFICATIONS, tts: false },
         retries: 2
     })),
-    fetch: (channelId, after, limit) => getMessages(channelId, after ? { after, limit } : { limit }),
+    fetch: (channelId, after, limit, before) => getMessages(channelId, { limit, ...after ? { after } : {}, ...before ? { before } : {} }),
     exists: (channelId, messageId) => getMessages(channelId, { around: messageId, limit: 1 }).then(messages => messages.some(({ id }) => id === messageId)),
     getChannel(channelId) {
         const channel = getPrivateChannel(channelId);

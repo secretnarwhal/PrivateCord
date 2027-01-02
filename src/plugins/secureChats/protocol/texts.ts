@@ -14,7 +14,9 @@ export const WARNINGS: Record<Offer["kind"], (name: string, isNew: boolean) => {
         : { text: `${name}'s key changed. They may have a new device or installed Discord again. It could also be somebody who has their account, so ask them in another way, for example in a call.`, accept: "Use the new key" },
     old: name => ({ text: `${name} uses an old key, maybe from a backup. Ask them in another way whether that's right, because somebody could have stolen it.`, accept: "Make a new key" }),
     device: () => ({ text: "Another device of yours uses a different key in this chat. Use it only if you accepted it there.", accept: "Use that key here too" }),
+    answer: name => ({ text: `${name} let you in, but with another key than before. They may have a new device or installed Discord again. It could also be somebody who has their account, so ask them in another way, for example in a call.`, accept: "Use the new key" }),
     confirmed: name => ({ text: `${name} uses the key that you didn't want to keep.`, accept: "Use it after all" }),
+    previous: name => ({ text: `${name} still uses the key from before you let them in again. Maybe somebody else asked in their name, so ask them in another way, for example in a call.`, accept: "Use the key from before" }),
     unlinked: () => ({ text: "A device of yours that isn't linked started a secure chat here. If that wasn't you, change your Discord password.", accept: "Make a new key" })
 };
 
@@ -61,9 +63,10 @@ const MEMBERS: Record<Member["state"], Status> = {
 };
 
 /** The line under the name of a member */
-export function describeMember({ state, exchange, isWaiting }: Member, groupState: GroupView["state"]): Status {
+export function describeMember({ state, exchange, isWaiting, isUnsafe }: Member, groupState: GroupView["state"]): Status {
     if (exchange?.dm.offer) return { text: "Something changed, so check who this is", tone: "warning" };
     if (groupState === "none") return exchange?.dm.session ? { text: "Can read it right away", tone: "good" } : state === "plugin" ? { text: "Can ask to join", tone: "muted" } : MEMBERS.none;
+    if (state === "in" && isUnsafe) return { text: "Gets a new key first, because you unlinked a device", tone: "waiting" };
     if (state === "in" && isWaiting) return { text: "Let in, waiting for them to come online", tone: "waiting" };
     return MEMBERS[state];
 }
@@ -78,8 +81,8 @@ interface GroupStatus extends Status {
     action?: "start" | "ask";
 }
 
-/** The line at the top of the menu of a group. getName returns the name of a member */
-export function describeGroup({ state, hasAsked, otherId, members }: GroupView, getName: (id: string) => string): GroupStatus {
+/** The line at the top of the menu of a group */
+export function describeGroup({ state, canAsk, hasAsked, hasChat, others, members }: GroupView): GroupStatus {
     const readers = members.filter(member => member.state === "in" || member.state === "verified").length + 1;
     const ask = { action: hasAsked ? undefined : "ask", tone: hasAsked ? "waiting" : "muted" } as const;
     switch (state) {
@@ -89,18 +92,17 @@ export function describeGroup({ state, hasAsked, otherId, members }: GroupView, 
             tone: "muted",
             action: "start"
         };
-        case "in": return otherId && !members.some(({ id, state }) => id === otherId && (state === "in" || state === "verified")) ? {
-            title: "There are two secure chats in this group",
-            text: hasAsked
-                ? `You asked to join the one that ${getName(otherId)} started. Somebody in it has to let you in.`
-                : `${getName(otherId)} started another one, so you can't read each other. You can ask to join theirs.`,
-            ...ask
-        } : {
+        case "in": return {
             title: "Encrypted",
             text: readers === 1 ? `Only you can read new messages so far. ${members.some(member => needsAnswer(member, state)) ? "You decide who can join." : "Others can ask to join once they have SecureChats."}` : `${readers} of ${members.length + 1} people can read new messages.`,
             tone: "good"
         };
-        case "no-copy": return { title: "You're in", text: "New messages can be read once somebody else in this chat is online. This happens by itself.", tone: "waiting" };
+        case "no-copy": return {
+            title: "You're in",
+            text: `New messages can be read once somebody else in this chat is online. This happens by itself.${canAsk && !hasAsked ? " If it takes too long, you can also ask to be let in again." : ""}`,
+            tone: "waiting",
+            action: canAsk && !hasAsked ? "ask" : undefined
+        };
         case "removed": return {
             title: hasAsked ? "You asked to join again" : "You were removed from this chat",
             text: hasAsked ? "Somebody in this chat has to let you in." : "You can still read older messages. To read new ones, somebody has to let you in again.",
@@ -111,12 +113,29 @@ export function describeGroup({ state, hasAsked, otherId, members }: GroupView, 
             text: hasAsked ? "Somebody in this chat has to let you in." : "If another device of yours can, link the two in \"Devices and backups\". Otherwise ask to be let in again.",
             ...ask
         };
-        case "out": return {
+        case "out": return !hasChat && others.length ? {
+            title: "Which secure chat do you want to join?",
+            text: others.length > 1
+                ? "There are several in this group. If you aren't sure which one is right, ask your friends in another way first."
+                : "This device can't check how it started. If you don't know who started it, ask your friends in another way first.",
+            tone: "question"
+        } : {
             title: hasAsked ? "You asked to join" : "You can't read this chat yet",
             text: hasAsked ? "Somebody in this chat has to let you in. You don't have to wait here, and it continues by itself." : "Somebody in this chat has to let you in.",
             ...ask
         };
     }
+}
+
+/** Another secure chat in the group. Only the user can decide to join that one. getName returns the name of a member */
+export function describeOther({ makerId, memberIds }: GroupView["others"][number], { state }: GroupView, getName: (id: string) => string, selfId: string) {
+    const names = memberIds.map(id => id === selfId ? "you" : getName(id));
+    const people = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+    return {
+        title: makerId === selfId ? "Started by you, with another device" : `Started by ${getName(makerId)}`,
+        text: makerId === selfId ? `Who can read it: ${people}.` : `According to ${getName(makerId)}, this is who can read it: ${people}.`,
+        warning: state === "in" ? "If you ask to join this one, you leave the one that you're in now." : undefined
+    };
 }
 
 /** For the badge on the button. Returns undefined if there is nothing to answer */

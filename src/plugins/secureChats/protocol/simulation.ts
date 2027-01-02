@@ -18,6 +18,7 @@ import { parse, Type } from "./messages";
 
 export const [ALICE, BOB, CAROL, DAVE, ERIN] = ["100000000000000001", "100000000000000002", "100000000000000003", "100000000000000004", "100000000000000005"];
 export const GROUP = "500";
+export const names: Record<string, string> = { [ALICE]: "alice", [BOB]: "bob", [CAROL]: "carol", [DAVE]: "dave", [ERIN]: "erin" };
 
 const drain = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)); };
 
@@ -37,7 +38,7 @@ export function createDiscord() {
     const send = (channelId: string, senderId: string, text: string) => {
         const message = { id: String(BigInt(toSnowflake(now)) + BigInt(count++)), senderId, text };
         channels[channelId].log.push(message);
-        devices.filter(({ isOnline, userId }) => isOnline && channels[channelId].userIds.includes(userId)).forEach(({ engine }) => engine.onMessage(channelId, message));
+        devices.filter(({ isOnline, userId, hides }) => isOnline && channels[channelId].userIds.includes(userId) && !hides(message)).forEach(({ engine }) => engine.onMessage(channelId, message));
         return message;
     };
 
@@ -58,7 +59,7 @@ export function createDiscord() {
 
     const addDevice = (userId: string, options: Partial<Platform> = {}, name = `engine ${devices.length}`, disk: Record<string, unknown> = {}) => {
         const random = createRandom(name);
-        const device = { userId, isOnline: true, events: [] as string[], errors: [] as unknown[], disk } as Device;
+        const device = { userId, isOnline: true, hides: () => false, events: [] as string[], errors: [] as unknown[], disk } as unknown as Device;
         const platform: Platform = {
             random,
             now: () => now,
@@ -68,8 +69,8 @@ export function createDiscord() {
                 if (!device.isOnline) throw new Error("Offline");
                 send(channelId, userId, text);
             },
-            fetch: async (channelId, after, limit) => {
-                const log = channels[channelId].log.filter(({ id }) => !after || BigInt(id) > BigInt(after));
+            fetch: async (channelId, after, limit, before) => {
+                const log = channels[channelId].log.filter(message => !device.hides(message) && (!after || BigInt(message.id) > BigInt(after)) && (!before || BigInt(message.id) < BigInt(before)));
                 return (after ? log.slice(0, limit) : log.slice(-limit)).reverse();
             },
             exists: async (channelId, id) => channels[channelId].log.some(message => message.id === id),
@@ -137,6 +138,8 @@ export function createDiscord() {
 export interface Device {
     userId: string;
     isOnline: boolean;
+    /** What a Discord that lies doesn't show here */
+    hides(message: RawMessage): boolean;
     engine: Engine;
     events: string[];
     errors: unknown[];
@@ -153,6 +156,24 @@ export const link = async (discord: Discord, from: Device, to: Device, ms?: numb
     for (const code of createQrCodes(writeTransfer(from.engine.getTransfer(true)))) result = addQrCode(result?.progress, code);
     await to.engine.importTransfer(readQrTransfer(result!.transfer!, from.userId, discord.getNow()));
     await discord.pass(ms);
+};
+
+/** A group in which everybody has one device */
+export const createGroup = (...ids: string[]) => {
+    const discord = createDiscord();
+    discord.channels[GROUP].userIds = ids;
+    return { discord, devices: ids.map(id => discord.addDevice(id)) };
+};
+/** Only these are connected. Whoever comes back loads what they missed */
+export const only = async (discord: Discord, all: Device[], ...online: Device[]) => {
+    all.forEach(device => { device.isOnline = online.includes(device); });
+    online.forEach(({ engine }) => void engine.onConnected());
+    await discord.pass(120_000);
+};
+export const removeMember = async (discord: Discord, device: Device, memberId: string) => {
+    const removing = device.engine.removeMember(GROUP, memberId);
+    await discord.pass(3000);
+    await removing;
 };
 
 /** One person encrypts the group, and lets in the others as they ask */
@@ -175,16 +196,15 @@ export const getStates = ({ engine }: Device) => Object.fromEntries(engine.getGr
 
 /** For finding out why a test fails */
 export const show = (discord: Discord, from = 0) => {
-    const names: Record<string, string> = { [ALICE]: "alice", [BOB]: "bob", [CAROL]: "carol", [DAVE]: "dave", [ERIN]: "erin" };
     for (const { id, senderId, text } of discord.channels[GROUP].log.slice(from)) {
         console.log(getTime(id), names[senderId], Object.entries(Type).find(([, type]) => type === parse(text)?.type)?.[0]);
     }
     for (const device of discord.devices) {
-        const { current, next, pairs, changes, asked, gone } = getGroup(device) ?? {};
+        const { current, next, pairs, changes, asked, out, others, isUnclear } = getGroup(device) ?? {};
         console.log(names[device.userId], {
             current: current && `${current.keyId} ${current.allowedIds.map(id => names[id])}`,
             next: next && `${next.keyId} ${next.allowedIds?.map(id => names[id])}`,
-            changes, asked, gone,
+            changes, asked, out, isUnclear, others: others?.map(({ keyId, makerId, allowedIds }) => `${keyId} ${names[makerId]} ${allowedIds.map(id => names[id])}`),
             pairs: Object.entries(pairs ?? {}).map(([id, { dm }]) => `${names[id]} ${dm.session?.keyId} ${dm.pending ? "pending" : ""} ${dm.offer?.kind ?? ""}`)
         });
     }

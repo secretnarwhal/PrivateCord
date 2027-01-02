@@ -190,8 +190,11 @@ export function readBackupHeader(bytes: Uint8Array) {
     return { iterations, salt: reader.bytes(32), head: reader.done(), sealed: reader.rest() };
 }
 
-export const finishBackup = (head: Uint8Array, key: Uint8Array, transfer: Transfer, random: Random) =>
-    concat(head, seal(key, writeTransfer({ ...transfer, linkKey: undefined }), head, random));
+/** Without what lets others act for the user: the link key, and the keys that groups use now */
+export function finishBackup(head: Uint8Array, key: Uint8Array, transfer: Transfer, random: Random) {
+    const chats = transfer.chats.map(chat => ({ ...chat, entries: chat.entries.filter(({ kind }) => kind !== EntryKind.Group) }));
+    return concat(head, seal(key, writeTransfer({ ...transfer, chats, linkKey: undefined }), head, random));
+}
 
 export const openBackup = (bytes: Uint8Array, key: Uint8Array) => {
     const { head, sealed } = readBackupHeader(bytes);

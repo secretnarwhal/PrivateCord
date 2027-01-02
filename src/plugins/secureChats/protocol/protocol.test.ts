@@ -202,7 +202,7 @@ test("group keys reach members through the keys with them, and others through a 
     assert.deepEqual(bob.allowedIds, MEMBERS);
     assert.equal(openGroupKey(message, CAROL, () => current(bobCarol)), undefined);
 
-    const context = { userId: CAROL, userIds: MEMBERS, time: 1, now: 1 };
+    const context = { userId: CAROL, time: 1, now: 1, start: [session.keyId] };
     const before = handleGroupKey(createGroup(), message, undefined, context);
     assert.equal(before.current, undefined);
     assert.equal(before.next!.keyId, session.keyId);
@@ -210,8 +210,8 @@ test("group keys reach members through the keys with them, and others through a 
     const opened = openGroupKey(share, CAROL, partner => partner === BOB ? current(bobCarol) : undefined)!;
     assert.deepEqual(opened.session.secret, session.secret);
     assert.equal(handleGroupShare(before, share, opened, context).current, opened.session);
-    // Another device of Alice uses the copy that is for Bob
-    assert.deepEqual(openGroupKey(message, ALICE, partner => partner === BOB ? current(aliceBob) : undefined)!.session.secret, session.secret);
+    // Bob could have made this himself, and Discord could show it as sent by Alice
+    assert.equal(openGroupKey(message, ALICE, () => current(aliceBob)), undefined);
 });
 
 test("group keys can't be moved, changed, replaced or sent by others", () => {
@@ -248,10 +248,13 @@ test("everybody uses the newest group key of somebody who was let in, and only s
         const message = readGroup(text, creator);
         return { session, message, open: (isCurrent: boolean) => openGroupKey(message, other, () => ({ key: aliceBob, isCurrent })) };
     };
-    const context = { userId: BOB, userIds: MEMBERS, time: 1, now: 1 };
     const a = create(ALICE, BOB);
+    const context = { userId: BOB, time: 1, now: 1, start: [a.session.keyId] };
     const first = handleGroupKey(createGroup(), a.message, a.open(true), context);
     assert.equal(first.current!.creatorId, ALICE);
+    // Without knowing that this is the only chat, the user has to choose it
+    const unclear = handleGroupKey(createGroup(), a.message, a.open(true), { ...context, start: [] });
+    assert.deepEqual([unclear.current, unclear.next, unclear.isUnclear, unclear.others[0].makerId], [undefined, undefined, true, ALICE]);
 
     // Both replaced the first key, and the one that is later in the chat counts
     const [b, c] = [create(ALICE, BOB, a.session), create(ALICE, BOB, a.session)];
@@ -268,12 +271,13 @@ test("everybody uses the newest group key of somebody who was let in, and only s
     const waiting = handleGroupKey(state, old.message, old.open(false), context);
     assert.equal(waiting.next!.keyId, old.session.keyId);
     assert(waiting.keys.some(({ keyId }) => keyId === old.session.keyId));
-    // Carol wasn't let in, and she isn't in the group anymore in the second case
+    // Carol wasn't let in
     const foreign = create(CAROL, BOB, state.current, [ALICE, BOB]);
     assert.equal(handleGroupKey(state, foreign.message, foreign.open(true), context).current, state.current);
-    assert.equal(handleGroupKey(first, b.message, b.open(true), { ...context, userIds: [BOB, CAROL] }).current, first.current);
     // The number can't be used up
-    assert.equal(create(ALICE, BOB, { ...a.session, epoch: 2 ** 31 }).message.epoch, 2 ** 31);
+    const high = create(ALICE, BOB, { ...a.session, epoch: 2 ** 31 });
+    assert.equal(high.message.epoch, 2 ** 31);
+    assert.equal(handleGroupKey(state, high.message, high.open(true), context).current, state.current);
 });
 
 test("the biggest messages of a group fit in one message", () => {

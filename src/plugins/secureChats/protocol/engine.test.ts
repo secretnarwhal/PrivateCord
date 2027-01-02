@@ -174,7 +174,9 @@ test("a phone is linked with codes, gets old and new keys, and can be unlinked",
     await discord.pass();
     assert.equal(alice.engine.getRecord(dm)!.dm!.session!.epoch, 2);
     assert.equal(getKeyId(phone, dm), getKeyId(alice, dm));
-    assert.equal(discord.see(alice, GROUP, await discord.say(phone, GROUP, "me too")), "me too");
+    const fromPhone = await discord.say(phone, GROUP, "me too");
+    await discord.pass(3000);
+    assert.equal(discord.see(alice, GROUP, fromPhone), "me too");
 
     const unlinking = alice.engine.unlinkDevices();
     await discord.pass();
