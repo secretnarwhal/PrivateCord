@@ -49,12 +49,17 @@ export function openLongSheet(title: string, children: React.ReactNode) {
     valenced.discord.actions.ActionSheetActionCreators.openLazy(Promise.resolve({ default: Sheet }), "PRIVATECORD_SHEET", {});
 }
 
-export function openAlert(title: string, content: React.ReactNode, confirmText: string, isDestructive: boolean, onConfirm: () => unknown) {
-    const { AlertActionButton, AlertModal } = valenced.discord.design.Design;
+/** Closes the sheets, because an alert can be behind them */
+export function showAlert(alert: React.ReactElement) {
     closeSheets();
     // The keyboard, and what opens in its place, would cover the alert
     onModule("utils/native/KeyboardManagerUtils.tsx", ({ dismissGlobalKeyboard }) => dismissGlobalKeyboard());
-    valenced.discord.actions.AlertActionCreators.openAlert("PRIVATECORD_ALERT", (
+    valenced.discord.actions.AlertActionCreators.openAlert("PRIVATECORD_ALERT", alert);
+}
+
+export function openAlert(title: string, content: React.ReactNode, confirmText: string, isDestructive: boolean, onConfirm: () => unknown) {
+    const { AlertActionButton, AlertModal } = valenced.discord.design.Design;
+    showAlert(
         <AlertModal
             title={title}
             extraContent={content}
@@ -69,5 +74,5 @@ export function openAlert(title: string, content: React.ReactNode, confirmText: 
                 </>
             }
         />
-    ));
+    );
 }

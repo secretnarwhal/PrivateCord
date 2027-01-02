@@ -78,7 +78,7 @@ Every message is standard base64 with padding, at most 2000 characters. Decoding
 | `0x26` | JOIN | Hidden |
 | `0x30` | DEVICES | Hidden |
 
-Everything from `0x10` is hidden, also unknown types, and is always posted as base64. If it comes with an invisible text instead, it still counts, but it is shown: people without the plugin see the text in front of it, so the user has to see it too. An unknown type below that is shown as "Made by a newer version of SecureChats". Extra or missing bytes, unknown flags, a password check that isn't zeros without its flag, and wrong MACs make a message invalid, and **an invalid message changes nothing**. The one exception is a GROUP_KEY whose copies can't be opened, see there.
+Everything from `0x10` is hidden, also unknown types, and is always posted as base64. If it comes with an invisible text instead, it still counts, but it is shown: people without the plugin see the phrase around it, so the user has to see it too. An unknown type below that is shown as "Made by a newer version of SecureChats". Extra or missing bytes, unknown flags, a password check that isn't zeros without its flag, and wrong MACs make a message invalid, and **an invalid message changes nothing**. The one exception is a GROUP_KEY whose copies can't be opened, see there.
 
 **A hidden message that was ever edited is ignored**, in DMs and groups, also if it was read before the edit and is loaded again. Discord keeps the place of an edited message in the chat, so somebody who was removed could turn one from before that into a GROUP_KEY. A message counts as edited if Discord gives a time for that: `edited_timestamp` from its servers, `editedTimestamp` in its client. It has none when Discord adds a preview of a link, and hidden messages have no links anyway. Messages of type `0x01` can be edited.
 
@@ -86,18 +86,43 @@ Anything that doesn't start with `PrivDMv2` is the password format of version 1,
 
 ### Invisible text
 
-**Don't post messages like this for now, only read them.** On the real Discord, messages arrived with the cover but without the selectors, so nobody could read them. Post base64.
+So that the chat isn't full of base64, a text (type `0x01`) can be hidden inside of a phrase that the sender chose, like "Encrypted message" (the default) or an emoji. People without the plugin only see the phrase. The bytes of the message are the same, so for everything else in this document it makes no difference how it was posted. The phrase isn't encrypted or protected. Once the message is decrypted, don't show it.
 
-So that the chat isn't full of base64, a message can be hidden behind a text that the sender chose, like "Encrypted message" (the default) or an emoji. People without the plugin only see that text.
+**Discord can remove invisible characters**, and it doesn't say which. Variation selectors, which version 1.0 used, arrived as nothing but the phrase. So never post a hidden message without comparing it with what Discord made of it, see "Comparing". An app that can't compare or can't edit messages posts base64, and only reads hidden ones.
 
-`cover || one variation selector for each byte of the message`
+The bytes of the message, without base64, are read as one row of bits, highest bit first. It is filled up with zero bits to a multiple of the bits for each symbol. Each group of bits is one symbol:
 
-A byte below 16 is `U+FE00 + byte`, others are `U+E0100 + byte - 16`. The cover has 1 to 100 code points and no characters from `U+E0100` to `U+E01EF`.
+| Method | Bits | Symbols for 0, 1, 2, … | UTF-16 units each |
+| --- | --- | --- | --- |
+| `dense` | 3 | `U+200B` `U+200C` `U+200D` `U+2060` `U+2061` `U+2062` `U+2063` `U+2064` | 1 |
+| `safe` | 2 | `U+200B` `U+200C` `U+200D` `U+2060` | 1 |
+| `tags` | 6 | `U+E0020` + value | 2 |
 
-- The result has to have at most 2000 UTF-16 units. Most bytes need two, so about 950 bytes of text fit. Otherwise the message is posted as base64. Only texts are posted like this.
-- To read one, search for the first place with the 6 selectors of the magic bytes. Everything from there to the end has to be selectors, otherwise it is a normal text. The cover can have selectors too, as in many emojis.
-- The cover isn't encrypted or protected. Once the message is decrypted, don't show it.
-- Hashes and everything else are about the bytes, so it makes no difference for the protocol how a message was posted. Receivers have to accept both.
+- The symbols are directly after the first space (`U+0020`) of the phrase: `Encrypted ` + symbols + `message`. Then they are never at the end, where invisible characters are most likely to be cut off.
+- A phrase without a space, like a single emoji, is posted as phrase + space + symbols + `U+2800`. That last one looks empty, but isn't a space.
+- The result has to have at most 2000 UTF-16 units. With the default phrase, a text of 689 bytes (UTF-8) fits with `dense` and `tags`, and one of 441 bytes with `safe`. Anything longer is posted as base64.
+- Hidden messages (types from `0x10`) are always posted as base64.
+
+To read one, look for the symbols of the 6 magic bytes: first those of `dense` (16 symbols), then `safe` (24), then `tags` (8). From the first place where they are, read until the first character that isn't a symbol of this method. If less than one symbol of bits is left over and these are zeros, the bytes are the message. If not, or if nothing is found, the content is read as it is. What was copied out of a chat can have several. Only the first one counts.
+
+Version 1.0 and 1.1 can only read this, and nobody should post it anymore: `phrase || one variation selector for each byte`. A byte below 16 is `U+FE00 + byte`, others are `U+E0100 + byte - 16`. Look for the first place with the 6 selectors of the magic bytes. Everything from there to the end has to be selectors. They show a message with the methods above as its phrase, and can read it after an update.
+
+#### Comparing
+
+[`delivery.ts`](protocol/delivery.ts) does all of this, and can be ported function by function.
+
+1. Before a hidden message is sent, its content, its base64 text, the chat and the last message id are saved. If that fails, base64 is sent.
+2. It is compared with everything that Discord says about it: the answer to sending it, MESSAGE_CREATE, MESSAGE_UPDATE, and messages that are loaded again. Discord gives a new message a nonce before it has an id. If there is none, its visible part and time decide which one it is.
+3. If the same base64 can be read from it, it has arrived. A length that never worked before is loaded from the server once more before this counts.
+4. If not, the message is edited to its base64 text at once. That is the same message, so everybody can read it, also with old versions. This is tried again until it works or the message is gone, also after a restart. If it is a reply, `allowed_mentions.replied_user` is what it was before, because an edit would change that.
+5. The method then counts as broken for messages of that length, and the next one is used. Messages with a fourth of that length or less get another chance. If there is no method left, base64 is sent. Phrases without a space are remembered separately.
+6. If Discord refuses a hidden message, it is sent again as base64.
+
+This is about what this device sends, so nothing of it is ever posted.
+
+#### Phrases
+
+[`phrases.ts`](protocol/phrases.ts) has the rules. The user has a list of up to 50, each with up to 100 UTF-16 units. Every message gets the next one that can be used, or a random one. An edited message and one that is sent again keep theirs. If no phrase can be used, it's "Encrypted message". Invisible characters in a phrase are removed, because they could be read as symbols. A phrase can't be empty, ping somebody, have a link or markdown, look like an encrypted message, or start like a command.
 
 ## Keys of a 1:1 chat
 
@@ -614,13 +639,15 @@ A backup has no `LINK KEY`, so that a stolen old backup can't be used to read ne
 A port is done when it reads and writes the same bytes as the other platforms, and follows the same rules. This order works well:
 
 1. **X-Wing.** Check the library against [`xwingVectors.json`](protocol/xwingVectors.json): key from seed, encapsulation with fixed randomness, decapsulation.
-2. **Basics.** `LABEL`, `HASH`, `KDF`, `SEAL`, base64, invisible text. Everything after this depends on them.
+2. **Basics.** `LABEL`, `HASH`, `KDF`, `SEAL`, base64, invisible text (`hidden` and `hiddenInSelectors` in [`vectors.json`](protocol/vectors.json)). Everything after this depends on them.
 3. **Reading.** Open each text, file, handshake, group key, DEVICES message, transfer and backup in [`vectors.json`](protocol/vectors.json). It has all secrets and results in between, so a difference can be found step by step. This alone is enough to read messages.
 4. **Writing.** What the port makes can be checked by reading it again, and by sending it to somebody with the desktop plugin.
 5. **The rules of 1:1 chats.** Port [`dm.ts`](protocol/dm.ts) function by function. It has no network or UI code: messages go in, and the new state and what to post come out. Writing it again from the text above isn't a good idea, because the difficult cases are in the order of events.
 6. **Groups and linked devices.** Port [`group.ts`](protocol/group.ts) the same way. It uses `dm.ts` for pairs. Linked devices can come later. A port without them fills device boxes with random bytes.
 
 [`engine.ts`](protocol/engine.ts) connects all of this to a chat app: the order of messages, catching up after being offline, saving, posting and asking for missing keys. It only needs the few functions of `Platform`, so it shows what an app has to offer. [`engine.test.ts`](protocol/engine.test.ts) and [`group.test.ts`](protocol/group.test.ts) run it against a [simulated Discord](protocol/simulation.ts). [`raw.ts`](protocol/raw.ts) is what it needs from a message of Discord, also system messages and edits. [`attack.test.ts`](protocol/attack.test.ts) has what outsiders, removed members and a Discord that lies can try in a group, [`roster.test.ts`](protocol/roster.test.ts) is about who is in and out, and [`randomGroups.test.ts`](protocol/randomGroups.test.ts) does that in random order. They share [`attacker.ts`](protocol/attacker.ts). Port these three if you write the rules for groups yourself.
+
+Reading invisible text is enough for a first version. To also send it, port [`carrier.ts`](protocol/carrier.ts), [`phrases.ts`](protocol/phrases.ts) and [`delivery.ts`](protocol/delivery.ts), and then [`delivery.test.ts`](protocol/delivery.test.ts), which has a Discord that changes invisible characters in every way we could think of.
 
 Worth porting too: [`protocol.test.ts`](protocol/protocol.test.ts) for the formats, and [`chat.test.ts`](protocol/chat.test.ts), which simulates chats with devices that are offline, deleted messages and attacks. Its random runs found most of the mistakes in this code.
 

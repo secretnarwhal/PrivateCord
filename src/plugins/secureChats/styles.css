@@ -423,3 +423,43 @@
 .vc-secure-chats-page > .vc-secure-chats-remove {
     margin-top: 16px;
 }
+
+/* ─── Phrases ──────────────────────────────────────────────────────────────── */
+
+.vc-secure-chats-phrases-entry {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+}
+
+.vc-secure-chats-phrases-summary {
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 0.875rem;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-secure-chats-phrases {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.vc-secure-chats-phrase {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.vc-secure-chats-phrase-input {
+    flex: 1;
+}
+
+.vc-secure-chats-phrase-problem {
+    display: block;
+    margin-top: 4px;
+    color: var(--text-feedback-critical);
+    font-size: 0.875rem;
+}

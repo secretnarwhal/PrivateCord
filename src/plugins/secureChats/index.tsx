@@ -7,17 +7,18 @@
 import "./styles.css";
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
+import { copyWithToast } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
-import { Channel, CloudUpload, User } from "@vencord/discord-types";
+import { Channel, CloudUpload, Message, User } from "@vencord/discord-types";
 import { ChannelStore, DraftType, FluxDispatcher, Menu, showToast, UploadAttachmentStore } from "@webpack/common";
 
 import { Accessory } from "./Accessory";
-import { encryptText, encryptUpload } from "./encrypt";
+import { encryptText, encryptUpload, hideText } from "./encrypt";
 import { ChatBarIcon } from "./Icon";
 import { addEncoder, NotSentError, Outgoing, refuse } from "./outgoing";
 import { openSecureChatModal } from "./SecureChat";
-import { connect, endSecureChats, getEngine, interceptEvent, isSecureChat, mayBeSecure, startSecureChats, stopSecureChats, useAttention } from "./secureChats";
+import { connect, endSecureChats, getEngine, interceptEvent, isSecureChat, mayBeSecure, readMessage, startSecureChats, stopSecureChats, useAttention } from "./secureChats";
 import { settings } from "./settings";
 import { ShieldIcon } from "./ShieldIcon";
 import { disabledChats } from "./store";
@@ -33,6 +34,11 @@ const encodeOrRefuse = (outgoing: Outgoing) => encryptText(outgoing).catch(error
     logger.error("Couldn't encrypt a message", error);
     return refuse("it couldn't be encrypted. Try again in a moment.");
 });
+
+const encodeAndHide = async (outgoing: Outgoing) => {
+    const encrypted = await encodeOrRefuse(outgoing);
+    return encrypted && { ...encrypted, content: await hideText(outgoing, encrypted.content) };
+};
 
 // Voice messages need their waveform and duration in cleartext, so they are refused
 const shouldEncryptUpload = (upload: CloudUpload) =>
@@ -73,6 +79,13 @@ const groupContextPatch: NavContextMenuPatchCallback = (children, { channel }: {
     children.push(<Menu.MenuGroup>{renderMenuItems(channel)}</Menu.MenuGroup>);
 };
 
+/** Otherwise this would copy the phrase that the message is hidden in */
+const messageContextPatch: NavContextMenuPatchCallback = (children, { message }: { message?: Message; }) => {
+    const result = message && readMessage(message);
+    const item = findGroupChildrenByChildId("copy-text", children)?.find(child => child?.props?.id === "copy-text");
+    if (item && result?.kind === "text") item.props.action = () => copyWithToast(result.text);
+};
+
 let removeEncoder: (() => void) | undefined;
 
 export default definePlugin({
@@ -104,6 +117,7 @@ export default definePlugin({
     },
 
     contextMenus: {
+        "message": messageContextPatch,
         "user-context": userContextPatch,
         "gdm-context": groupContextPatch,
     },
@@ -155,7 +169,7 @@ export default definePlugin({
     },
 
     start() {
-        removeEncoder = addEncoder(encodeOrRefuse, channelId => isSecureChat(channelId) && !disabledChats.get(channelId));
+        removeEncoder = addEncoder(encodeAndHide, channelId => isSecureChat(channelId) && !disabledChats.get(channelId));
         FluxDispatcher.addInterceptor(interceptEvent);
         startSecureChats(openSecureChatModal);
     },

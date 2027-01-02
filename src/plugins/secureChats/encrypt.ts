@@ -9,12 +9,13 @@ import { MessageStore, showToast } from "@webpack/common";
 
 import { encryptChatFile } from "./encryptedAttachment";
 import { Encoded, Outgoing, refuse } from "./outgoing";
+import { getPhrase, reveal } from "./protocol/carrier";
 import { SendKey } from "./protocol/engine";
 import { isEncryptedText, MAX_TEXT_BYTES } from "./protocol/messages";
 import { splitFirst } from "./protocol/split";
 import { UNREAD } from "./protocol/texts";
 import { openSecureChatModal } from "./SecureChat";
-import { encryptForChat, getEngine, isRunning, isSecureChat, prepareSend, waitForKeys } from "./secureChats";
+import { encryptForChat, getDelivery, getEngine, isRunning, isSecureChat, prepareSend, waitForKeys } from "./secureChats";
 import { disabledChats } from "./store";
 import { getFileForChat, replaceFile } from "./uploads";
 
@@ -79,6 +80,14 @@ export async function encryptText({ channelId, content, editedId, hasStickerOrPo
     if (!part && new TextEncoder().encode(text).length > MAX_TEXT_BYTES) refuse("it's too long to encrypt. Split it into shorter ones.");
     const split = part ? splitFirst(text, MAX_TEXT_BYTES) : { part: text };
     return { content: encryptForChat(channelId, split.part, key, editedId), rest: split.rest };
+}
+
+/** Resolves with the encrypted text inside of a phrase, or without one if that doesn't work. This has to be the last step before it is sent */
+export async function hideText({ channelId, content, editedId, isScheduled }: Outgoing, encrypted: string) {
+    const text = reveal(encrypted);
+    // Edited messages and failed ones that are sent again keep their phrase
+    const before = editedId ? MessageStore.getMessage(channelId, editedId)?.content : content;
+    return isScheduled ? text : await getDelivery()?.hide({ channelId, text, editedId, phrase: before && getPhrase(before) }) ?? text;
 }
 
 /** Resolves with false if this isn't a secure chat. Rejects if the file may not be uploaded */

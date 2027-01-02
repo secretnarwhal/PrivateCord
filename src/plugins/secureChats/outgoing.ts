@@ -9,6 +9,7 @@ import { copyToClipboard } from "@utils/clipboard";
 import { insertTextIntoChatInputBox } from "@utils/discord";
 import { DraftStore, DraftType, FluxDispatcher, MessageActions, MessageStore, SelectedChannelStore, showToast } from "@webpack/common";
 
+import { reveal } from "./protocol/carrier";
 import { isEncryptedText, MAX_TEXT_BYTES } from "./protocol/messages";
 import { createSender } from "./protocol/parts";
 
@@ -20,6 +21,8 @@ export interface Outgoing {
     hasStickerOrPoll: boolean;
     /** For texts that can be sent in parts. "encrypted" refuses to send it in another way, also if encryption was turned off while it had to wait */
     part?: "any" | "encrypted";
+    /** Discord sends it later, maybe while this isn't running */
+    isScheduled?: boolean;
 }
 
 export interface Encoded {
@@ -78,11 +81,12 @@ function patchActions() {
 
     MessageActions._sendMessage = async function (channelId: string, message: MessageObject, options: any, ...rest: unknown[]) {
         const hasStickerOrPoll = Boolean(options?.stickerIds?.length || options?.poll);
+        const isScheduled = options?.scheduledTimestamp != null;
         const mustEncrypt = Array.from(checks).some(isEncrypting => isEncrypting(channelId));
         return sendInOrder<Encoded>(channelId, message.content, {
             prepare: async (text, isFirst) => {
                 try {
-                    return await encode({ channelId, content: text, hasStickerOrPoll: isFirst && hasStickerOrPoll, part: isFirst && !mustEncrypt ? "any" : "encrypted" });
+                    return await encode({ channelId, content: text, hasStickerOrPoll: isFirst && hasStickerOrPoll, isScheduled, part: isFirst && !mustEncrypt ? "any" : "encrypted" });
                 } catch (error) {
                     // Others were refused before they left the text box
                     const wasLong = !isFirst || new TextEncoder().encode(text).length > MAX_TEXT_BYTES;
@@ -98,7 +102,7 @@ function patchActions() {
             }, ...rest),
             giveBack: async ({ prepared, text, rest, isUnanswered }) => {
                 // Discord keeps messages that failed in the chat, where they can be sent again
-                const hasFailed = MessageStore.getMessages(channelId)?._array.some(it => it.state === "SEND_FAILED" && it.content === prepared.content);
+                const hasFailed = MessageStore.getMessages(channelId)?._array.some(it => it.state === "SEND_FAILED" && reveal(it.content) === reveal(prepared.content));
                 if (isUnanswered) await giveBack(channelId, rest, "Message not sent completely: Discord didn't answer, so check what arrived.");
                 else if (hasFailed) await giveBack(channelId, rest, "Message not sent completely: send the part that failed again first.");
                 else await giveBack(channelId, text, "Message not sent completely: Discord refused a part of it.");

@@ -7,6 +7,7 @@
 import { GroupView, isSplit, Member } from "../../../src/plugins/secureChats/protocol/engine";
 import { ASKS_AGAIN, describeCurrent, describeGroup, describeMember, describeNoAnswer, describeOffer, describeOther, HISTORY, isIn, needsAnswer, REMOVE, sortMembers, Tone } from "../../../src/plugins/secureChats/protocol/texts";
 import { Action, Body, Chat, Code, OffWarning, Title, TurnOff } from "./chatParts";
+import { PhrasesEntry } from "./Phrases";
 import { getDisplayName, getEngine, getUser } from "./secureChats";
 
 interface Page {
@@ -338,6 +339,7 @@ export function GroupMenu(chat: Chat) {
                 />
                 {others.map(renderRow)}
             </Section>
+            {view.state !== "none" && <PhrasesEntry storage={chat.storage} />}
             {view.hasChat && view.others.length > 0 && !isSplit(view) && otherChats}
         </>
     );
