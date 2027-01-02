@@ -18,12 +18,26 @@ export function openSheet(title: string, children: React.ReactNode) {
     valenced.discord.actions.ActionSheetActionCreators.openLazy(Promise.resolve({ default: Sheet }), "PRIVATECORD_SHEET", {});
 }
 
+function findScrolling() {
+    try {
+        const { BottomSheetScrollView } = valenced.externals.Gorhom.BottomSheet;
+        const { useSafeAreaInsets } = valenced.externals.ReactNativeSafeAreaContext.ReactNativeSafeAreaContext;
+        if (BottomSheetScrollView) return { BottomSheetScrollView, useSafeAreaInsets };
+    } catch (error) {
+        console.error("PrivateCord", error);
+    }
+}
+
 /** For content that can be higher than the screen. "scrollable" alone only tells Discord that there is something inside that scrolls */
 export function openLongSheet(title: string, children: React.ReactNode) {
     const { BottomSheet, BottomSheetTitleHeader } = valenced.discord.design.Design;
-    const { BottomSheetScrollView } = valenced.externals.Gorhom.BottomSheet;
+    const scrolling = findScrolling();
+    // The top of a normal sheet can still be used
+    if (!scrolling) return openSheet(title, children);
+
+    const { BottomSheetScrollView, useSafeAreaInsets } = scrolling;
     const Sheet = () => {
-        const { bottom } = valenced.externals.ReactNativeSafeAreaContext.ReactNativeSafeAreaContext.useSafeAreaInsets();
+        const { bottom } = useSafeAreaInsets();
         return (
             <BottomSheet scrollable header={<BottomSheetTitleHeader title={title} />}>
                 <BottomSheetScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: bottom + 16 }}>
