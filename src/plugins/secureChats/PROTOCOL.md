@@ -67,6 +67,8 @@ Anything that doesn't start with `PrivDMv2` is the password format of version 1,
 
 ### Invisible text
 
+**Don't post messages like this for now, only read them.** On the real Discord, messages arrived with the cover but without the selectors, so nobody could read them. Post base64.
+
 So that the chat isn't full of base64, a message can be hidden behind a text that the sender chose, like "Encrypted message" (the default) or an emoji. People without the plugin only see that text.
 
 `cover || one variation selector for each byte of the message`

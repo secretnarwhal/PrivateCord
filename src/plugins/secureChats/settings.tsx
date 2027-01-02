@@ -20,17 +20,10 @@ import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { OptionType } from "@utils/types";
 
-import { DEFAULT_COVER, MAX_COVER } from "./protocol/carrier";
 import { openSettingsModal } from "./SettingsModal";
 
 // Keys aren't here, because settings can be synced to a server
 export const settings = definePluginSettings({
-    coverText: {
-        type: OptionType.STRING,
-        description: "What people without the plugin see instead of your message. It can be any text or emoji",
-        default: DEFAULT_COVER,
-        isValid: (value: string) => Array.from(value.trim()).length <= MAX_COVER || `At most ${MAX_COVER} characters`,
-    },
     linkPreviews: {
         type: OptionType.BOOLEAN,
         description: "Show a click-to-load preview button for links in decrypted messages (desktop only). Nothing is fetched until you click — and clicking reveals your IP to that link's server, which is why it isn't automatic.",

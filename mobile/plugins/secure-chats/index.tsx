@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { DEFAULT_COVER, MAX_COVER } from "../../../src/plugins/secureChats/protocol/carrier";
 import { isEncryptedText, MAX_TEXT_BYTES } from "../../../src/plugins/secureChats/protocol/messages";
 import { getLabel, PLAIN, PROBLEMS } from "../../../src/plugins/secureChats/protocol/texts";
 import { addCommand, ENCRYPTED } from "../../shared/discord";
@@ -18,14 +17,12 @@ import { openSecureChat } from "./SecureChat";
 import { decryptChatFile, encryptChatFile, encryptForChat, FileKey, getEngine, isBlocked, isSecureChat, isUnexpectedlyPlain, prepareSend, readMessage, startSecureChats, waitForKeys } from "./secureChats";
 
 interface Settings {
-    /** What others see in place of messages */
-    coverText: string;
     previewEverySite: boolean;
     /** Secure chats that the user turned encryption off in, by channel id */
     disabledChats: Record<string, boolean>;
 }
 
-const defaultSettings: Settings = { coverText: DEFAULT_COVER, previewEverySite: false, disabledChats: {} };
+const defaultSettings: Settings = { previewEverySite: false, disabledChats: {} };
 
 const UNSUPPORTED = "Not sent: SecureChats doesn't work with this version of Discord. Turn off encryption to send";
 const BLOCKED = "Not sent: this chat waits for a new key, or for you to decide about one";
@@ -157,7 +154,6 @@ export default plugin<Settings>({
             }),
             // After the functions for sending, so nothing is sent unencrypted if this fails
             startSecureChats({
-                getCover: () => getSettings().coverText,
                 // The settings may still be loading
                 onSecured: channelId => { loadSettings().then(() => { if (isOff(channelId)) setOff(channelId, false); }); },
                 onChange: messages.retry
@@ -167,20 +163,12 @@ export default plugin<Settings>({
 
     SettingsComponent({ api: { jsonStorage } }) {
         const { Page } = valenced.components;
-        const { TableRowGroup, TableSwitchRow, TextInput } = valenced.discord.design.Design;
-        const { coverText, previewEverySite } = jsonStorage.use() ?? defaultSettings;
+        const { TableRowGroup, TableSwitchRow } = valenced.discord.design.Design;
+        const { previewEverySite } = jsonStorage.use() ?? defaultSettings;
 
         return (
             <Page>
                 <Devices />
-                <TextInput
-                    label="What others see"
-                    description="Your messages look like this for everybody who can't read them. It can be a phrase or an emoji"
-                    defaultValue={coverText}
-                    placeholder={DEFAULT_COVER}
-                    maxLength={MAX_COVER}
-                    onChange={(value: string) => jsonStorage.set({ coverText: value })}
-                />
                 <TableRowGroup>
                     <TableSwitchRow
                         label="Link previews from every site"
