@@ -691,3 +691,61 @@ test("somebody can be let in while an exchange with them waits", async () => {
     await discord.pass(600_000);
     assert(getWarnings(bob) || getCurrent(bob).keyId === getCurrent(alice).keyId);
 });
+
+test("somebody who asks with an older key gets a warning instead of copies that they can't open", async () => {
+    const { discord, devices: [alice, bob, carol] } = createGroup(ALICE, BOB, CAROL);
+    await startGroup(discord, alice, bob, carol);
+    const before = getPairKey(bob, ALICE).keyId;
+    alice.isOnline = false;
+    forgeJoin(discord, ALICE, BOB);
+    await discord.pass();
+    await letIn(discord, bob, ALICE);
+    await discord.pass(600_000);
+
+    alice.isOnline = true;
+    void alice.engine.onConnected();
+    await discord.pass(2 * 60 * 60 * 1000);
+    await askToJoin(discord, alice);
+    const { exchange } = bob.engine.getGroupView(GROUP).members.find(({ id }) => id === ALICE)!;
+    assert.equal(exchange!.dm.offer?.kind, "previous");
+    void bob.engine.accept(GROUP, exchange!.dm.offer!, ALICE);
+    await discord.pass(600_000);
+    assert.equal(getPairKey(bob, ALICE).keyId, before);
+    assert.equal(getCurrent(alice).keyId, getCurrent(bob).keyId);
+});
+
+test("somebody else gives the copy if the first one can't be opened", async () => {
+    const { discord, devices: [alice, bob, carol] } = createGroup(ALICE, BOB, CAROL, DAVE);
+    await startGroup(discord, alice, bob, carol);
+    for (const device of [alice, bob, carol]) {
+        await say(discord, device);
+        await discord.pass(300_000);
+    }
+    // Carol's device lost the key that Alice uses for it
+    const { group } = carol.disk[GROUP] as ChatRecord;
+    group!.pairs[ALICE].dm.session!.keyId = "0".repeat(16);
+    await carol.restart();
+    await letIn(discord, alice, DAVE);
+    await discord.pass(600_000);
+    for (let i = 0; i < 4 && getCurrent(carol).keyId !== getCurrent(alice).keyId; i++) {
+        await say(discord, bob);
+        await discord.pass(3_600_000);
+    }
+    assert.equal(getCurrent(carol).keyId, getCurrent(alice).keyId);
+    assert(getLog(discord, BOB, Type.GroupShare).length);
+});
+
+test("nobody makes a key that maybe no one can open", async () => {
+    const { discord, devices: [alice, , carol] } = createGroup(ALICE, BOB, CAROL);
+    await startGroup(discord, alice);
+    carol.isOnline = false;
+    await letIn(discord, alice, CAROL);
+    await discord.pass(300_000);
+    // Carol never said that she has the key of Alice's answer, and now there is a group key without a copy for Alice
+    forgeKey(discord, { as: CAROL, allowedIds: [ALICE, CAROL], replaces: getCurrent(alice) });
+    await discord.pass(3_600_000);
+    const count = getLog(discord, ALICE, Type.GroupKey).length;
+    assert.equal(await discord.say(alice, GROUP, "secret"), "no-copy");
+    assert.equal(getLog(discord, ALICE, Type.GroupKey).length, count);
+    assert(alice.engine.getGroupView(GROUP).canAsk);
+});

@@ -314,7 +314,7 @@ Two members of a group that have a **secure 1:1 chat with a key use that one**, 
 - The first INIT of a pair always has a proof (below). One without is ignored, because JOIN is there for that.
 - The key that is used to lock copies can also come from an exchange that only the other side still has to finish: an own fresh REPLY that wasn't declined, or an own CONFIRM that isn't in the chat yet. Only the owner of the private key can open what is locked with it, and that is all that a CONFIRM would show too. A copy from the partner that can be opened with it counts as the CONFIRM.
 - While the user has accepted a new INIT, only the REPLY to that one counts.
-- If the partner locks a copy with the key from before the user let them in with a new one, they don't use the answer. Maybe somebody else let them in first, or the JOIN wasn't theirs. Then neither of the two keys counts, and the UI shows a warning (`previous`): the user can take the older key again, or keep neither.
+- If the partner locks a copy with the key from before the user let them in with a new one, or posts a JOIN with a tag of it, they don't use the answer. Maybe somebody else let them in first, or the JOIN wasn't theirs. Then neither of the two keys counts, and the UI shows a warning (`previous`): the user can take the older key again, or keep neither.
 
 ### PAIR
 
@@ -445,13 +445,13 @@ Each device that has a current key also remembers **who is out**: everybody who 
 - **Ignoring** is only on this device, and only hides the person. Others can still let them in.
 - **Removing** makes a new group key without their bit. They keep what they could read before, and the UI says so.
 - Letting in and removing are saved until a key with that change is the current one and the next key builds on it. If the next key has another key as the one that it replaces, its creator didn't know about the change, so it is made again. If it does build on the change, they decided something else, and that counts. **Letting in is never made again** if the newer key replaces one that this device hasn't seen: somebody may have removed the person there. That also counts for keys that it can't open.
-- **Lost:** if a device can't open the newest key and has no key with anybody on the list who could give it a copy, it doesn't make one either. The UI says so and offers to ask again. It also offers that after an hour without a copy. It never offers to start a new chat there, because the others think that the user can read this one.
+- **Lost:** if a device can't open the newest key and has no key with anybody on the list who could give it a copy, it doesn't make one either. A REPLY to a JOIN that wasn't confirmed isn't enough for that, because maybe nobody has its key. The UI says so and offers to ask again. It also offers that after an hour without a copy. It never offers to start a new chat there, because the others think that the user can read this one.
 
 ### Copies
 
 A GROUP_KEY shows who was let in without a copy for them. **Everybody who has the key and a key with such a person gives them one** with GROUP_SHARE, without being asked. Member number n of the list waits n × 3 seconds (+ 1) and checks that nobody else did it. At most 3 times per key and person. REQUEST 3 follows if there is none after 30 seconds, if the message was deleted, or right away if the copy can't be opened.
 
-- Somebody whose key with the person comes from a REPLY to a JOIN that wasn't confirmed waits until all others had their turn: the person may have been let in by somebody else, and then never uses that answer.
+- Somebody whose key with the person comes from a REPLY to a JOIN that wasn't confirmed waits until all others had their turn: the person may have been let in by somebody else, and then never uses that answer. So does somebody who already gave them a copy of this key, because they couldn't use it.
 - Copies are only taken from people on the list who were already on that of the current key, if there is one.
 - **Nobody gets a copy that is locked with a key that an unlinked device has.** The UI says that they have to be online once, so that there can be a new one.
 
