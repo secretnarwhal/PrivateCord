@@ -370,7 +370,7 @@ export function decryptChatFile(message: Message, { id, getUrl }: { id: string; 
         const key = engine?.openFile(message.channel_id, message.author.id, fromBase64(sealed.head), getMessageTime(message));
         if (!key || key === "missing") return;
         return once(sealed.sealedName, () => callNative("decrypt-file", sealed.sealedName, ...toNativeKey(key))).then(opened =>
-            opened && { file: opened.file, details: { epoch: key.epoch, isOutdated: key.isOutdated, sharedBy: key.sharedBy, time: opened.time, isWrongTime: isWrongTime(message, opened.time) } }
+            opened && { file: opened.file, details: { epoch: key.epoch, keyId: key.keyId, isOutdated: key.isOutdated, sharedBy: key.sharedBy, time: opened.time, isWrongTime: isWrongTime(message, opened.time) } }
         );
     });
 }

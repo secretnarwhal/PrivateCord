@@ -251,7 +251,7 @@ export default plugin<Settings>({
                     isSelf: author.id === UserStore.getCurrentUser().id,
                     isVerified: channel?.isDM() ? dm?.isVerified ?? false : engine.getGroupView(channel_id).members.some(member => member.id === author.id && member.state === "verified")
                 },
-                isCurrentKey: !channel?.isDM() || result?.kind === "text" && result.keyId === dm?.session?.keyId,
+                currentKeyId: dm?.session?.keyId,
                 partner: channel?.isDM() ? getDisplayName(channel.recipients[0]) : undefined,
                 getName: getDisplayName
             }));

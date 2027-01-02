@@ -11,6 +11,7 @@ import { PROBLEMS, Tone } from "./texts";
 /** What is known about something that was decrypted, a text or a file */
 export interface Opened {
     epoch: number;
+    keyId: string;
     time: number;
     isOutdated: boolean;
     isWrongTime: boolean;
@@ -35,8 +36,8 @@ interface DetailsInput {
     files: DetailsFile[];
     openedFiles: Opened[];
     sender: { name: string; isSelf: boolean; isVerified: boolean; };
-    /** Whether this is the key that is used now. Verifying says less about older ones */
-    isCurrentKey: boolean;
+    /** The key of a 1:1 chat that is used now. Verifying says less about older ones */
+    currentKeyId: string | undefined;
     /** The other person of a 1:1 chat */
     partner: string | undefined;
     getName(id: string): string;
@@ -77,11 +78,11 @@ const describeOpened = ({ isOutdated, isWrongTime, isCopy, sharedBy, time }: Ope
     isCopy && "The same encrypted message was already in this chat earlier, so somebody may have posted it again."
 ].filter(it => typeof it === "string");
 
-function describeSender({ sender: { name, isSelf, isVerified }, isCurrentKey }: DetailsInput, isOutdated: boolean) {
+function describeSender({ sender: { name, isSelf, isVerified }, currentKeyId }: DetailsInput, opened: Opened[]) {
     if (isSelf) return "You";
-    if (isOutdated) return `${name}, but that isn't certain with an old key`;
+    if (opened.some(({ isOutdated }) => isOutdated)) return `${name}, but that isn't certain with an old key`;
     if (!isVerified) return `${name}, not verified. Compare codes in the secure chat to be sure that nobody is in between`;
-    return isCurrentKey ? `${name}, verified` : `${name}, verified now. This has an older key`;
+    return opened.every(({ keyId }) => !currentKeyId || keyId === currentKeyId) ? `${name}, verified` : `${name}, verified now. This has an older key`;
 }
 
 function getSummary({ content, result, hasPassword, files, openedFiles, partner }: DetailsInput): Pick<Details, "title" | "text" | "tone"> {
@@ -121,7 +122,7 @@ export function describeDetails(input: DetailsInput): Details {
         ...summary,
         notes: Array.from(new Set([...opened.flatMap(it => describeOpened(it, getName)), ...describeFiles(input, summary.tone === "good")])),
         rows: main ? [
-            { label: "From", value: describeSender(input, opened.some(it => it.isOutdated)) },
+            { label: "From", value: describeSender(input, opened) },
             { label: "Encrypted on", value: formatTime(main.time) },
             { label: "Encryption", value: "End-to-end with AES-256. The keys are safe against quantum computers" },
             { label: "Key", value: `Number ${main.epoch}` },

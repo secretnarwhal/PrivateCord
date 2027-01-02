@@ -1572,7 +1572,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const header = readFileHeader(head);
         if (!header) return;
         const found: FoundKey | undefined = getKeys(channelId, header.keyId, time)[0];
-        return found ? { ...startFile(found.key, { channelId, senderId }), epoch: header.epoch, isOutdated: found.isOutdated, sharedBy: found.sharedBy } : "missing";
+        return found ? { ...startFile(found.key, { channelId, senderId }), epoch: header.epoch, keyId: header.keyId, isOutdated: found.isOutdated, sharedBy: found.sharedBy } : "missing";
     };
 
     // Own devices

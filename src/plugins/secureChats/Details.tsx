@@ -49,7 +49,7 @@ function getDetails(message: Message) {
                 ? dm?.isVerified ?? false
                 : engine.getGroupView(channel_id).members.some(({ id, state }) => id === author.id && state === "verified")
         },
-        isCurrentKey: !channel?.isDM() || result?.kind === "text" && result.keyId === dm?.session?.keyId,
+        currentKeyId: dm?.session?.keyId,
         partner: channel?.isDM() ? getDisplayName(channel.recipients[0]) : undefined,
         getName: getDisplayName
     });

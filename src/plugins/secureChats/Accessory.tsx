@@ -35,8 +35,8 @@ async function decryptFile(message: Message, bytes: Uint8Array, id: string) {
     if (!fileKey) throw new AttachmentError("Made by a newer version of SecureChats.");
     if (fileKey === "missing") throw new AttachmentError("This device doesn't have the key of this attachment.");
     const file = await decryptChatFile(bytes, fileKey);
-    const { epoch, isOutdated, sharedBy } = fileKey;
-    const opened = { epoch, isOutdated, sharedBy, time: file.time, isWrongTime: isWrongTime(message, file.time) };
+    const { epoch, keyId, isOutdated, sharedBy } = fileKey;
+    const opened = { epoch, keyId, isOutdated, sharedBy, time: file.time, isWrongTime: isWrongTime(message, file.time) };
     openedFiles.set(id, opened);
     return { ...file, label: getLabel(opened) };
 }
