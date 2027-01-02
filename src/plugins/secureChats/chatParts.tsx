@@ -14,6 +14,7 @@ import { showToast, useState } from "@webpack/common";
 
 import { DmState } from "./protocol/dm";
 import { getSafetyCode } from "./protocol/handshake";
+import { describeFailure } from "./protocol/texts";
 import { getEngine } from "./secureChats";
 import { disabledChats } from "./store";
 import { cl } from "./utils";
@@ -27,7 +28,7 @@ export function useAction() {
         setIsBusy(true);
         action().catch(error => {
             logger.error("Secure chat action failed", error);
-            showToast({ text: "That didn't work. Check your connection and try again.", variant: "critical" });
+            showToast({ text: `${describeFailure(error)}.`, variant: "critical" });
         }).finally(() => setIsBusy(false));
     };
     return { isBusy, run };
@@ -44,13 +45,13 @@ export function DisabledWarning({ channelId }: { channelId: string; }) {
     );
 }
 
-/** For chats without a key, because anybody can write something that looks encrypted */
-export function TurnOff({ channelId }: { channelId: string; }) {
+/** Also for chats without a key, because anybody can write something that looks encrypted */
+export function TurnOff({ channelId, hasKey }: { channelId: string; hasKey?: boolean; }) {
     disabledChats.use();
     if (disabledChats.get(channelId)) return <DisabledWarning channelId={channelId} />;
     return (
         <section className={Margins.top16}>
-            <Paragraph className={Margins.bottom8}>Nothing is sent here without a key. If you don't want to encrypt this chat, you can turn that off.</Paragraph>
+            <Paragraph className={Margins.bottom8}>{!hasKey && "Nothing is sent here without a key. "}If you don't want to encrypt this chat, you can turn that off. Discord can read what you send then.</Paragraph>
             <Button variant="dangerSecondary" size="small" onClick={() => disabledChats.set(channelId, true)}>Turn encryption off here</Button>
         </section>
     );

@@ -21,7 +21,7 @@ import { hasMagic, isEncryptedAttachmentName } from "@plugins/secureChats/encryp
 import { AttachmentError, EncryptedAttachments } from "@plugins/secureChats/EncryptedAttachments";
 import { LinkPreviews } from "@plugins/secureChats/LinkPreview";
 import { parse } from "@plugins/secureChats/protocol/messages";
-import { PASSWORD_ONLY } from "@plugins/secureChats/protocol/texts";
+import { ENCRYPTED_LABEL, PASSWORD_ONLY } from "@plugins/secureChats/protocol/texts";
 import { isSecureChat, useEngine } from "@plugins/secureChats/secureChats";
 import { cl } from "@plugins/secureChats/utils";
 import { Message } from "@vencord/discord-types";
@@ -31,7 +31,7 @@ import { EncryptDMsIcon } from "./EncryptDMsIcon";
 import { decryptAttachmentBytes } from "./encryptedAttachment";
 import { channelKeys, getReceiveKeys, userKeys } from "./keys";
 import { settings } from "./settings";
-import { AES_LABEL, decryptWithKeys } from "./utils";
+import { decryptWithKeys } from "./utils";
 
 const textSetters = new Map<string, Set<(text: string) => void>>();
 
@@ -116,7 +116,7 @@ export function EncryptDMsAccessory({ message }: { message: Message; }) {
             <div className={cl("content")}>
                 <DecryptedText message={message} text={text} isOriginalShown={showOriginal} />
                 <span className={cl("meta")}>
-                    <span className={cl("encoding-label")}>{AES_LABEL}{isSecure && ` · ${PASSWORD_ONLY}`}</span>
+                    <span className={cl("encoding-label")}>{ENCRYPTED_LABEL}{isSecure && ` · ${PASSWORD_ONLY}`}</span>
                     {" — "}
                     <button type="button" className={cl("toggle-original")} onClick={() => setShowOriginal(v => !v)}>
                         {showOriginal ? "Hide original" : "Show original"}

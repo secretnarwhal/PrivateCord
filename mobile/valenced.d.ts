@@ -51,7 +51,7 @@ declare const valenced: {
         common: { flux: { Dispatcher: any; }; tokens: { Tokens: any; }; };
         design: { Design: Record<string, any>; };
         flux: {
-            Stores: Record<"ChannelStore" | "GatewayConnectionStore" | "MessageStore" | "ReadStateStore" | "ReferencedMessageStore" | "RelationshipStore" | "SelectedChannelStore" | "ThemeStore" | "UserStore", any>;
+            Stores: Record<"ChannelStore" | "DraftStore" | "GatewayConnectionStore" | "MessageStore" | "ReadStateStore" | "ReferencedMessageStore" | "RelationshipStore" | "SelectedChannelStore" | "StickersStore" | "ThemeStore" | "UploadAttachmentStore" | "UserStore", any>;
             onFluxEventDispatched(type: string, patch: (payload: any) => object | undefined): Unpatch;
         };
         utils: {

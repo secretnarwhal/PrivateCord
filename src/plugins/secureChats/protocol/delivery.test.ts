@@ -351,3 +351,24 @@ test("nothing is hidden if it can't be saved or nobody knows what happened to th
     const failing = createDelivery({ now: () => 0, wait: () => new Promise(() => { }), save: () => Promise.reject(new Error("Full")), fetch: async () => [], edit: async () => ({ id: "1" }), getLastMessageId: () => "1", canRead: () => false, getPhrases: () => defaultPhrases, onChange() { }, onError() { } }, ALICE);
     assert.equal(await failing.hide({ channelId: CHANNEL, text }), text);
 });
+
+test("sending doesn't wait for a disk that hangs", async () => {
+    const waits: number[] = [];
+    const delivery = createDelivery({
+        now: () => 0,
+        wait: async ms => { waits.push(ms); },
+        save: () => new Promise(() => { }),
+        fetch: async () => [],
+        edit: async () => ({ id: "1" }),
+        getLastMessageId: () => "1",
+        canRead: () => false,
+        getPhrases: () => defaultPhrases,
+        onChange() { },
+        onError() { }
+    }, ALICE);
+    for (const text of ["one", "two"]) {
+        const encrypted = encryptText(text, 0, key, place, createRandom(text));
+        assert.equal(await delivery.hide({ channelId: CHANNEL, text: encrypted }), encrypted);
+    }
+    assert.ok(waits.every(ms => ms <= 1000));
+});

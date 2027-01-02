@@ -6,11 +6,12 @@
 
 import { fromBase64, toBase64 } from "../../../src/plugins/secureChats/protocol/bytes";
 import { createDelivery, Delivery, DeliveryState } from "../../../src/plugins/secureChats/protocol/delivery";
+import type { Opened } from "../../../src/plugins/secureChats/protocol/details";
 import { ACCOUNT, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "../../../src/plugins/secureChats/protocol/engine";
 import { isHidden, MessageKey, parse, startFile } from "../../../src/plugins/secureChats/protocol/messages";
 import { PhraseSettings } from "../../../src/plugins/secureChats/protocol/phrases";
 import { toRaw } from "../../../src/plugins/secureChats/protocol/raw";
-import { describeAttention, getLabel, needsAnswer } from "../../../src/plugins/secureChats/protocol/texts";
+import { describeAttention, needsAnswer } from "../../../src/plugins/secureChats/protocol/texts";
 import { Message, onModule, showToast } from "../../shared/discord";
 import type { DecryptedFile, Once } from "../../shared/encryptedMedia";
 import { fromJson, toJson } from "./json";
@@ -329,8 +330,11 @@ export const isSecureChat = (channelId: string) => engine?.isSecure(channelId) ?
 /** Why messages can't be sent, as far as this is known without waiting */
 export const getProblem = (channelId: string) => engine?.getProblem(channelId);
 
+/** Whether sending has to wait for prepareSend */
+export const mayBeSecure = (channelId: string) => getPrivateChannel(channelId) !== undefined || isSecureChat(channelId);
+
 export const prepareSend = (channelId: string): Promise<SendKey> =>
-    getPrivateChannel(channelId) || isSecureChat(channelId) ? load().then(loaded => loaded.prepareSend(channelId)) : Promise.resolve(undefined);
+    mayBeSecure(channelId) ? load().then(loaded => loaded.prepareSend(channelId)) : Promise.resolve(undefined);
 
 export const encryptForChat = (channelId: string, text: string, key: MessageKey, editedId?: string) =>
     engine!.encrypt(channelId, text, key, editedId);
@@ -359,14 +363,14 @@ export function encryptChatFile(uri: string, meta: string, fileKey: FileKey) {
 export const canHaveSecureFiles = (channelId: string) => isSecureChat(channelId) || !engine && !!loading && !!getPrivateChannel(channelId);
 
 /** Resolves with null if it isn't from a secure chat, and with nothing if the key is missing */
-export function decryptChatFile(message: Message, { id, getUrl }: { id: string; getUrl(): Promise<string>; }, once: Once): Promise<{ file: DecryptedFile; label: string; } | null | undefined> {
+export function decryptChatFile(message: Message, { id, getUrl }: { id: string; getUrl(): Promise<string>; }, once: Once): Promise<{ file: DecryptedFile; details: Opened; } | null | undefined> {
     return load().then(() => isSecureChat(message.channel_id) ? once(id, () => getUrl().then(url => callNative("load-file", url))) : null).then(sealed => {
         if (!sealed) return sealed;
         // Only the head says which key it needs
         const key = engine?.openFile(message.channel_id, message.author.id, fromBase64(sealed.head), getMessageTime(message));
         if (!key || key === "missing") return;
         return once(sealed.sealedName, () => callNative("decrypt-file", sealed.sealedName, ...toNativeKey(key))).then(opened =>
-            opened && { file: opened.file, label: getLabel({ ...key, time: opened.time, isWrongTime: isWrongTime(message, opened.time) }, getDisplayName) }
+            opened && { file: opened.file, details: { epoch: key.epoch, keyId: key.keyId, isOutdated: key.isOutdated, sharedBy: key.sharedBy, time: opened.time, isWrongTime: isWrongTime(message, opened.time) } }
         );
     });
 }

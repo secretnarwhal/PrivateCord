@@ -226,6 +226,9 @@ export type ReadResult =
 
 export const ACCOUNT = "account";
 
+/** The user let somebody in, but saw another wish to join than the newest one. That could come from somebody else */
+export const ASKED_AGAIN = "They asked again in the meantime";
+
 /** Hidden messages that were edited don't count, see RawMessage */
 const parseRaw = ({ text, isEdited }: RawMessage) => {
     const message = parse(text);
@@ -1329,7 +1332,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
      */
     const letIn = (channelId: string, memberId: string, withHistory: boolean, wish = getGroup(channelId).asked[memberId]?.hash) => decideMember(channelId, memberId, () => {
         const { asked: { [memberId]: asked } } = getGroup(channelId);
-        if (asked?.hash !== wish) throw new Error("They asked again in the meantime");
+        if (asked?.hash !== wish) throw new Error(ASKED_AGAIN);
         if (asked?.hasDmKey) {
             // They don't use the one that the user let in instead
             setPair(channelId, memberId, { replacesDm: undefined });
@@ -1569,7 +1572,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const header = readFileHeader(head);
         if (!header) return;
         const found: FoundKey | undefined = getKeys(channelId, header.keyId, time)[0];
-        return found ? { ...startFile(found.key, { channelId, senderId }), epoch: header.epoch, isOutdated: found.isOutdated, sharedBy: found.sharedBy } : "missing";
+        return found ? { ...startFile(found.key, { channelId, senderId }), epoch: header.epoch, keyId: header.keyId, isOutdated: found.isOutdated, sharedBy: found.sharedBy } : "missing";
     };
 
     // Own devices
@@ -1676,6 +1679,14 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         read,
         openFile,
         prepareSend,
+        /** Whether prepareSend already knows everything that it needs */
+        isUpToDate(channelId: string) {
+            const channel = platform.getChannel(channelId);
+            const { isSynced, isSearched, isScheduled, isSyncing } = getRuntime(channelId);
+            if (!channel || isStopped || isScheduled || isSyncing) return false;
+            if (isSecure(channelId) || records[channelId]) return isSynced;
+            return !channel.isGroup || isSearched;
+        },
         /** What prepareSend would refuse right now. It may know more after it read the newest messages */
         getProblem(channelId: string) {
             const channel = platform.getChannel(channelId);

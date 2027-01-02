@@ -33,7 +33,7 @@ const TONES: Record<Tone, { icon: string; color: string; }> = {
 
 let useStyles: (() => Record<"summary" | "other" | "row" | "person" | Tone, object>) | undefined;
 
-function getStyles() {
+export function getStyles() {
     const { colors } = valenced.discord.common.tokens.Tokens.default;
     useStyles ??= valenced.discord.design.Design.createStyles({
         summary: { flexDirection: "row", alignItems: "center", gap: 12, padding: 16, borderRadius: 16, backgroundColor: colors.BACKGROUND_MOD_SUBTLE },
@@ -45,7 +45,7 @@ function getStyles() {
     return useStyles!();
 }
 
-function ToneIcon({ tone, icon = TONES[tone].icon, size }: { tone: Tone; icon?: string; size: number; }) {
+export function ToneIcon({ tone, icon = TONES[tone].icon, size }: { tone: Tone; icon?: string; size: number; }) {
     const { Image } = valenced.react.ReactNative;
     const styles = getStyles();
     const source = valenced.assets.getAssetIdByName(icon);
@@ -322,6 +322,15 @@ export function GroupMenu(chat: Chat) {
             {isSplit(view) && otherChats}
             {waiting.length > 0 && <Section title="Waiting for your answer">{waiting.map(renderRow)}</Section>}
             {(view.state === "in" || view.state === "choose") && <TurnOff {...chat} />}
+            {/* Above the members, so that nobody has to scroll to get out of this */}
+            {!["none", "in", "choose"].includes(view.state) && !isOff && (
+                <>
+                    <Title>{describeNoAnswer(view).title}</Title>
+                    <Body>{describeNoAnswer(view).text}</Body>
+                    {view.state !== "removed" && view.canStart && <Action text="Start a new secure chat" variant="secondary" onPress={() => engine.start(channelId)} />}
+                    <Button text="Turn encryption off here" variant="secondary" onPress={() => setOff(true)} />
+                </>
+            )}
             <Section title="Members">
                 <Row
                     userId={selfId}
@@ -332,14 +341,6 @@ export function GroupMenu(chat: Chat) {
             </Section>
             {view.state !== "none" && <PhrasesEntry storage={chat.storage} />}
             {view.hasChat && view.others.length > 0 && !isSplit(view) && otherChats}
-            {!["none", "in", "choose"].includes(view.state) && !isOff && (
-                <>
-                    <Title>{describeNoAnswer(view).title}</Title>
-                    <Body>{describeNoAnswer(view).text}</Body>
-                    {view.state !== "removed" && view.canStart && <Action text="Start a new secure chat" variant="secondary" onPress={() => engine.start(channelId)} />}
-                    <Button text="Turn encryption off here" variant="secondary" onPress={() => setOff(true)} />
-                </>
-            )}
         </>
     );
 }
