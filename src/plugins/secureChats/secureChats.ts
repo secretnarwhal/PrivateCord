@@ -14,6 +14,7 @@ import { AuthenticationStore, ChannelStore, Constants, MessageStore, Relationshi
 
 import { ACCOUNT, Account, ChatRecord, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "./protocol/engine";
 import { isHidden, MessageKey, parse } from "./protocol/messages";
+import { toRaw } from "./protocol/raw";
 import { describeAttention, needsAnswer } from "./protocol/texts";
 import { disabledChats, getChannelLabel, getDisplayName } from "./store";
 
@@ -31,8 +32,6 @@ const listeners = new Set<() => void>();
 const notify = () => listeners.forEach(listener => listener());
 
 export const random = (length: number) => crypto.getRandomValues(new Uint8Array(length));
-
-const toRaw = ({ id, author, content }: { id: string; author: { id: string; }; content?: string | null; }): RawMessage => ({ id, senderId: author.id, text: content ?? "" });
 
 const getMessages = (channelId: string, query: Record<string, string | number>): Promise<RawMessage[]> =>
     RestAPI.get({ url: Constants.Endpoints.MESSAGES(channelId), query, retries: 2 }).then(({ body }) => body.map(toRaw));

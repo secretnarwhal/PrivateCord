@@ -8,6 +8,7 @@ import { fromBase64, toBase64 } from "../../../src/plugins/secureChats/protocol/
 import { getSendKey } from "../../../src/plugins/secureChats/protocol/dm";
 import { ACCOUNT, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "../../../src/plugins/secureChats/protocol/engine";
 import { isHidden, MessageKey, parse, startFile } from "../../../src/plugins/secureChats/protocol/messages";
+import { toRaw } from "../../../src/plugins/secureChats/protocol/raw";
 import { describeAttention, getLabel, needsAnswer } from "../../../src/plugins/secureChats/protocol/texts";
 import { Message, onModule, showToast } from "../../shared/discord";
 import type { DecryptedFile, Once } from "../../shared/encryptedMedia";
@@ -48,9 +49,6 @@ const getUserId = (): string | undefined => getStores().UserStore.getCurrentUser
 const logError = (error: unknown) => console.error("SecureChats", error);
 
 export const random = (length: number) => fromBase64(callNativeSync("random", length));
-
-const toRaw = ({ id, author, content }: { id: string; author: { id: string; }; content?: string | null; }): RawMessage =>
-    ({ id, senderId: author.id, text: content ?? "" });
 
 const withHttp = <T>(send: (http: any) => Promise<T>) => new Promise<T>((resolve, reject) => {
     // Otherwise messages would wait forever if Discord moved this module

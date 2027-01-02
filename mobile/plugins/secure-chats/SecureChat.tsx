@@ -5,7 +5,7 @@
  */
 
 import { NO_KEY_ID } from "../../../src/plugins/secureChats/protocol/handshake";
-import { WARNINGS } from "../../../src/plugins/secureChats/protocol/texts";
+import { describeOffer } from "../../../src/plugins/secureChats/protocol/texts";
 import { openSheet } from "../../shared/sheets";
 import { Action, Body, Chat, Code, OffWarning, Title, TurnOff } from "./chatParts";
 import { GroupMenu } from "./GroupMenu";
@@ -21,12 +21,12 @@ function Dm(chat: Chat) {
 
     if (state?.offer) {
         const { offer } = state;
-        const { text, accept } = WARNINGS[offer.kind](name, !state.isSecure);
+        const { text, accept, decline } = describeOffer(offer, state, name);
         return (
             <>
                 <Body>{text}{state.isSecure && " Nothing is sent in this chat until you decide."}</Body>
                 <Action text={accept} variant={state.isSecure ? "destructive" : "primary"} onPress={() => engine.accept(channelId, offer)} />
-                <Action text={state.session ? "Keep the old key" : "Not now"} variant="secondary" onPress={() => engine.decline(channelId, offer)} />
+                <Action text={decline} variant="secondary" onPress={() => engine.decline(channelId, offer)} />
             </>
         );
     }

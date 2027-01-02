@@ -18,7 +18,7 @@ import { ReactNode } from "react";
 
 import { DisabledWarning, useAction, VerifySection } from "./chatParts";
 import { GroupView, Member } from "./protocol/engine";
-import { ASKS_AGAIN, describeGroup, describeMember, describeOther, HISTORY, needsAnswer, NO_ANSWER, REMOVE, sortMembers, Tone, WARNINGS } from "./protocol/texts";
+import { ASKS_AGAIN, describeGroup, describeMember, describeNoAnswer, describeOffer, describeOther, HISTORY, isIn, needsAnswer, REMOVE, sortMembers, Tone } from "./protocol/texts";
 import { getEngine } from "./secureChats";
 import { ShieldIcon } from "./ShieldIcon";
 import { disabledChats, getDisplayName } from "./store";
@@ -88,11 +88,11 @@ function Row({ userId, name, children, button }: { userId: string; name: string;
 
 /** There is at most one button, and everything else is on the page of this person */
 function MemberRow({ view, member, open }: PersonProps) {
-    const { id, state, canLetIn, exchange } = member;
+    const { id, canLetIn, exchange } = member;
     const name = getDisplayName(id);
     const hasWarning = exchange?.dm.offer !== undefined;
     const isAsking = needsAnswer(member, view.state);
-    const hasPage = view.state === "in" && (hasWarning || isAsking || state === "in" || state === "verified" || canLetIn);
+    const hasPage = view.state === "in" && (hasWarning || isAsking || isIn(member) || canLetIn);
     return (
         <Row
             userId={id}
@@ -110,7 +110,7 @@ function MemberRow({ view, member, open }: PersonProps) {
                 </>
             }
         >
-            <StatusText {...describeMember(member, view.state)} />
+            <StatusText {...describeMember(member, view.state, view.hasChat)} />
         </Row>
     );
 }
@@ -168,34 +168,35 @@ function RemovePage({ channelId, member: { id }, open }: PersonProps) {
 
 function PersonPage({ channelId, view, member, open }: PersonProps) {
     const { isBusy, run } = useAction();
-    const { id, state, exchange, canLetIn, canCompare } = member;
+    const { id, exchange, canLetIn, canCompare } = member;
     const name = getDisplayName(id);
     const engine = getEngine()!;
     const offer = exchange?.dm.offer;
-    const isIn = state === "in" || state === "verified";
+    const warning = offer && describeOffer(offer, exchange.dm, name);
+    const canRead = isIn(member);
     const isAsking = needsAnswer(member, view.state) && !offer;
     return (
         <PageFrame title={name} memberId={id} onBack={() => open()}>
-            <StatusText {...describeMember(member, view.state)} />
-            {offer && (
+            <StatusText {...describeMember(member, view.state, view.hasChat)} />
+            {warning && (
                 <ErrorCard className={cl("warning")}>
-                    <Paragraph className={Margins.bottom16}>{WARNINGS[offer.kind](name, !exchange.dm.isSecure).text}</Paragraph>
+                    <Paragraph className={Margins.bottom16}>{warning.text}</Paragraph>
                     <Flex flexWrap="wrap">
-                        <Button variant="dangerPrimary" disabled={isBusy} onClick={run(() => engine.accept(exchange.channelId, offer, exchange.partnerId))}>{WARNINGS[offer.kind](name, !exchange.dm.isSecure).accept}</Button>
-                        <Button variant="secondary" disabled={isBusy} onClick={run(() => engine.decline(exchange.channelId, offer, exchange.partnerId))}>{exchange.dm.session ? "Keep the old key" : "Not now"}</Button>
+                        <Button variant="dangerPrimary" disabled={isBusy} onClick={run(() => engine.accept(exchange!.channelId, offer!, exchange!.partnerId))}>{warning.accept}</Button>
+                        <Button variant="secondary" disabled={isBusy} onClick={run(() => engine.decline(exchange!.channelId, offer, exchange!.partnerId))}>{warning.decline}</Button>
                     </Flex>
                 </ErrorCard>
             )}
-            {!offer && !isIn && canLetIn && (
+            {!offer && !canRead && canLetIn && (
                 <div className={cl("choices")}>
                     <Button disabled={isBusy} onClick={() => open({ kind: "let-in", memberId: id })}>Let in</Button>
                     {isAsking && <Button variant="secondary" disabled={isBusy} onClick={run(() => engine.ignore(channelId, id).then(() => open()))}>Ignore</Button>}
                 </div>
             )}
             {isAsking && <Paragraph className={cl("hint")}>If you ignore this, others can still let {name} in.</Paragraph>}
-            {!offer && isIn && exchange && canCompare && <VerifySection channelId={exchange.channelId} memberId={exchange.partnerId} state={exchange.dm} name={name} isGroup />}
-            {!offer && isIn && !canCompare && <Paragraph>You can compare a code with {name} once both of you were online.</Paragraph>}
-            {isIn && (
+            {!offer && canRead && exchange && canCompare && <VerifySection channelId={exchange.channelId} memberId={exchange.partnerId} state={exchange.dm} name={name} isGroup />}
+            {!offer && canRead && !canCompare && <Paragraph>You can compare a code with {name} once both of you were online.</Paragraph>}
+            {canRead && (
                 <Button className={cl("remove")} variant="dangerSecondary" size="small" onClick={() => open({ kind: "remove", memberId: id })}>Remove from this chat…</Button>
             )}
         </PageFrame>
@@ -223,17 +224,17 @@ function OtherChats({ channelId, view }: { channelId: string; view: GroupView; }
                 <Heading tag="h5">{title}</Heading>
                 <Paragraph>{text}</Paragraph>
                 {warning && <Paragraph className={cl("hint")}>{warning}</Paragraph>}
-                <Button size="small" variant={view.hasChat ? "secondary" : "primary"} disabled={isBusy} onClick={run(() => getEngine()!.askToJoin(channelId, other.id))}>Ask to join this one</Button>
+                <Button size="small" variant={view.hasChat ? "secondary" : "primary"} disabled={isBusy} onClick={run(() => getEngine()!.askToJoin(channelId, other.id))}>{view.others.length > 1 || view.hasChat ? "Ask to join this one" : "Ask to join"}</Button>
             </div>
         );
     });
 }
 
 /** Somebody else can answer at the same time, and then a page makes no sense anymore */
-const isPossible = ({ kind }: Page, { state, canLetIn }: Member) => {
-    const isIn = state === "in" || state === "verified";
+const isPossible = ({ kind }: Page, member: Member) => {
+    const { state, canLetIn } = member;
     if (state === "joining" || state === "leaving") return false;
-    return kind === "person" || (kind === "remove" ? isIn : canLetIn && !isIn);
+    return kind === "person" || (kind === "remove" ? isIn(member) : canLetIn && !isIn(member));
 };
 
 /** children are only shown below the list, and not on the page of a person */
@@ -286,10 +287,10 @@ export function GroupMenu({ channelId, children }: { channelId: string; children
             )}
             {view.state !== "none" && view.state !== "in" && !isOff && (
                 <section className={Margins.top16}>
-                    <Heading tag="h4" className={cl("section-title")}>{NO_ANSWER.title}</Heading>
-                    <Paragraph className={Margins.bottom8}>{NO_ANSWER.text}</Paragraph>
+                    <Heading tag="h4" className={cl("section-title")}>{describeNoAnswer(view).title}</Heading>
+                    <Paragraph className={Margins.bottom8}>{describeNoAnswer(view).text}</Paragraph>
                     <div className={cl("choices")}>
-                        {view.state === "out" && <Button variant="secondary" size="small" disabled={isBusy} onClick={run(() => engine.start(channelId))}>Start a new secure chat</Button>}
+                        {view.state !== "removed" && view.canStart && <Button variant="secondary" size="small" disabled={isBusy} onClick={run(() => engine.start(channelId))}>Start a new secure chat</Button>}
                         <Button variant="dangerSecondary" size="small" onClick={() => disabledChats.set(channelId, true)}>Turn encryption off here</Button>
                     </div>
                 </section>

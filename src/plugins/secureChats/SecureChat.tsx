@@ -17,7 +17,7 @@ import { DisabledWarning, TurnOff, useAction, VerifySection } from "./chatParts"
 import { GroupMenu } from "./GroupMenu";
 import { ChatRecord } from "./protocol/engine";
 import { NO_KEY_ID } from "./protocol/handshake";
-import { WARNINGS } from "./protocol/texts";
+import { describeOffer } from "./protocol/texts";
 import { getEngine, hasLoadFailed, useEngine } from "./secureChats";
 import { openSettingsModal } from "./SettingsModal";
 import { disabledChats, getChannelLabel } from "./store";
@@ -40,13 +40,13 @@ function DmSection({ channelId, record }: ChatProps) {
 
     if (state?.offer) {
         const { offer } = state;
-        const { text, accept } = WARNINGS[offer.kind](name, !state.isSecure);
+        const { text, accept, decline } = describeOffer(offer, state, name);
         return (
             <ErrorCard className={cl("warning")}>
                 <Paragraph className={Margins.bottom16}>{text}{state.isSecure && " Nothing is sent in this chat until you decide."}</Paragraph>
                 <Flex>
                     <Button variant={state.isSecure ? "dangerPrimary" : "primary"} disabled={isBusy} onClick={run(() => engine.accept(channelId, offer))}>{accept}</Button>
-                    <Button variant="secondary" disabled={isBusy} onClick={run(() => engine.decline(channelId, offer))}>{state.session ? "Keep the old key" : "Not now"}</Button>
+                    <Button variant="secondary" disabled={isBusy} onClick={run(() => engine.decline(channelId, offer))}>{decline}</Button>
                 </Flex>
             </ErrorCard>
         );

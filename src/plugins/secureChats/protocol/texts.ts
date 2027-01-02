@@ -4,11 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Offer } from "./dm";
+import { DmState, Offer } from "./dm";
 import { GroupView, Member, ReadResult } from "./engine";
 
 /** What to tell the user about an offer. isNew is true if the chat never had a key */
-export const WARNINGS: Record<Offer["kind"], (name: string, isNew: boolean) => { text: string; accept: string; }> = {
+export const WARNINGS: Record<Offer["kind"], (name: string, isNew: boolean) => { text: string; accept: string; decline?: string; }> = {
     new: (name, isNew) => isNew
         ? { text: `${name} wants to start a secure chat with you.`, accept: "Start secure chat" }
         : { text: `${name}'s key changed. They may have a new device or installed Discord again. It could also be somebody who has their account, so ask them in another way, for example in a call.`, accept: "Use the new key" },
@@ -16,9 +16,15 @@ export const WARNINGS: Record<Offer["kind"], (name: string, isNew: boolean) => {
     device: () => ({ text: "Another device of yours uses a different key in this chat. Use it only if you accepted it there.", accept: "Use that key here too" }),
     answer: name => ({ text: `${name} let you in, but with another key than before. They may have a new device or installed Discord again. It could also be somebody who has their account, so ask them in another way, for example in a call.`, accept: "Use the new key" }),
     confirmed: name => ({ text: `${name} uses the key that you didn't want to keep.`, accept: "Use it after all" }),
-    previous: name => ({ text: `${name} still uses the key from before you let them in again. Maybe somebody else asked in their name, so ask them in another way, for example in a call.`, accept: "Use the key from before" }),
+    previous: name => ({ text: `${name} still uses the key from before you let them in again. Maybe somebody else asked in their name, so ask ${name} in another way, for example in a call: did they ask to join again?`, accept: "No, they didn't", decline: "Yes, they did" }),
     unlinked: () => ({ text: "A device of yours that isn't linked started a secure chat here. If that wasn't you, change your Discord password.", accept: "Make a new key" })
 };
+
+/** The question of an offer and its two answers */
+export function describeOffer(offer: Offer, { isSecure, session }: DmState, name: string) {
+    const { text, accept, decline = session ? "Keep the old key" : "Not now" } = WARNINGS[offer.kind](name, !isSecure);
+    return { text, accept, decline };
+}
 
 export const PROBLEMS: Record<Exclude<ReadResult["kind"], "text">, string> = {
     missing: "This device doesn't have the key of this message",
@@ -53,6 +59,7 @@ interface Status {
 const MEMBERS: Record<Member["state"], Status> = {
     verified: { text: "Can read this chat, verified", tone: "good" },
     in: { text: "Can read this chat", tone: "good" },
+    listed: { text: "Should be able to read this chat", tone: "muted" },
     asks: { text: "Wants to join", tone: "question" },
     "asks-again": { text: "Wants to join with a new device", tone: "question" },
     ignored: { text: "Wanted to join, and you ignored that", tone: "muted" },
@@ -63,13 +70,19 @@ const MEMBERS: Record<Member["state"], Status> = {
 };
 
 /** The line under the name of a member */
-export function describeMember({ state, exchange, isWaiting, isUnsafe }: Member, groupState: GroupView["state"]): Status {
+export function describeMember({ state, exchange, isWaiting, isUnsafe, isConnected }: Member, groupState: GroupView["state"], hasChat = true): Status {
     if (exchange?.dm.offer) return { text: "Something changed, so check who this is", tone: "warning" };
     if (groupState === "none") return exchange?.dm.session ? { text: "Can read it right away", tone: "good" } : state === "plugin" ? { text: "Can ask to join", tone: "muted" } : MEMBERS.none;
+    // Who can read depends on the chat that the user chooses
+    if (!hasChat && state === "plugin") return { text: "Has SecureChats", tone: "muted" };
     if (state === "in" && isUnsafe) return { text: "Gets a new key first, because you unlinked a device", tone: "waiting" };
     if (state === "in" && isWaiting) return { text: "Let in, waiting for them to come online", tone: "waiting" };
+    if (state === "in" && !isConnected && groupState === "in") return { text: "Let in, but not connected with you yet", tone: "waiting" };
     return MEMBERS[state];
 }
+
+/** They can be removed, and not be let in */
+export const isIn = ({ state }: Member) => state === "verified" || state === "in";
 
 /** Whether the user has to decide something about this member */
 export const needsAnswer = ({ state, exchange }: Member, groupState: GroupView["state"]) =>
@@ -83,7 +96,7 @@ interface GroupStatus extends Status {
 
 /** The line at the top of the menu of a group */
 export function describeGroup({ state, canAsk, hasAsked, hasChat, others, members }: GroupView): GroupStatus {
-    const readers = members.filter(member => member.state === "in" || member.state === "verified").length + 1;
+    const readers = members.filter(isIn).length + 1;
     const ask = { action: hasAsked ? undefined : "ask", tone: hasAsked ? "waiting" : "muted" } as const;
     switch (state) {
         case "none": return {
@@ -114,10 +127,10 @@ export function describeGroup({ state, canAsk, hasAsked, hasChat, others, member
             ...ask
         };
         case "out": return !hasChat && others.length ? {
-            title: "Which secure chat do you want to join?",
+            title: others.length > 1 ? "Which secure chat do you want to join?" : "Do you want to join this secure chat?",
             text: others.length > 1
                 ? "There are several in this group. If you aren't sure which one is right, ask your friends in another way first."
-                : "This device can't check how it started. If you don't know who started it, ask your friends in another way first.",
+                : "This device can't check how it started. If you aren't sure that it's the right one, ask your friends in another way first.",
             tone: "question"
         } : {
             title: hasAsked ? "You asked to join" : "You can't read this chat yet",
@@ -132,7 +145,7 @@ export function describeOther({ makerId, memberIds }: GroupView["others"][number
     const names = memberIds.map(id => id === selfId ? "you" : getName(id));
     const people = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
     return {
-        title: makerId === selfId ? "Started by you, with another device" : `Started by ${getName(makerId)}`,
+        title: makerId === selfId ? "Yours, from another device" : `${getName(makerId)}'s secure chat`,
         text: makerId === selfId ? `Who can read it: ${people}.` : `According to ${getName(makerId)}, this is who can read it: ${people}.`,
         warning: state === "in" ? "If you ask to join this one, you leave the one that you're in now." : undefined
     };
@@ -156,12 +169,12 @@ export const ASKS_AGAIN = (name: string) => `${name} uses a new device, or insta
 
 export const REMOVE = (name: string) => `${name} won't be able to read new messages, but keeps what they could read before. They stay in the Discord group.`;
 
-export const NO_ANSWER = {
+export const describeNoAnswer = ({ canStart }: GroupView) => ({
     title: "Nobody answers?",
-    text: "Nothing that you write here is sent until you can read this chat. If you turn encryption off, Discord and everybody in this group can read what you write."
-};
+    text: `${canStart ? "You can start a new secure chat and let the others in there. " : ""}Nothing that you write here is sent until you can read this chat. If you turn encryption off, Discord and everybody in this group can read what you write.`
+});
 
-const ORDER: Member["state"][] = ["verified", "in", "joining", "leaving", "plugin", "ignored", "none"];
+const ORDER: Member["state"][] = ["verified", "in", "listed", "joining", "leaving", "plugin", "ignored", "none"];
 
 /** First the ones who can read this chat */
 export const sortMembers = (members: Member[]) => [...members].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));

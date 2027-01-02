@@ -5,7 +5,7 @@
  */
 
 import { GroupView, Member } from "../../../src/plugins/secureChats/protocol/engine";
-import { ASKS_AGAIN, describeGroup, describeMember, describeOther, HISTORY, needsAnswer, NO_ANSWER, REMOVE, sortMembers, Tone, WARNINGS } from "../../../src/plugins/secureChats/protocol/texts";
+import { ASKS_AGAIN, describeGroup, describeMember, describeNoAnswer, describeOffer, describeOther, HISTORY, isIn, needsAnswer, REMOVE, sortMembers, Tone } from "../../../src/plugins/secureChats/protocol/texts";
 import { Action, Body, Chat, Code, OffWarning, Title, TurnOff } from "./chatParts";
 import { getDisplayName, getEngine, getUser } from "./secureChats";
 
@@ -105,17 +105,17 @@ function Row({ userId, name, status, button, onPress }: {
 function MemberRow({ view, member, open }: PersonProps) {
     const { Button, Text } = valenced.discord.design.Design;
     const { TouchableOpacity } = valenced.react.ReactNative;
-    const { id, state, canLetIn, exchange } = member;
+    const { id, canLetIn, exchange } = member;
     const name = getDisplayName(id);
     const hasWarning = exchange?.dm.offer !== undefined;
     const canAnswer = needsAnswer(member, view.state) && canLetIn;
     const openPerson = () => open({ kind: "person", memberId: id });
-    const hasPage = view.state === "in" && (hasWarning || canLetIn || state === "in" || state === "verified" || needsAnswer(member, view.state));
+    const hasPage = view.state === "in" && (hasWarning || canLetIn || isIn(member) || needsAnswer(member, view.state));
     return (
         <Row
             userId={id}
             name={name}
-            status={describeMember(member, view.state)}
+            status={describeMember(member, view.state, view.hasChat)}
             onPress={hasPage ? openPerson : undefined}
             button={hasWarning
                 ? hasPage && <Button size="sm" variant="destructive" text="Check" accessibilityLabel={`Check ${name}`} onPress={openPerson} />
@@ -191,12 +191,12 @@ function Warning({ member: { id, exchange } }: PersonProps) {
     const engine = getEngine()!;
     const { channelId, partnerId, dm } = exchange!;
     const offer = dm.offer!;
-    const { text, accept } = WARNINGS[offer.kind](getDisplayName(id), !dm.isSecure);
+    const { text, accept, decline } = describeOffer(offer, dm, getDisplayName(id));
     return (
         <>
             <Body>{text}</Body>
             <Action text={accept} variant="destructive" onPress={() => engine.accept(channelId, offer, partnerId)} />
-            <Action text={dm.session ? "Keep the old key" : "Not now"} variant="secondary" onPress={() => engine.decline(channelId, offer, partnerId)} />
+            <Action text={decline} variant="secondary" onPress={() => engine.decline(channelId, offer, partnerId)} />
         </>
     );
 }
@@ -204,26 +204,26 @@ function Warning({ member: { id, exchange } }: PersonProps) {
 function PersonPage(props: PersonProps) {
     const { channelId, view, member, open } = props;
     const { Button, Text } = valenced.discord.design.Design;
-    const { id, state, exchange, canLetIn, canCompare } = member;
+    const { id, exchange, canLetIn, canCompare } = member;
     const name = getDisplayName(id);
     const offer = exchange?.dm.offer;
-    const isIn = state === "in" || state === "verified";
+    const canRead = isIn(member);
     const isAsking = needsAnswer(member, view.state) && !offer;
     return (
         <PageFrame title={name} memberId={id} onBack={() => open()}>
-            <StatusText {...describeMember(member, view.state)} />
+            <StatusText {...describeMember(member, view.state, view.hasChat)} />
             {offer && <Warning {...props} />}
-            {!offer && !isIn && canLetIn && <Button text="Let in" onPress={() => open({ kind: "let-in", memberId: id })} />}
+            {!offer && !canRead && canLetIn && <Button text="Let in" onPress={() => open({ kind: "let-in", memberId: id })} />}
             {isAsking && (
                 <>
                     <Action text="Ignore" variant="secondary" onPress={() => getEngine()!.ignore(channelId, id).then(() => open())} />
                     <Text variant="text-sm/medium" color="text-muted">If you ignore this, others can still let {name} in.</Text>
                 </>
             )}
-            {!offer && isIn && (exchange && canCompare
+            {!offer && canRead && (exchange && canCompare
                 ? <Code channelId={exchange.channelId} memberId={exchange.partnerId} state={exchange.dm} name={name} isGroup />
                 : <Body>You can compare a code with {name} once both of you were online.</Body>)}
-            {isIn && <Button text="Remove from this chat…" variant="secondary" onPress={() => open({ kind: "remove", memberId: id })} />}
+            {canRead && <Button text="Remove from this chat…" variant="secondary" onPress={() => open({ kind: "remove", memberId: id })} />}
         </PageFrame>
     );
 }
@@ -255,7 +255,7 @@ function OtherChats({ channelId, view }: { channelId: string; view: GroupView; }
                         <Text variant="text-md/semibold" color="text-default">{title}</Text>
                         <Body>{text}</Body>
                         {warning && <Text variant="text-sm/medium" color="text-muted">{warning}</Text>}
-                        <Action text="Ask to join this one" variant={view.hasChat ? "secondary" : undefined} onPress={() => getEngine()!.askToJoin(channelId, other.id)} />
+                        <Action text={view.others.length > 1 || view.hasChat ? "Ask to join this one" : "Ask to join"} variant={view.hasChat ? "secondary" : undefined} onPress={() => getEngine()!.askToJoin(channelId, other.id)} />
                     </View>
                 );
             })}
@@ -264,10 +264,10 @@ function OtherChats({ channelId, view }: { channelId: string; view: GroupView; }
 }
 
 /** Somebody else can answer at the same time, and then a page makes no sense anymore */
-const isPossible = ({ kind }: Page, { state, canLetIn }: Member) => {
-    const isIn = state === "in" || state === "verified";
+const isPossible = ({ kind }: Page, member: Member) => {
+    const { state, canLetIn } = member;
     if (state === "joining" || state === "leaving") return false;
-    return kind === "person" || (kind === "remove" ? isIn : canLetIn && !isIn);
+    return kind === "person" || (kind === "remove" ? isIn(member) : canLetIn && !isIn(member));
 };
 
 export function GroupMenu(chat: Chat) {
@@ -317,9 +317,9 @@ export function GroupMenu(chat: Chat) {
             {view.state === "in" && <TurnOff {...chat} />}
             {view.state !== "none" && view.state !== "in" && !isOff && (
                 <>
-                    <Title>{NO_ANSWER.title}</Title>
-                    <Body>{NO_ANSWER.text}</Body>
-                    {view.state === "out" && <Action text="Start a new secure chat" variant="secondary" onPress={() => engine.start(channelId)} />}
+                    <Title>{describeNoAnswer(view).title}</Title>
+                    <Body>{describeNoAnswer(view).text}</Body>
+                    {view.state !== "removed" && view.canStart && <Action text="Start a new secure chat" variant="secondary" onPress={() => engine.start(channelId)} />}
                     <Button text="Turn encryption off here" variant="secondary" onPress={() => setOff(true)} />
                 </>
             )}

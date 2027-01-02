@@ -25,7 +25,7 @@ const MAX_KEYS = 1000;
 /** So that somebody who shares keys can't fill the disk */
 const MAX_SHARED_KEYS = 200;
 const MAX_PROOF_KEYS = 10;
-/** People that were taken out, and the keys since then */
+/** People who aren't in anymore, and the keys since then */
 const MAX_OUT = 200;
 const MAX_KEYS_SINCE = 50;
 /** The numbers are only for people, the order in the chat decides */
@@ -72,6 +72,24 @@ export interface NextKey {
     isLocked?: boolean;
 }
 
+/**
+ * Who is in a secure chat. This follows only from messages that everybody can see, in their order, so all devices that read
+ * the same messages know the same, no matter when they read them and which keys they have
+ */
+interface Roster {
+    /** Missing for the last key of version 1.1 */
+    keyId?: string;
+    /** The list of the newest key */
+    allowedIds: string[];
+    /**
+     * Who was removed or left, and the keys since then. If they are in a newer list, its maker decided that again,
+     * except if the key replaces one from before they were out. Then the maker didn't know about it yet
+     */
+    out: Record<string, string[]>;
+    /** Ids of all keys so far. Another one that is replaced was deleted from the chat, and its maker knew more than this device */
+    seen: string[];
+}
+
 /** Another secure chat in the same group. Only the user can decide to go there */
 export interface OtherChat extends NextKey {
     /** Who says that these people are in */
@@ -79,6 +97,8 @@ export interface OtherChat extends NextKey {
     creatorId: string;
     head: Uint8Array;
     allowedIds: string[];
+    out: Roster["out"];
+    seen: Roster["seen"];
     /** The message with this key. Missing if this device used that chat before */
     message?: { id: string; senderId: string; text: string; };
 }
@@ -97,6 +117,8 @@ export interface Asked {
     messageId: string;
     /** They still have the key with this user. Otherwise it's a new device, or somebody else */
     hasKey: boolean;
+    /** It showed the key of the 1:1 chat, which the user replaced for this group, see Pair.replacesDm */
+    hasDmKey?: boolean;
     isIgnored?: boolean;
     /** The user was told, so another wish of the same person is nothing new */
     isAnnounced?: boolean;
@@ -135,8 +157,9 @@ export interface Pair {
 export interface Join {
     /** The private keys that members can answer with. Gone once the user is in, or after a month */
     pending: Pending[];
-    /** When the newest one was made */
+    /** When the newest one was made, and when the user first asked */
     time: number;
+    since: number;
     /** Replies that aren't used for anything until their sender also lets the user in */
     answers: { memberId: string; text: string; id: string; }[];
     count: number;
@@ -156,7 +179,7 @@ export interface GroupChat {
     seen: string[];
     /** Hashes of the wishes to join so far */
     seenJoins: string[];
-    /** Keys that nobody who was removed since then has. Proofs are made with these */
+    /** Keys that only people who are in have. Proofs are made with these, so there are none as long as somebody else has the newest key */
     proofKeys: string[];
     /** From a linked device, until there is the rest of it */
     linked?: { keyId: string; key: Uint8Array; };
@@ -167,11 +190,10 @@ export interface GroupChat {
     changes: Record<string, Change>;
     /** Who was let in, but has no copy of the newest key that they can open. Whoever can gives them one */
     lacking: string[];
-    /**
-     * Who was removed or left, and the keys that were made by somebody who knew that.
-     * A key that has them again counts as letting them in only if it replaces one of those
-     */
-    out: Record<string, string[]>;
+    /** See Roster */
+    out: Roster["out"];
+    /** Who was out at some point since the current key. Only a newer key that this device can open shows that somebody really let them in again */
+    doubted: string[];
     /** Members that were seen using this plugin */
     withPlugin: string[];
     join?: Join;
@@ -191,38 +213,35 @@ export interface GroupChat {
 }
 
 export const createGroup = (): GroupChat => ({
-    keys: [], made: [], seen: [], seenJoins: [], proofKeys: [], pairs: {}, asked: {}, changes: {}, lacking: [], out: {}, others: [], withPlugin: [], isSecure: false, isStale: false, since: 0, messages: 0
+    keys: [], made: [], seen: [], seenJoins: [], proofKeys: [], pairs: {}, asked: {}, changes: {}, lacking: [], out: {}, doubted: [], others: [], withPlugin: [], isSecure: false, isStale: false, since: 0, messages: 0
 });
 
 /** Takes what versions before 1.2 saved */
-export function upgradeGroup(saved: any): GroupChat {
+export function upgradeGroup(saved: any, userId: string): GroupChat {
     if (saved.pairs) return { ...createGroup(), ...saved };
     const { keys = [], isSecure = false, state } = saved;
-    return { ...createGroup(), keys, isSecure, seen: state?.seen ?? [], legacyIds: state?.session?.readerIds };
+    return { ...createGroup(), keys, isSecure, seen: state?.seen ?? [], legacyIds: state?.session && addId(state.session.readerIds, userId) };
 }
 
 const sortIds = (ids: string[]) => Array.from(new Set(ids)).sort((a, b) => BigInt(a) < BigInt(b) ? -1 : 1);
 const without = <T>(record: Record<string, T>, ...names: string[]) => Object.fromEntries(Object.entries(record).filter(([name]) => !names.includes(name)));
+const addIds = (ids: string[], added: string[] = []) => added.reduce(addId, ids);
 export const addId = (ids: string[], added: string) => ids.includes(added) ? ids : [...ids, added];
 
 /** The newest list that is known, also if this device can't open its key. Undefined if no chat is followed yet */
 export const getList = ({ current, next, legacyIds }: GroupChat): string[] | undefined => next?.allowedIds ?? current?.allowedIds ?? legacyIds;
 
-/**
- * Whether the newest key has somebody who was removed or left before that, without a new decision about it.
- * Somebody who isn't in can't judge that, and asks everybody in the list
- */
-export const isBack = (group: GroupChat, memberId: string) => {
-    const { current, out } = group;
-    return current !== undefined && memberId in out && getList(group)!.includes(memberId);
-};
+const isIn = ({ allowedIds, out }: Pick<Roster, "allowedIds" | "out">, memberId: string) => allowedIds.includes(memberId) && !(memberId in out);
 
-/** The newest list decides about everything that somebody sends, and nobody is in again without a tap */
-export const isReader = (group: GroupChat, memberId: string) => getList(group)?.includes(memberId) === true && !isBack(group, memberId);
+/** The newest list decides about everything that somebody sends, and nobody is in again without a new decision */
+export const isReader = (group: GroupChat, memberId: string) => isIn({ allowedIds: getList(group) ?? [], out: group.out }, memberId);
 
-/** A newer list that can't be checked isn't enough to use a key from somebody that the last real one didn't have */
-export const canFollow = (group: GroupChat, memberId: string) =>
-    isReader(group, memberId) && (!group.current || group.current.allowedIds.includes(memberId));
+/** What this device can't check isn't enough to use a key from somebody, or to let them in with an own one */
+const isTrusted = ({ current, doubted }: GroupChat, memberId: string) => !current || current.allowedIds.includes(memberId) && !doubted.includes(memberId);
+export const canFollow = (group: GroupChat, memberId: string) => isReader(group, memberId) && isTrusted(group, memberId);
+
+/** Whether this device has the newest key and the user is in */
+export const isActive = (group: GroupChat, userId: string) => group.current !== undefined && !group.next && isReader(group, userId);
 
 // GROUP_KEY and GROUP_SHARE
 
@@ -374,8 +393,8 @@ export function addGroupKeys(group: GroupChat, ...keys: GroupKey[]): GroupChat {
 const toReadOnly = ({ epoch, keyId, secret }: MessageKey, until: number): GroupKey => ({ epoch, keyId, secret, until });
 
 /** What the user decided goes on until somebody builds on a key with it */
-function updateChange(change: Change, userId: string, { keyId, replaces, allowedIds }: GroupSession): Change | undefined {
-    const isDone = allowedIds.includes(userId) === change.isLetIn;
+function updateChange(change: Change, userId: string, { keyId, replaces, allowedIds }: GroupSession, out: Roster["out"]): Change | undefined {
+    const isDone = isIn({ allowedIds, out }, userId) === change.isLetIn;
     const isSharing = isDone && change.withHistory === true && !change.isShared;
     if (change.keyId === undefined) return isDone ? { ...change, keyId } : change;
     // Somebody who knew about it made this one, so it is their decision now
@@ -387,23 +406,50 @@ function updateChange(change: Change, userId: string, { keyId, replaces, allowed
 const keepChanges = ({ changes, seen }: GroupChat, { replaces, allowedIds }: GroupKeyMessage): GroupChat["changes"] =>
     Object.fromEntries(Object.entries(changes).filter(([member, { isLetIn, keyId }]) => !isLetIn || allowedIds.includes(member) || keyId !== replaces && seen.includes(replaces)));
 
-/** Remembers who was taken out. Keys that can't be opened count for that too, but only one that can be used shows that somebody let them in again */
-function updateOut(group: GroupChat, { keyId, replaces, allowedIds }: Pick<GroupKeyMessage, "keyId" | "replaces" | "allowedIds">, userId: string, isUsed: boolean): GroupChat["out"] {
-    const removed = (getList(group) ?? []).filter(it => it !== userId && !allowedIds.includes(it) && !group.out[it]);
-    const all = [...Object.entries(group.out), ...removed.map((it): [string, string[]] => [it, []])];
-    return Object.fromEntries(all.flatMap(([member, keyIds]): [string, string[]][] => {
-        if (!allowedIds.includes(member)) return [[member, [...keyIds, keyId].slice(-MAX_KEYS_SINCE)]];
-        // Its maker knew that they were out
-        return isUsed && keyIds.includes(replaces) ? [] : [[member, keyIds]];
-    }).slice(-MAX_OUT));
+/** The ones who aren't in the Discord group go first, because somebody could make them up. If they really come back, Discord says so in the chat */
+const limitOut = (out: [string, string[]][], userIds: string[]): Roster["out"] => {
+    const isHere = ([member]: [string, string[]]) => userIds.includes(member);
+    return Object.fromEntries((out.length > MAX_OUT ? [...out.filter(it => !isHere(it)), ...out.filter(isHere)] : out).slice(-MAX_OUT));
+};
+
+/** What a new key says about who is out. userIds: who is in the Discord group */
+function countKey({ allowedIds: before, out, seen }: Roster, { keyId, replaces, allowedIds }: Pick<GroupKeyMessage, "keyId" | "replaces" | "allowedIds">, userIds: string[]): Roster["out"] {
+    const known = [...Object.entries(out), ...before.filter(it => !(it in out)).map((it): [string, undefined] => [it, undefined])];
+    return limitOut(known.flatMap(([member, keyIds]): [string, string[]][] => {
+        if (!allowedIds.includes(member)) return [[member, [...keyIds ?? [], keyId].slice(-MAX_KEYS_SINCE)]];
+        return keyIds && !keyIds.includes(replaces) && seen.includes(replaces) ? [[member, keyIds]] : [];
+    }), userIds);
 }
 
-function useKey(group: GroupChat, session: GroupSession, senderId: string, userId: string, time: number, now: number): GroupChat {
+/** The same for people who left the Discord group or were added to it. Somebody who still has the newest key needs a key without them first */
+const countMoved = ({ keyId, allowedIds, out }: Omit<Roster, "seen">, memberIds: string[], userIds: string[]): Roster["out"] =>
+    limitOut(Object.entries({ ...out, ...Object.fromEntries(memberIds.map(it => [it, allowedIds.includes(it) || !keyId ? [] : [keyId]])) }), userIds);
+
+/** Whoever is out may have the current key */
+const updateTrust = (group: GroupChat): GroupChat => {
+    const lost = group.current?.allowedIds.filter(it => it in group.out) ?? [];
+    return lost.length ? { ...group, proofKeys: [], doubted: Array.from(new Set([...group.doubted, ...lost])) } : group;
+};
+
+/** Discord says in the chat that these people left the group or were added to it. Everything about them starts from the beginning */
+export function handleMoved(group: GroupChat, memberIds: string[], userId: string, userIds: string[]): GroupChat {
+    const allowedIds = getList(group);
+    return updateTrust({
+        ...group,
+        out: allowedIds ? countMoved({ keyId: getNewest(group)?.keyId, allowedIds, out: group.out }, memberIds, userIds) : group.out,
+        others: group.others.map(chat => ({ ...chat, out: countMoved(chat, memberIds, userIds) })),
+        asked: without(group.asked, ...memberIds),
+        changes: without(group.changes, ...memberIds),
+        join: memberIds.includes(userId) ? undefined : group.join
+    });
+}
+
+function useKey(group: GroupChat, session: GroupSession, time: number, now: number): GroupChat {
     const { current, keys, out } = group;
     const { allowedIds, keyId } = session;
     const isContinued = current !== undefined && isSubset(current.allowedIds, allowedIds);
     const changes = Object.entries(group.changes).flatMap(([member, change]) => {
-        const updated = updateChange(change, member, session);
+        const updated = updateChange(change, member, session, out);
         return updated ? [[member, updated]] : [];
     });
     return addGroupKeys({
@@ -411,11 +457,10 @@ function useKey(group: GroupChat, session: GroupSession, senderId: string, userI
         current: session,
         next: undefined,
         keys: keys.filter(key => key.keyId !== keyId).map(key => key.until ? key : { ...key, until: time }),
-        proofKeys: isContinued ? [...group.proofKeys, keyId].slice(-MAX_PROOF_KEYS) : [keyId],
+        proofKeys: allowedIds.some(it => it in out) ? [] : isContinued ? [...group.proofKeys, keyId].slice(-MAX_PROOF_KEYS) : [keyId],
         linked: undefined,
         changes: Object.fromEntries(changes),
-        // The user asked them
-        out: current ? out : without(out, senderId),
+        doubted: [],
         // Nobody else can answer it after this, so nobody can pretend that they did
         join: undefined,
         isUnclear: undefined,
@@ -427,10 +472,18 @@ function useKey(group: GroupChat, session: GroupSession, senderId: string, userI
     }, toReadOnly(session, 0));
 }
 
+const toNext = ({ epoch, keyId, creatorId, head, allowedIds }: Pick<GroupKeyMessage, "epoch" | "keyId" | "creatorId" | "head" | "allowedIds">, time: number, since: number) => ({ epoch, keyId, time, since, creatorId, head, allowedIds });
+
+/** The newest key with a list */
+const getNewest = ({ current, next, since }: GroupChat): ReturnType<typeof toNext> | undefined =>
+    next?.head ? { ...next, head: next.head, creatorId: next.creatorId!, allowedIds: next.allowedIds! } : current && toNext(current, since, since);
+
 /** The user asks to be let in again, so from now on this is like the first time: the others decide who is in. What could be read stays readable */
 export const stopReading = (group: GroupChat, time: number): GroupChat => ({
     ...group,
     current: undefined,
+    next: getNewest(group),
+    doubted: [],
     keys: group.keys.map(key => key.until ? key : { ...key, until: time }),
     changes: {},
     lacking: []
@@ -438,21 +491,36 @@ export const stopReading = (group: GroupChat, time: number): GroupChat => ({
 
 /** Stops following a chat, because the user chose another one */
 function leaveChat(group: GroupChat, time: number): GroupChat {
-    const { current, next, others } = group;
-    const left = next?.head ? next : current;
+    const { others, out, seen } = group;
+    const left = getNewest(group);
     return {
         ...stopReading(group, time),
         next: undefined,
-        others: left ? addChat(others, { epoch: left.epoch, keyId: left.keyId, time, since: time, creatorId: left.creatorId!, makerId: left.creatorId!, head: left.head!, allowedIds: left.allowedIds! }) : others,
+        out: {},
+        others: left ? [...others.filter(({ makerId }) => makerId !== left.creatorId), { ...left, makerId: left.creatorId, out, seen: seen.slice(-MAX_KEYS_SINCE) }] : others,
         legacyIds: undefined
     };
 }
 
-/** There is one for everybody who started one. Somebody who is in another one uses this one now */
-const addChat = (others: OtherChat[], chat: OtherChat) =>
-    [...others.filter(({ makerId, allowedIds }) => makerId !== chat.makerId && !allowedIds.includes(chat.makerId)), chat].slice(-MAX_MEMBERS);
+/** Whether a key can come after this one in the same chat */
+const isNext = (newest: { epoch: number; }, { replaces, epoch }: Pick<GroupKeyMessage, "replaces" | "epoch">) => !isZero(replaces) && epoch <= newest.epoch + MAX_EPOCH_STEP;
 
-const toNext = ({ epoch, keyId, creatorId, head, allowedIds }: GroupKeyMessage, time: number, since: number) => ({ epoch, keyId, time, since, creatorId, head, allowedIds });
+/** The one of the other chats that a key belongs to */
+function findOther(others: OtherChat[], message: GroupKeyMessage): OtherChat | undefined {
+    const possible = others.filter(chat => isIn(chat, message.senderId) && isNext(chat, message));
+    return others.find(({ keyId }) => keyId === message.keyId) ?? possible.find(({ keyId }) => keyId === message.replaces) ?? possible[0];
+}
+
+const getOut = (before: OtherChat | undefined, message: GroupKeyMessage, userIds: string[]) =>
+    !before ? {} : before.keyId === message.keyId ? before.out : countKey(before, message, userIds);
+
+/** Somebody who is in one of the other chats goes on with that one, and everybody else starts an own one. Nobody uses more than one */
+function addChat(others: OtherChat[], message: GroupKeyMessage, { time, now, message: raw, userIds = [] }: KeyContext): OtherChat[] {
+    const before = findOther(others, message);
+    const seen = addId(before?.seen ?? [], message.keyId).slice(-MAX_KEYS_SINCE);
+    const chat = { ...toNext(message, time, now), makerId: message.senderId, message: raw, out: getOut(before, message, userIds), seen };
+    return [...others.filter(it => it !== before && it.makerId !== message.senderId), chat].slice(-MAX_MEMBERS);
+}
 
 /** The user has this key from before, so a message with it can only be a repeated one */
 export const isReplaced = ({ keys, linked }: GroupChat, keyId: string) => keyId !== linked?.keyId && keys.some(key => key.keyId === keyId && key.until > 0);
@@ -464,39 +532,38 @@ export interface KeyContext {
     now: number;
     /** The message itself, for chats that the user can choose later */
     message?: OtherChat["message"];
+    /** Who is in the Discord group */
+    userIds?: string[];
     /** If no chat is followed yet: the keys of the only one in this group, see findChat */
     start?: string[];
 }
 
 /** Call this for each group key in the order of the chat. The newest one counts, if its sender was let in, so everybody uses the same one */
-export function handleGroupKey(before: GroupChat, message: GroupKeyMessage, opened: Opened | undefined, { userId, time, now, start = [], message: raw }: KeyContext): GroupChat {
-    const { keyId, senderId, replaces, allowedIds, epoch, wraps } = message;
-    if (before.seen.includes(keyId) || isReplaced(before, keyId)) return before;
-    const isMade = before.made.some(it => it.keyId === keyId);
+export function handleGroupKey(before: GroupChat, message: GroupKeyMessage, opened: Opened | undefined, context: KeyContext): GroupChat {
+    const { userId, time, now, start = [], userIds = [] } = context;
+    const { keyId, senderId, allowedIds, wraps } = message;
+    if (before.seen.includes(keyId) || before.others.some(chat => chat.seen.includes(keyId)) || isReplaced(before, keyId)) return before;
+    const made = before.made.filter(it => it.keyId !== keyId);
+    const isMade = made.length < before.made.length;
     const isRestart = before.restart === keyId;
     const group = isRestart ? leaveChat(before, time) : before;
-    const { current, next, linked } = group;
     const list = getList(group);
-    const last = next?.head ? next : current;
-    const isNext = last ? !isZero(replaces) && epoch <= last.epoch + MAX_EPOCH_STEP : true;
-    const isCounted = isRestart || (list ? isReader(group, senderId) && isNext : start.includes(keyId) || linked?.keyId === keyId);
+    const newest = getNewest(group);
+    const isCounted = isRestart || (list ? isReader(group, senderId) && (!newest || isNext(newest, message)) : start.includes(keyId) || group.linked?.keyId === keyId);
     if (!isCounted) {
-        if (isMade || list?.includes(senderId)) return { ...group, made: group.made.filter(it => it.keyId !== keyId) };
-        return { ...group, isSecure: true, isUnclear: list ? undefined : true, others: addChat(group.others, { ...toNext(message, time, now), makerId: senderId, message: raw }) };
+        // Somebody who is out can start another one, but not go on with this one
+        const isOther = isZero(message.replaces) || findOther(group.others, message) !== undefined;
+        if (isMade || isReader(group, senderId) || !isOther && (list?.includes(senderId) || senderId in group.out)) return { ...group, made };
+        return { ...group, isSecure: true, isUnclear: list ? undefined : true, others: addChat(group.others, message, context) };
     }
 
+    const other = list ? undefined : findOther(group.others, message);
+    const out = list ? countKey({ ...group, allowedIds: list }, message, userIds) : getOut(other, message, userIds);
+    const seen = [...addIds(group.seen, other?.seen), keyId].slice(-MAX_SEEN);
     // Those who were in already and ask again still wait for an answer
-    const asked = without(group.asked, ...allowedIds.filter(member => group.changes[member] || !list?.includes(member)));
-    const canUse = opened?.isCurrent === true && (!current || current.allowedIds.includes(senderId));
-    const counted: GroupChat = {
-        ...group,
-        asked,
-        seen: [...group.seen, keyId].slice(-MAX_SEEN),
-        made: group.made.filter(it => it.keyId !== keyId),
-        changes: keepChanges(group, message),
-        out: updateOut(group, message, userId, canUse)
-    };
-    if (canUse) return useKey(counted, opened.session, senderId, userId, time, now);
+    const asked = without(group.asked, ...allowedIds.filter(member => !(member in out) && (group.changes[member] || !isReader(group, member))));
+    const counted = updateTrust({ ...group, asked, seen, made, out, changes: keepChanges(group, message), others: group.others.filter(it => it !== other) });
+    if (opened?.isCurrent && (!list || canFollow(group, senderId))) return useKey(counted, opened.session, time, now);
 
     const isLocked = opened === undefined && senderId !== userId && wraps.some(({ recipientId }) => recipientId === userId);
     const waiting: GroupChat = { ...counted, isSecure: true, isUnclear: undefined, next: { ...toNext(message, time, now), isLocked } };
@@ -505,51 +572,60 @@ export function handleGroupKey(before: GroupChat, message: GroupKeyMessage, open
 }
 
 /** A copy of a key that is already in the chat, from somebody else who has it */
-export function handleGroupShare(group: GroupChat, message: GroupKeyMessage, opened: Opened | undefined, { userId, time, now, message: raw }: KeyContext): GroupChat {
-    const { keyId, senderId } = message;
-    const { current, next, linked } = group;
+export function handleGroupShare(group: GroupChat, message: GroupKeyMessage, opened: Opened | undefined, context: KeyContext): GroupChat {
+    const { userId, time, now, userIds = [] } = context;
+    const { keyId, senderId, epoch } = message;
+    const { current, next, linked, others } = group;
     if (current?.keyId === keyId) return group;
-    if (!getList(group) && linked?.keyId !== keyId) {
-        return senderId === userId || !raw || isReplaced(group, keyId) ? group : { ...group, isSecure: true, isUnclear: true, others: addChat(group.others, { ...toNext(message, time, now), makerId: senderId, message: raw }) };
+    const list = getList(group);
+    if (!list && linked?.keyId !== keyId) {
+        const isOlder = others.some(chat => chat.keyId !== keyId && (chat.seen.includes(keyId) || chat.epoch > epoch && isIn(chat, senderId)));
+        if (senderId === userId || !context.message || isOlder || isReplaced(group, keyId)) return group;
+        return { ...group, isSecure: true, isUnclear: true, others: addChat(others, message, context) };
     }
-    if (!opened || getList(group) && !canFollow(group, senderId)) return group;
+    if (!opened || list && !canFollow(group, senderId)) return group;
     const isExpected = (current || next?.head ? next : linked)?.keyId === keyId;
     if (isExpected && opened.isCurrent) {
-        const known = { ...group, seen: addId(group.seen, keyId) };
-        return useKey({ ...known, out: updateOut(known, message, userId, true) }, opened.session, senderId, userId, next?.time ?? time, now);
+        // It counts only once, and only now if its own message is missing
+        const other = findOther(others, message);
+        const out = next?.head ? group.out : list ? countKey({ ...group, allowedIds: list }, message, userIds) : getOut(other, message, userIds);
+        return useKey({ ...group, seen: addId(addIds(group.seen, other?.seen), keyId), out, others: list ? others : others.filter(it => it !== other) }, opened.session, next?.time ?? time, now);
     }
     return isExpected || group.seen.includes(keyId) ? addGroupKeys(group, toReadOnly(opened.session, time)) : group;
 }
 
 /** The user decided to follow this chat instead. Its key may be usable right away, see OtherChat.message */
-export function chooseChat(group: GroupChat, { makerId: _, message: __, ...chat }: OtherChat, now: number): GroupChat {
+export function chooseChat(group: GroupChat, chat: OtherChat, now: number): GroupChat {
     const left = leaveChat(group, now);
-    return { ...left, isUnclear: undefined, next: { ...chat, since: now }, seen: addId(left.seen, chat.keyId), others: left.others.filter(({ keyId }) => keyId !== chat.keyId) };
+    return { ...left, isUnclear: undefined, next: toNext(chat, chat.time, now), out: chat.out, seen: addId(addIds(left.seen, chat.seen), chat.keyId), others: left.others.filter(({ keyId }) => keyId !== chat.keyId) };
 }
 
 /**
  * For a device that sees a group for the first time: the keys of the chat that is used there. Undefined if its start isn't in these messages,
- * if there are texts that don't belong to it, or if other people use another one. Then the user has to choose
+ * if there are texts that don't belong to it, if nobody is in it anymore, or if other people use another one. Then the user has to choose
  */
-export function findChat(messages: { senderId: string; text: string; }[], channelId: string): string[] | undefined {
+export function findChat(messages: { senderId: string; text: string; isEdited?: boolean; movedIds?: string[]; }[], channelId: string, userIds: string[]): string[] | undefined {
     const known = new Set<string>();
     const keyIds: string[] = [];
     const rivals: string[] = [];
-    let list: string[] | undefined;
-    let last = 0;
-    for (const { senderId, text } of messages) {
+    let chat: Roster & { epoch: number; } | undefined;
+    for (const { senderId, text, isEdited, movedIds } of messages) {
+        if (chat && movedIds) chat = { ...chat, out: countMoved(chat, movedIds, userIds) };
+        // Somebody could have edited an older one with a newer key
+        if (movedIds || isEdited) continue;
         try {
             const parsed = parse(text);
             if (parsed?.type === Type.Text && !known.has(readText(parsed.bytes).keyId)) return;
             if (parsed?.type !== Type.GroupKey) continue;
-            const { keyId, replaces, epoch, allowedIds } = readGroupKey(parsed.bytes, Type.GroupKey, channelId, senderId);
-            if (!list && !isZero(replaces)) return;
-            const isNext = !list || list.includes(senderId) && !isZero(replaces) && epoch <= last + MAX_EPOCH_STEP;
-            if (isNext && !known.has(keyId)) {
+            const message = readGroupKey(parsed.bytes, Type.GroupKey, channelId, senderId);
+            const { keyId, replaces, epoch, allowedIds } = message;
+            if (!chat && !isZero(replaces)) return;
+            if (!chat || isIn(chat, senderId) && isNext(chat, message)) {
+                if (known.has(keyId)) continue;
                 keyIds.push(keyId);
-                list = allowedIds;
-                last = epoch;
-            } else if (!isNext && !isZero(replaces)) {
+                chat = { keyId, epoch, allowedIds, out: chat ? countKey(chat, message, userIds) : {}, seen: keyIds };
+            } else if (!isZero(replaces) && !(senderId in chat.out && known.has(replaces))) {
+                // A key that let them in could be missing. Otherwise they just go on with one from before they were out
                 rivals.push(senderId);
             }
             known.add(keyId);
@@ -557,7 +633,9 @@ export function findChat(messages: { senderId: string; text: string; }[], channe
             // Invalid messages change nothing
         }
     }
-    return list && rivals.every(it => list!.includes(it)) ? keyIds : undefined;
+    // If everybody in there left, nobody can let the user in
+    const isUsed = chat?.allowedIds.some(it => isIn(chat!, it));
+    return isUsed && rivals.every(it => chat!.allowedIds.includes(it)) ? keyIds : undefined;
 }
 
 /** Keeps track of who has no copy of the newest key yet */
@@ -581,23 +659,23 @@ export function handleUnknownKey(group: GroupChat, { epoch, keyId }: { epoch: nu
     return isNewer && !seen.includes(keyId) ? { ...group, next: { epoch, keyId, time, since: now } } : group;
 }
 
+/** Whether this device knows that the people in the newest list are really in */
+const isListClear = ({ next, ...group }: GroupChat) => next?.allowedIds?.every(it => isTrusted(group, it)) ?? !next;
+
 /** Who can read the next key. Undefined if this device can't know that: then it has to wait for a copy, or the user isn't let in */
 export function getAllowed(group: GroupChat, userId: string, userIds: string[], now: number): string[] | undefined {
     const { current, next, legacyIds } = group;
-    const inGroup = (ids: string[]) => ids.filter(it => userIds.includes(it) && !isBack(group, it));
-    if (!current) return next || !legacyIds ? undefined : inGroup(addId(legacyIds, userId));
-    if (!next) return inGroup(current.allowedIds);
-    const { allowedIds = current.allowedIds } = next;
-    if (!allowedIds.includes(userId)) return;
+    if (!canFollow(group, userId) || !current && (next || !legacyIds)) return;
     // Nobody is let in because of a list that could be made up, but it's better to wait for a copy than to undo that
-    const isUnclear = !next.allowedIds || !isSubset(allowedIds, current.allowedIds);
-    return isUnclear && now - next.since < COPY_WAIT_MS ? undefined : inGroup(allowedIds.filter(it => current.allowedIds.includes(it)));
+    if (next && !isListClear(group) && now - next.since < COPY_WAIT_MS) return;
+    return getList(group)!.filter(it => userIds.includes(it) && canFollow(group, it));
 }
 
 /** The key that a new one replaces. If this device doesn't know who the newest one lets in, its maker has to notice that */
-export const getReplaced = ({ current, next }: GroupChat): { epoch: number; keyId: string; } | undefined => {
+export const getReplaced = (group: GroupChat): { epoch: number; keyId: string; } | undefined => {
+    const { current, next } = group;
     if (!next?.head) return current;
-    return !current || isSubset(next.allowedIds!, current.allowedIds) ? next : { epoch: next.epoch, keyId: current.keyId };
+    return !current || isListClear(group) ? next : { epoch: next.epoch, keyId: current.keyId };
 };
 
 // PAIR

@@ -315,6 +315,8 @@ const countAnswer = ({ answers }: DmState, now: number) => isRecent(answers.sinc
 export function accept(state: DmState, chat: Chat, offer: Offer, now: number, random: Random): DmState {
     if (state.offer !== offer) return state;
     const accepted: DmState = { ...state, offer: undefined };
+    // They still have the key from before, so somebody else got the new one
+    if (offer.kind === "previous") return { ...accepted, approval: undefined, replies: declineReplies(state.replies) };
     if (hasSession(offer)) {
         const next = shareKeys(switchTo(accepted, offer.session, now, now, { isContinued: false, isKept: "ready" }).state, chat, random);
         return offer.kind === "answer" ? addMine({ ...next, resend: [...next.resend, offer.confirm] }, offer.confirm) : next;
@@ -328,6 +330,8 @@ export function accept(state: DmState, chat: Chat, offer: Offer, now: number, ra
 /** The user keeps the current key. Also stops waiting for a new one, but not if the partner may have its confirmation already */
 export function decline(state: DmState): DmState {
     const { offer, history } = state;
+    // The new one is right, so whoever uses the key from before is somebody else
+    if (offer?.kind === "previous") return { ...state, offer: undefined, session: undefined, isVerified: false, history: addDeclined(history, offer.session) };
     const replies = declineReplies(state.replies);
     const next: DmState = { ...state, offer: undefined, approval: undefined, pending: isStarting(state) ? undefined : state.pending, replies };
     if (!hasSession(offer)) return next;
@@ -416,13 +420,21 @@ export function offerReply(state: DmState, chat: Chat, pending: Pending, bytes: 
 
 /**
  * For a group: the partner still uses the key from before the user let them in with a new one. Either somebody else was faster with letting them in,
- * or the one who asked wasn't them. The older key mustn't come back silently, so the user has to decide. keyId is that of the key that they used
+ * or the one who asked wasn't them. The older key mustn't come back silently, so the user has to decide.
+ * Nothing changes before that. keyId is that of the key that they used
  */
 export function offerPrevious(state: DmState, keyId: string): Result {
     const { session, replies } = state;
     const lock = getLockKey(state);
     const isUnused = session?.keyId === keyId && Object.values(replies).some(({ isMine, session: answered }) => isMine && answered === lock);
-    return isUnused ? warn({ ...state, session: undefined, replies: {}, approval: undefined, isVerified: false }, { kind: "previous", session }) : unchanged(state);
+    return isUnused ? warn(state, { kind: "previous", session }) : unchanged(state);
+}
+
+/** For a group: another device of the user let the partner in with this key, which the user didn't accept here */
+export function offerDevice(state: DmState, keyId: string): Result {
+    const reply = Object.values(state.replies).find(({ isMine, session }) => !isMine && session.keyId === keyId);
+    const isNew = reply && isFresh(reply.session.base) && state.session && !state.offer && getLockKey(state)?.keyId !== keyId;
+    return isNew ? warn(state, { kind: "device", session: reply.session }) : unchanged(state);
 }
 
 /** An own device that isn't linked has a key */
@@ -617,10 +629,9 @@ export function getLockKey(state: DmState): MessageKey | undefined {
     return typeof key === "object" ? key : undefined;
 }
 
-/** What the partner could still be using */
-export const getRecentKeys = ({ session, replies, ready, history }: DmState): MessageKey[] => [
-    ...session ? [session] : [], ...ready ? [ready.session] : [], ...Object.values(replies).map(reply => reply.session), ...history.slice(-5)
-];
+/** Keys that were made with this one, which the partner could be using already because their confirmation is missing here */
+export const getNextKeys = ({ replies, ready }: DmState, { keyId }: MessageKey): MessageKey[] =>
+    [...ready ? [ready.session] : [], ...Object.values(replies).filter(({ isDeclined }) => !isDeclined).map(reply => reply.session)].filter(({ base }) => base === keyId);
 
 const LATE_MS = 10 * 60 * 1000;
 
