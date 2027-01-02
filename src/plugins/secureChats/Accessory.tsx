@@ -12,6 +12,7 @@ import { DecryptedText, rememberText, useDecryptedReply } from "./DecryptedMessa
 import { decryptChatFile, hasMagic, isEncryptedAttachmentName } from "./encryptedAttachment";
 import { AttachmentError, EncryptedAttachments } from "./EncryptedAttachments";
 import { LinkPreviews } from "./LinkPreview";
+import { waitingMessages } from "./outgoing";
 import { getLabel, PLAIN, PROBLEMS } from "./protocol/texts";
 import { isSecureChat, isUnexpectedlyPlain, isWrongTime, openChatFile, readMessage, useEngine } from "./secureChats";
 import { settings } from "./settings";
@@ -45,7 +46,8 @@ export function Accessory({ message }: { message: Message; }) {
     const engine = useEngine();
     const record = engine?.getRecord(message.channel_id);
     const result = useMemo(() => readMessage(message), [engine, record?.dm?.session, record?.dm?.history, record?.dm?.replies, record?.group?.keys, message.id, message.content, message.editedTimestamp]);
-    const text = result?.kind === "text" ? result.text : undefined;
+    const waiting = waitingMessages.get(message.id);
+    const text = waiting?.text ?? (result?.kind === "text" ? result.text : undefined);
 
     useDecryptedReply(message, () => readReference(message));
     useEffect(() => {
@@ -54,7 +56,7 @@ export function Accessory({ message }: { message: Message; }) {
 
     const hasFiles = isSecureChat(message.channel_id) && (message.attachments ?? []).some(a => isEncryptedAttachmentName(a.filename));
 
-    const isPlain = !result && (message.content || message.attachments?.length && !hasFiles) && !PASSWORD_MESSAGE.test(message.content) && isUnexpectedlyPlain(message);
+    const isPlain = !result && !waiting && (message.content || message.attachments?.length && !hasFiles) && !PASSWORD_MESSAGE.test(message.content) && isUnexpectedlyPlain(message);
     const plainLabel = isPlain ? <span className={cl("meta")}>{PLAIN}</span> : null;
 
     const files = hasFiles && (
@@ -66,20 +68,24 @@ export function Accessory({ message }: { message: Message; }) {
         />
     );
     // The label of a file says nothing about the text next to it
-    if (!result) return <>{plainLabel}{files}</>;
+    if (!result && !waiting) return <>{plainLabel}{files}</>;
+
+    const label = result?.kind === "text" ? getLabel(result, getDisplayName) : waiting?.label && <><span className={cl("spinner")} />{waiting.label}</>;
 
     return (
         <div className={cl("accessory")}>
             <ShieldIcon width={16} height={16} className={cl("accessory-icon")} />
             <div className={cl("content")}>
-                {result.kind === "text"
-                    ? <>
-                        <DecryptedText message={message} text={result.text} />
-                        <span className={cl("meta")}><span className={cl("encoding-label")}>{getLabel(result, getDisplayName)}</span></span>
+                {text !== undefined && (
+                    <>
+                        <DecryptedText message={message} text={text} />
+                        {/* The place of the label is kept, so that nothing moves when it is there */}
+                        <span className={cl("meta")} role={waiting && "status"}><span className={cl("encoding-label")}>{label ?? "\u00a0"}</span></span>
                     </>
-                    : <div className={cl("attachment-error")}>{PROBLEMS[result.kind]}</div>}
+                )}
+                {result && result.kind !== "text" && <div className={cl("attachment-error")}>{PROBLEMS[result.kind]}</div>}
                 {files}
-                {text !== undefined && linkPreviews && <LinkPreviews text={text} isEverySiteAllowed={previewEverySite} />}
+                {!waiting && text !== undefined && linkPreviews && <LinkPreviews text={text} isEverySiteAllowed={previewEverySite} />}
             </div>
         </div>
     );

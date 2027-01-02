@@ -110,13 +110,15 @@ export default plugin<Settings>({
 
         const check = (channelId: string) => {
             if (!mayBeSecure(channelId) || jsonStorage.cache && isOff(channelId)) return;
-            if (jsonStorage.cache && messages.canEncrypt() && getEngine()?.isUpToDate(channelId) && !getKeyProblem(channelId)) return;
+            if (jsonStorage.cache && messages.canEncrypt() && !getKeyProblem(channelId)) return;
             return loadSettings().then(() => {
                 if (isOff(channelId)) return;
                 // Known without waiting for Discord
                 const problem = getKeyProblem(channelId);
                 if (problem === "no-copy") prepareSend(channelId).catch(error => console.error("SecureChats", error));
-                return problem ? refuseWith(channelId, problem) : getSendKey(channelId);
+                if (problem) refuseWith(channelId, problem);
+                // Messages only wait in the chat if that version of Discord can show and encrypt them
+                if (!messages.canEncrypt()) return getSendKey(channelId);
             });
         };
 
@@ -211,6 +213,9 @@ export default plugin<Settings>({
                 return Array.from(new Set(labels)).filter(label => !isUnusual || label !== ENCRYPTED_LABEL).join(", ");
             },
             isEncrypting: channelId => jsonStorage.cache !== undefined && isEncrypting(channelId),
+            mayEncrypt: channelId => jsonStorage.cache !== undefined && !isOff(channelId) && mayBeSecure(channelId)
+                && (isSecureChat(channelId) || !getEngine()?.isUpToDate(channelId)),
+            isOff,
             check,
             open: (channelId, content) => isEncryptedText(content) ? getEngine()?.reopen(channelId, content)?.text : undefined,
             prepare: (channelId, content, uploads, editedId, part) => prepare(channelId, content, uploads, editedId, part).then(prepared => prepared ?? { content, uploads })

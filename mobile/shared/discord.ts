@@ -18,6 +18,8 @@ export interface Message {
     content: string;
     /** 0 for normal messages, 19 for replies, others for calls and the like */
     type: number;
+    /** Missing in messages that are shown for the first time. "SENDING" and "SEND_FAILED" only exist on this device */
+    state?: string;
     flags: number;
     author: { id: string; };
     timestamp: Date;

@@ -145,6 +145,8 @@ export default plugin<Settings>({
                 if (isEncrypting(channel_id) && !isEncryptedText(content) && (!isSecure || isEncrypted(content))) return "not decrypted";
             },
             isEncrypting: channelId => jsonStorage.cache !== undefined && isEncrypting(channelId),
+            mayEncrypt: channelId => jsonStorage.cache !== undefined && isEncrypting(channelId),
+            isOff: channelId => !isEncrypting(channelId),
             check,
             open: openText,
             prepare

@@ -36,6 +36,28 @@
     font-style: italic;
 }
 
+.vc-secure-chats-spinner {
+    display: inline-block;
+    box-sizing: border-box;
+    width: 0.85em;
+    height: 0.85em;
+    margin-right: 0.4em;
+    border: 0.15em solid currentcolor;
+    border-top-color: transparent;
+    border-radius: 50%;
+    vertical-align: -0.1em;
+    opacity: 0.7;
+    animation: vc-secure-chats-spin 0.8s linear infinite;
+}
+
+@keyframes vc-secure-chats-spin {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vc-secure-chats-spinner { animation: none; }
+}
+
 .vc-secure-chats-encoding-label {
     color: var(--interactive-active);
     font-weight: 600;

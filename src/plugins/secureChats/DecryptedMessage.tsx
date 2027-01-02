@@ -21,7 +21,7 @@
 import { classes } from "@utils/misc";
 import { Message } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
-import { Parser, useEffect, useRef, useState } from "@webpack/common";
+import { Parser, useEffect, useLayoutEffect, useRef, useState } from "@webpack/common";
 
 import { cl } from "./utils";
 
@@ -144,19 +144,22 @@ interface DecryptedTextProps {
 export function DecryptedText({ message, text, isOriginalShown }: DecryptedTextProps) {
     const containerRef = useRef<HTMLDivElement>(null);
 
-    // Hide the original encrypted message content when decrypted; show when toggled
-    useEffect(() => {
+    // Hide the original encrypted message content when decrypted, before it is ever painted; show when toggled
+    useLayoutEffect(() => {
         if (isOriginalShown) return;
 
         const ac = new AbortController();
         let mc: HTMLElement | null = null;
 
-        findMessageContentElAsync(message.id, ac.signal).then(el => {
+        const hide = (el: HTMLElement | null) => {
             if (!el || ac.signal.aborted) return;
             mc = el;
             hideRefcounts.set(el, (hideRefcounts.get(el) ?? 0) + 1);
             el.style.display = "none";
-        });
+        };
+        const existing = findMessageContentEl(message.id);
+        if (existing) hide(existing);
+        else findMessageContentElAsync(message.id, ac.signal).then(hide);
 
         return () => {
             ac.abort();

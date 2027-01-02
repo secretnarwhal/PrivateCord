@@ -4,6 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { WaitingMessage } from "../../src/plugins/secureChats/protocol/waiting";
+import { Message } from "./discord";
+
 /** Encrypted by the plugin that returned it */
 export interface Prepared {
     content: string;
@@ -16,6 +19,10 @@ export interface Prepared {
 export type Part = "any" | "encrypted";
 
 interface Shared {
+    /** Messages that are shown while they wait for encryption, by id. Missing if an older version made this object */
+    waiting?: Map<string, WaitingMessage>;
+    /** Messages that are drawn with a text that Discord doesn't have, and what Discord has */
+    drawn?: WeakMap<object, Message>;
     /** SecureChats sets this while it's on */
     secureChats?: {
         isSecure(channelId: string): boolean;

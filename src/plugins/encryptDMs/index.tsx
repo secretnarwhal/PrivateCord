@@ -19,7 +19,7 @@
 import "./styles.css";
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
-import { encryptText, encryptUpload, setPasswordOpener } from "@plugins/secureChats/encrypt";
+import { encryptText, encryptUpload, holdMessage, setPasswordOpener } from "@plugins/secureChats/encrypt";
 import { addEncoder, NotSentError, Outgoing, refuse } from "@plugins/secureChats/outgoing";
 import { parse } from "@plugins/secureChats/protocol/messages";
 import { encryptsChat } from "@plugins/secureChats/secureChats";
@@ -258,6 +258,7 @@ export default definePlugin({
     /** Also in the text box, so that the message stays there if it can't be sent */
     async onBeforeMessageSend(channelId, message, _options, props) {
         try {
+            await holdMessage(channelId, message);
             const encoded = await encodeOrRefuse({ channelId, content: message.content, hasStickerOrPoll: false, part: "any" });
             // Long ones are split and encrypted once Discord sends them
             if (encoded && encoded.rest === undefined) message.content = encoded.content;
