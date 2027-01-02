@@ -53,12 +53,14 @@ fun InputStream.readUpTo(limit: Int, isCut: Boolean = false, start: ByteArray = 
 }
 
 /** Every address on the way has to be [isAllowed] and in the internet, so a link can't reach into the user's network */
+internal class NotAllowed(host: String) : Exception("Not allowed: $host")
+
 fun <T> request(url: String, isAllowed: (host: String) -> Boolean, block: (Response) -> T): T {
     slots.acquire()
     try {
         var current = URL(url)
         repeat(MAX_REDIRECTS + 1) {
-            require(current.protocol == "https" && isAllowed(current.host) && isPublic(current.host)) { "Not allowed: ${current.host}" }
+            if (current.protocol != "https" || !isAllowed(current.host) || !isPublic(current.host)) throw NotAllowed(current.host)
             val connection = current.openConnection() as HttpURLConnection
             try {
                 connection.instanceFollowRedirects = false

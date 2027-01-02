@@ -6,7 +6,7 @@
 
 import { getPhrase, isBare, reveal } from "./carrier";
 import { ReadResult } from "./engine";
-import { PROBLEMS, Tone } from "./texts";
+import { describeProblem, PROBLEMS, Tone } from "./texts";
 
 /** What is known about something that was decrypted, a text or a file */
 export interface Opened {
@@ -90,6 +90,7 @@ function getSummary({ content, result, hasPassword, files, openedFiles, partner 
     const encrypted = { title: "Encrypted", text: `${readers} Discord only sees what is below.`, tone: "good" } as const;
 
     if (result?.kind === "text") return encrypted;
+    if (result?.kind === "missing" && result.wait) return { title: "Can't be read yet", text: describeProblem(result), tone: "waiting" };
     if (result) return { title: result.kind === "hidden" ? "Part of a key exchange" : "Can't be read here", text: `${PROBLEMS[result.kind]}. ${HELP[result.kind]}`, tone: result.kind === "hidden" ? "muted" : "waiting" };
     if (hasPassword) return { title: "Not from this secure chat", text: "This looks like something that the EncryptDMs plugin encrypted with a password. Everybody who knows the password can read it.", tone: "muted" };
     if (!content && files.length && files.every(({ state }) => state !== "plain")) return openedFiles.length || files.some(({ state }) => state === "opened")

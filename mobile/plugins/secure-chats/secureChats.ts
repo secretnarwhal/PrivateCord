@@ -11,6 +11,7 @@ import { ACCOUNT, createEngine, Engine, EngineEvent, Platform, RawMessage, SendK
 import { isHidden, MessageKey, parse, startFile } from "../../../src/plugins/secureChats/protocol/messages";
 import { PhraseSettings } from "../../../src/plugins/secureChats/protocol/phrases";
 import { toRaw } from "../../../src/plugins/secureChats/protocol/raw";
+import { createSetups } from "../../../src/plugins/secureChats/protocol/setup";
 import { describeAttention, needsAnswer } from "../../../src/plugins/secureChats/protocol/texts";
 import { Message, onModule, showToast } from "../../shared/discord";
 import type { DecryptedFile, Once } from "../../shared/encryptedMedia";
@@ -53,6 +54,14 @@ const notify = () => {
     options.onChange();
     listeners.forEach(listener => listener());
 };
+
+/** What the menu shows while encryption is set up in a chat */
+export const setups = createSetups({
+    getEngine: () => engine,
+    now: Date.now,
+    wait: ms => new Promise(resolve => { setTimeout(resolve, ms); }),
+    onChange: () => listeners.forEach(listener => listener())
+});
 
 const getStores = () => valenced.discord.flux.Stores;
 const getUserId = (): string | undefined => getStores().UserStore.getCurrentUser()?.id;
@@ -134,6 +143,7 @@ const createPlatform = (userId: string, saves = { last: Promise.resolve() as Pro
             setTimeout(() => showWantsIn(channelId, memberId!), WANTS_IN_DELAY_MS);
             return;
         }
+        if (event === "let-in") setups.onLetIn(channelId);
         const notice = NOTICES[event]?.(getChatName(channelId));
         if (notice) showToast(notice);
     },
@@ -204,6 +214,7 @@ function load(): Promise<Engine> {
 function unload() {
     engine?.stop();
     delivery?.stop();
+    setups.clear();
     engine = undefined;
     delivery = undefined;
     loading = undefined;
@@ -216,10 +227,19 @@ const withEngine = (action: (loaded: Engine) => void) => {
     else loading?.then(action).catch(() => { });
 };
 
+const getOpenChat = (): string | undefined => getStores().SelectedChannelStore?.getChannelId();
+
+/** Sending waits until the chat was read, so this is done before the user wrote something */
+const prepareChat = (channelId: string | undefined) => {
+    if (channelId && getPrivateChannel(channelId)) withEngine(loaded => { loaded.prepare(channelId).catch(logError); });
+};
+
 const connect = () => {
     load().then(loaded => {
         delivery?.onConnected();
-        return loaded.onConnected();
+        const connected = loaded.onConnected();
+        prepareChat(getOpenChat());
+        return connected;
     }).catch(logError);
 };
 
@@ -236,6 +256,9 @@ function interceptEvent(event: any): boolean {
                 return false;
             case "LOGOUT":
                 unload();
+                return false;
+            case "CHANNEL_SELECT":
+                prepareChat(event.channelId);
                 return false;
             case "MESSAGE_CREATE": {
                 const { channelId, message, optimistic } = event;
@@ -264,7 +287,10 @@ function interceptEvent(event: any): boolean {
                 if (!Array.isArray(messages) || !getPrivateChannel(channelId)) return false;
                 // Later, because this changes what is shown
                 const raw = messages.map(toRaw);
-                load().then(loaded => loaded.onShown(channelId, raw)).catch(() => { });
+                load().then(loaded => {
+                    loaded.onShown(channelId, raw);
+                    if (channelId === getOpenChat()) prepareChat(channelId);
+                }).catch(() => { });
                 const hidden = messages.filter(({ content }) => isHidden(content ?? ""));
                 if (!hidden.length) return false;
                 event.messages = messages.filter(message => !hidden.includes(message));

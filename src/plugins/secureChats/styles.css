@@ -136,6 +136,11 @@
     font-style: italic;
 }
 
+.vc-secure-chats-missing {
+    color: var(--text-muted);
+    font-style: italic;
+}
+
 .vc-secure-chats-loading {
     display: flex;
     flex: none;
@@ -537,4 +542,47 @@
     margin-top: 4px;
     color: var(--text-feedback-critical);
     font-size: 0.875rem;
+}
+
+/* ─── Setting up ───────────────────────────────────────────────────────────── */
+
+.vc-secure-chats-setup {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    align-items: flex-start;
+    margin-bottom: 16px;
+    padding: 16px;
+    border-radius: 8px;
+    background: var(--background-mod-subtle);
+}
+
+.vc-secure-chats-setup-track {
+    overflow: hidden;
+    width: 100%;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--background-mod-strong);
+}
+
+.vc-secure-chats-setup-bar {
+    height: 100%;
+    border-radius: 4px;
+    background: var(--brand-500);
+    transform-origin: left;
+    transition: transform 0.4s ease-out;
+}
+
+.vc-secure-chats-setup-done {
+    background: var(--text-feedback-positive);
+}
+
+.vc-secure-chats-setup-failed {
+    background: var(--text-feedback-critical);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vc-secure-chats-setup-bar {
+        transition: none;
+    }
 }

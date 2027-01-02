@@ -10,13 +10,14 @@ import * as DataStore from "@api/DataStore";
 import { showNotification } from "@api/Notifications";
 import { Logger } from "@utils/Logger";
 import { Message } from "@vencord/discord-types";
-import { AuthenticationStore, ChannelStore, Constants, MessageStore, RelationshipStore, RestAPI, showToast, useEffect, useReducer } from "@webpack/common";
+import { AuthenticationStore, ChannelStore, Constants, MessageStore, RelationshipStore, RestAPI, SelectedChannelStore, showToast, useEffect, useReducer } from "@webpack/common";
 
 import { createDelivery, Delivery, DeliveryState } from "./protocol/delivery";
 import { ACCOUNT, Account, ChatRecord, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "./protocol/engine";
 import { isHidden, MessageKey, parse } from "./protocol/messages";
 import { defaultPhrases } from "./protocol/phrases";
 import { toRaw } from "./protocol/raw";
+import { createSetups } from "./protocol/setup";
 import { describeAttention, needsAnswer } from "./protocol/texts";
 import { settings } from "./settings";
 import { disabledChats, getChannelLabel, getDisplayName } from "./store";
@@ -35,12 +36,20 @@ let openChat: (channelId: string) => void = () => { };
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach(listener => listener());
 
+/** What the menu shows while encryption is set up in a chat */
+export const setups = createSetups({
+    getEngine: () => engine,
+    now: Date.now,
+    wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
+    onChange: notify
+});
+
 export const random = (length: number) => crypto.getRandomValues(new Uint8Array(length));
 
 const getMessages = (channelId: string, query: Record<string, string | number>): Promise<RawMessage[]> =>
     RestAPI.get({ url: Constants.Endpoints.MESSAGES(channelId), query, retries: 2 }).then(({ body }) => body.map(toRaw));
 
-const getPrivateChannel = (channelId: string) => {
+export const getPrivateChannel = (channelId: string) => {
     const channel = ChannelStore.getChannel(channelId);
     return channel?.isDM() || channel?.isGroupDM() ? channel : undefined;
 };
@@ -82,6 +91,7 @@ const createPlatform = (userId: string): Platform => ({
         if (event === "established" || event === "secured") disabledChats.remove(channelId);
         if (event === "failed") return showToast({ text: "A message of the key exchange couldn't be sent. SecureChats tries again later.", variant: "critical" });
         if (event === "wants-in") return void setTimeout(() => notifyWantsIn(channelId, memberId!), WANTS_IN_DELAY_MS);
+        if (event === "let-in") setups.onLetIn(channelId);
         const notice = NOTICES[event]?.(getChannelLabel(channelId));
         if (notice) showNotification({ ...notice, permanent: event === "warning" || event === "asked", onClick: () => openChat(channelId) });
     },
@@ -191,7 +201,9 @@ export const connect = () => {
     if (IS_WEB && document.hidden && !loading) return;
     load().then(loaded => {
         delivery?.onConnected();
-        return loaded.onConnected();
+        const connected = loaded.onConnected();
+        prepareChat(SelectedChannelStore.getChannelId());
+        return connected;
     }).catch(error => logger.error("Couldn't load the keys", error));
 };
 
@@ -205,6 +217,7 @@ export function endSecureChats() {
 export function stopSecureChats() {
     engine?.stop();
     delivery?.stop();
+    setups.clear();
     unlockTab();
     unlockTab = () => { };
     engine = undefined;
@@ -225,6 +238,11 @@ export const waitForKeys = (): Promise<unknown> => load();
 const withEngine = (action: (loaded: Engine) => void) => {
     if (engine) action(engine);
     else loading?.then(action).catch(() => { });
+};
+
+/** Sending waits until the chat was read, so this is done before the user wrote something */
+const prepareChat = (channelId: string | undefined) => {
+    if (channelId && getPrivateChannel(channelId)) withEngine(loaded => { loaded.prepare(channelId).catch(error => logger.error("Couldn't read a chat", error)); });
 };
 
 /** Rerenders when a chat changes */
@@ -290,6 +308,9 @@ export function interceptEvent(event: any): boolean {
                 });
                 return isHidden(message.content ?? "");
             }
+            case "CHANNEL_SELECT":
+                prepareChat(event.channelId);
+                return false;
             case "MESSAGE_UPDATE": {
                 const { message } = event;
                 if (message?.author && message.content && getPrivateChannel(message.channel_id)) withEngine(loaded => loaded.onShown(message.channel_id, [toRaw(message)]));
@@ -301,7 +322,10 @@ export function interceptEvent(event: any): boolean {
                 if (!Array.isArray(messages) || !getPrivateChannel(channelId)) return false;
                 // Later, because this changes what is shown
                 const raw = messages.map(toRaw);
-                loading?.then(loaded => loaded.onShown(channelId, raw)).catch(() => { });
+                loading?.then(loaded => {
+                    loaded.onShown(channelId, raw);
+                    if (channelId === SelectedChannelStore.getChannelId()) prepareChat(channelId);
+                }).catch(() => { });
                 const hidden = messages.filter(({ content }) => isHidden(content ?? ""));
                 if (!hidden.length) return false;
                 event.messages = messages.filter(message => !hidden.includes(message));

@@ -9,7 +9,7 @@ import { getSafetyCode } from "../../../src/plugins/secureChats/protocol/handsha
 import { describeFailure } from "../../../src/plugins/secureChats/protocol/texts";
 import { showToast } from "../../shared/discord";
 import type { PhraseStorage } from "./Phrases";
-import { getEngine } from "./secureChats";
+import { getEngine, prepareSend, setups } from "./secureChats";
 
 export interface Chat {
     channelId: string;
@@ -44,13 +44,17 @@ export function Action({ text, variant, size, onPress }: { text: string; variant
     return <Button text={text} variant={variant} size={size} loading={isBusy} disabled={isBusy} onPress={press} />;
 }
 
-export function OffWarning({ useIsOff, setOff }: Chat) {
+export function OffWarning({ channelId, useIsOff, setOff }: Chat) {
     const { Button } = valenced.discord.design.Design;
     if (!useIsOff()) return null;
+    const turnOn = () => {
+        setOff(false);
+        setups.setUp(channelId, () => prepareSend(channelId));
+    };
     return (
         <>
             <Body>You turned encryption off in this chat. Discord can read what you send.</Body>
-            <Button text="Turn encryption on" onPress={() => setOff(false)} />
+            <Button text="Turn encryption on" onPress={turnOn} />
         </>
     );
 }

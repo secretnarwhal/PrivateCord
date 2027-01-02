@@ -65,6 +65,12 @@ export function showChanges(channelId: string, id: string, changes: Changes, sto
     valenced.discord.flux.Stores[store].emitChange();
 }
 
+/** For what is only known while it is drawn */
+export function redraw({ id, channel_id }: Message) {
+    const current: Message | undefined = valenced.discord.flux.Stores.MessageStore.getMessage(channel_id, id);
+    if (current) showChanges(channel_id, id, { attachments: [...current.attachments] });
+}
+
 /** The id has to be unique, Discord's own commands have small negative ones */
 export function addCommand(id: string, { name, description, option, execute }: Command) {
     const command = {

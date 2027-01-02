@@ -33,6 +33,17 @@ export const PROBLEMS: Record<Exclude<ReadResult["kind"], "text">, string> = {
     hidden: "Part of a key exchange, with a text that others can see"
 };
 
+/** In place of a message whose key can still come */
+const WAITING = {
+    soon: "Decrypting…",
+    others: "Waiting for the key. This continues by itself."
+};
+export const DECRYPTING = WAITING.soon;
+
+/** Why a message can't be read */
+export const describeProblem = (result: Exclude<ReadResult, { kind: "text"; }>) =>
+    result.kind === "missing" && result.wait ? WAITING[result.wait] : PROBLEMS[result.kind];
+
 export const PLAIN = "Not encrypted";
 export const ENCRYPTED_LABEL = "Encrypted";
 /** Somebody who knows the password could have written it */
@@ -219,3 +230,25 @@ const ORDER: Member["state"][] = ["verified", "in", "listed", "joining", "leavin
 
 /** First the ones who can read this chat */
 export const sortMembers = (members: Member[]) => [...members].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
+
+/** What is shown while encryption is set up in a chat, see setup.ts */
+export const SETUP = {
+    title: "Setting up encryption",
+    lettingIn: (name: string) => `Letting ${name} in`,
+    steps: {
+        reading: "Reading the chat…",
+        creating: "Creating the key…",
+        checking: "Checking that it arrived…",
+        older: "Reading the older messages that were shared…"
+    },
+    done: "Ready",
+    letIn: "You were let in",
+    ready: "New messages are encrypted.",
+    failed: "Encryption isn't set up yet",
+    problems: {
+        reading: "The chat couldn't be read. Check your connection and try again.",
+        creating: "The new key couldn't be sent. Check your connection and try again.",
+        checking: "The new key didn't arrive in the chat. Check your connection and try again."
+    },
+    retry: "Try again"
+};

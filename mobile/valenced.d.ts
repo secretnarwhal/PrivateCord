@@ -84,7 +84,7 @@ declare const valenced: {
     patcher: {
         instead(object: any, name: string, hook: (this: any, args: any[], original: (...args: any[]) => any) => any): Unpatch;
     };
-    react: { React: typeof React; ReactNative: Record<"Image" | "TouchableOpacity" | "View", Component> & { PermissionsAndroid: { request(permission: string): Promise<string>; }; Image: { getSize(url: string, onSize: () => void, onError: (error: unknown) => void): void; resolveAssetSource(asset: number): { uri: string; }; }; AppState: { currentState: string; }; BackHandler: any; }; };
+    react: { React: typeof React; ReactNative: Record<"Image" | "TouchableOpacity" | "View", Component> & { PermissionsAndroid: { request(permission: string): Promise<string>; }; Image: { getSize(url: string, onSize: () => void, onError: (error: unknown) => void): void; resolveAssetSource(asset: number): { uri: string; }; }; AppState: { currentState: string; }; BackHandler: any; Animated?: any; }; };
 };
 
 declare namespace valenced {

@@ -135,6 +135,13 @@ export interface ChatRecord {
     unknownKeyId?: string;
 }
 
+/** What is done in a chat right now. part is from 0 to 1, and undefined if nobody knows how much there is */
+export interface Progress {
+    /** "older": messages that whoever let the user in shared */
+    step: "reading" | "creating" | "checking" | "older";
+    part?: number;
+}
+
 interface Runtime {
     queue: Promise<unknown>;
     isSynced: boolean;
@@ -157,8 +164,11 @@ interface Runtime {
     /** Looks for a secure chat even if the last messages have nothing of one */
     isSearching: boolean;
     isSearched: boolean;
+    /** It was only read because the user opened it, and there was nothing new. What may have to be posted waits until the user sends something */
+    isUnfinished: boolean;
     /** The keys of the only secure chat in a group that is seen for the first time, see findChat */
     start?: string[];
+    progress?: Progress;
 }
 
 /**
@@ -227,7 +237,9 @@ export const isSplit = ({ state, memberIds, others }: GroupView) => state === "i
 
 export type ReadResult =
     | { kind: "text"; text: string; time: number; epoch: number; keyId: string; isOutdated: boolean; isWrongTime: boolean; isCopy: boolean; sharedBy?: string; }
-    | { kind: "missing" | "invalid" | "newer" | "hidden"; };
+    /** wait: this device is still looking for the key ("soon"), or somebody else has to be online to send it */
+    | { kind: "missing"; wait?: "soon" | "others"; }
+    | { kind: "invalid" | "newer" | "hidden"; };
 
 export const ACCOUNT = "account";
 
@@ -263,12 +275,15 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     const nonces = new Map<string, string>();
     /** Shared keys that fit a message */
     const proven = new WeakSet<Uint8Array>();
+    /** Keys of messages that weren't in a chat after all of it was read */
+    const lost = new Set<string>();
     let { linkKey, checked, searched = {} } = account;
     let isStopped = false;
+    let hasConnected = false;
 
     const getRuntime = (channelId: string): Runtime => {
         let runtime = runtimes.get(channelId);
-        if (!runtime) runtimes.set(channelId, runtime = { queue: Promise.resolve(), isSynced: false, isScheduled: false, isSyncing: false, isChecking: false, failures: 0, posts: new Map(), inFlight: new Map(), unseenKeys: 0, isSharing: false, isReplacing: false, isSearching: false, isSearched: false });
+        if (!runtime) runtimes.set(channelId, runtime = { queue: Promise.resolve(), isSynced: false, isScheduled: false, isSyncing: false, isChecking: false, failures: 0, posts: new Map(), inFlight: new Map(), unseenKeys: 0, isSharing: false, isReplacing: false, isSearching: false, isSearched: false, isUnfinished: false });
         return runtime;
     };
     const getRecord = (channelId: string): ChatRecord => records[channelId] ?? { posted: {}, requests: {}, readsShort: true };
@@ -305,6 +320,11 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     const isSecure = (channelId: string) => {
         const { dm, group } = getRecord(channelId);
         return dm?.isSecure || group?.isSecure || false;
+    };
+
+    const setProgress = (channelId: string, progress: Progress | undefined) => {
+        getRuntime(channelId).progress = progress;
+        listeners.forEach(listener => listener());
     };
 
     /** Runs one after the other for each chat */
@@ -579,6 +599,14 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         if (isNews) platform.onEvent(channelId, "wants-in", senderId);
     };
 
+    const isForUser = (bytes: Uint8Array) => {
+        try {
+            return readHistory(bytes).recipientId === userId;
+        } catch {
+            return false;
+        }
+    };
+
     const handleHistory = (channelId: string, { id, senderId }: RawMessage, bytes: Uint8Array) => {
         const history = readHistory(bytes);
         const group = getGroup(channelId);
@@ -675,7 +703,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const turn = current.allowedIds.indexOf(userId) + (isLast ? current.allowedIds.length : 0);
         const sharing = platform.wait(turn * SHARE_DELAY_MS + SETTLE_MS).then(() => {
             runtime.isSharing = false;
-            return Promise.all(getGroup(channelId).lacking.map(syncDm));
+            return Promise.all(getGroup(channelId).lacking.map(id => syncDm(id)));
         }).then(() => enqueue(channelId, () => syncNow(channelId).then(() => {
             const { current, lacking } = getGroup(channelId);
             const wanted = getCopies(channelId);
@@ -739,10 +767,12 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         if (shouldJoin(channelId)) makeJoin(channelId, false);
     };
 
-    const syncDm = (partnerId: string): Promise<unknown> => {
+    const syncDm = (partnerId: string, isOnlyOpened = false): Promise<unknown> => {
         const channelId = getDm(partnerId);
-        if (!channelId || !records[channelId]?.dm || getRuntime(channelId).isSynced) return Promise.resolve();
-        return enqueue(channelId, () => syncNow(channelId));
+        if (!channelId || !records[channelId]?.dm) return Promise.resolve();
+        const { isSynced, isUnfinished } = getRuntime(channelId);
+        if (isSynced && (isOnlyOpened || !isUnfinished)) return Promise.resolve();
+        return enqueue(channelId, () => catchUp(channelId, isOnlyOpened));
     };
 
     // Reading the chat
@@ -777,10 +807,19 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         onEvents(channelId, chat.partnerId, state.session !== undefined, events);
     };
 
+    const setRead = (channelId: string, part: number) => {
+        // Then this is only a part of something else
+        const { step } = getRuntime(channelId).progress ?? {};
+        if (step !== "checking" && step !== "older") setProgress(channelId, { step: "reading", part: Math.min(Math.max(part, 0), 1) });
+    };
+
     const fetchAll = (channelId: string, after: string | undefined, found: RawMessage[] = []): Promise<RawMessage[]> =>
         platform.fetch(channelId, after, PAGE).then(page => {
             const sorted = page.filter(({ id }) => isAfter(id, after)).sort((a, b) => isAfter(a.id, b.id) ? 1 : -1);
             const all = [...found, ...sorted];
+            const { cursor } = getRecord(channelId);
+            const { lastMessageId } = platform.getChannel(channelId) ?? {};
+            if (cursor && lastMessageId && sorted.length) setRead(channelId, (getTime(sorted.at(-1)!.id) - getTime(cursor)) / Math.max(getTime(lastMessageId) - getTime(cursor), 1));
             return after === undefined || page.length < PAGE || !sorted.length ? all : fetchAll(channelId, sorted.at(-1)!.id, all);
         });
 
@@ -798,6 +837,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
             const isDone = !older.length || page.length < PAGE;
             const isNeeded = isEncrypted || !isDone && getRuntime(channelId).isSearching && isAfter(messages[0].id, searched[channelId]);
             const isCut = !isDone && messages.length >= MAX_START_MESSAGES;
+            setRead(channelId, messages.length / MAX_START_MESSAGES);
             return isDone || isCut || !isNeeded ? { messages, isCut } : fetchStart(channelId, messages);
         });
     const load = (channelId: string): Promise<RawMessage[]> => {
@@ -834,7 +874,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     };
 
     /** Only call this inside of enqueue */
-    const syncNow = (channelId: string): Promise<unknown> => {
+    const syncNow = (channelId: string, isOnlyOpened = false): Promise<unknown> => {
         const channel = platform.getChannel(channelId);
         if (isStopped) return Promise.reject(new Error("Stopped"));
         if (!channel) return Promise.resolve();
@@ -845,13 +885,14 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         runtime.isSynced = false;
         const wasSecure = isSecure(channelId);
         const startedAt = now();
+        setRead(channelId, 0);
 
         return load(channelId).then(messages => {
             // Group keys are locked with the keys of 1:1 chats, so those have to be up to date
             // A wish to join shows the keys with all members
             const mayJoin = !getRecord(channelId).group?.current && messages.some(({ text }) => isHidden(text));
             const senders = !channel.isGroup ? [] : mayJoin ? channel.userIds : Array.from(new Set(messages.filter(({ text }) => isHidden(text)).map(({ senderId }) => senderId)));
-            return Promise.all(senders.map(syncDm)).then(() => channel.isGroup ? undefined : getChat(channelId, channel.userIds[0])).then(chat => {
+            return Promise.all(senders.map(id => syncDm(id))).then(() => channel.isGroup ? undefined : getChat(channelId, channel.userIds[0])).then(chat => {
                 if (isStopped) throw new Error("Stopped");
                 for (const message of messages) {
                     const plain = toPlain(message.text);
@@ -879,22 +920,38 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
                     return;
                 }
                 if (group?.isSecure && !wasSecure && group.current?.creatorId !== userId) platform.onEvent(channelId, "group-secured");
-                return save(channelId).then(() => flush(channelId)).then(() => applyChanges(channelId)).then(() => {
-                    shareCopies(channelId);
-                    replaceKey(channelId);
-                    return ask(channelId);
-                });
+                runtime.isUnfinished = isOnlyOpened && !messages.length;
+                return save(channelId).then(() => runtime.isUnfinished ? undefined : finishSync(channelId));
             });
         }).then(result => {
             runtime.isSyncing = false;
+            setProgress(channelId, undefined);
             return result;
         }, error => {
             runtime.isSyncing = false;
+            setProgress(channelId, undefined);
             // Something important could be in what wasn't loaded
             runtime.isSynced = false;
             retryLater(channelId);
             throw error;
         });
+    };
+
+    /** Posts what is missing in the chat */
+    const finishSync = (channelId: string) => {
+        getRuntime(channelId).isUnfinished = false;
+        return flush(channelId).then(() => applyChanges(channelId)).then(() => {
+            shareCopies(channelId);
+            replaceKey(channelId);
+            return ask(channelId);
+        });
+    };
+
+    /** Only does what wasn't done already. Only call this inside of enqueue */
+    const catchUp = (channelId: string, isOnlyOpened = false): Promise<unknown> | undefined => {
+        const { isSynced, isScheduled, isUnfinished } = getRuntime(channelId);
+        if (!isSynced || isScheduled) return syncNow(channelId, isOnlyOpened);
+        return isUnfinished && !isOnlyOpened ? finishSync(channelId) : undefined;
     };
 
     /** If the key wasn't in the chat either, only another device of the user can have it */
@@ -1162,6 +1219,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const runtime = getRuntime(channelId);
         if (runtime.unseenKeys >= MAX_UNSEEN_POSTS) return Promise.reject(new Error("The new group key isn't in the chat"));
         runtime.unseenKeys++;
+        setProgress(channelId, { step: "creating" });
 
         const locks = getLocks(channelId, allowedIds);
         const { isUnclear, current, next } = getGroup(channelId);
@@ -1177,7 +1235,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         setGroup(channelId, { made: [...getGroup(channelId).made, session].slice(-MAX_REQUESTS), restart: isStart && (isUnclear || next || current) ? session.keyId : undefined });
         // Linked devices can't open the copies for others, so they get it like this
         const forDevices = linkKey && createDevicesMessage(linkKey, userId, channelId, getGroupEntries({ keys: [{ ...session, until: 0 }], current: session }), random);
-        return save(channelId).then(() => post(channelId, text)).then(() => forDevices && post(channelId, forDevices)).then(() => {
+        return save(channelId).then(() => post(channelId, text)).then(() => forDevices && post(channelId, forDevices)).finally(() => setProgress(channelId, undefined)).then(() => {
             const due = ofPairs.filter(memberId => shouldRotate(getState(channelId, memberId), now()));
             if (due.length) inBackground(enqueue(channelId, () => inOrder(due, memberId => rotateIfDue(channelId, memberId))));
         });
@@ -1192,7 +1250,10 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         return group.next !== undefined && !has(getLocks(channelId, (getList(group) ?? []).filter(id => canFollow(group, id) && !isWaiting(channelId, id))));
     };
 
-    const settle = (channelId: string) => platform.wait(SETTLE_MS).then(() => syncNow(channelId));
+    const settle = (channelId: string) => {
+        setProgress(channelId, { step: "checking" });
+        return platform.wait(SETTLE_MS).then(() => syncNow(channelId));
+    };
 
     /** Why this device can't make or use a key for the group, as far as it knows now */
     const getGroupProblem = (channelId: string, userIds: string[]) => {
@@ -1204,7 +1265,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
 
     const prepareGroup = (channelId: string, attempts = 3): Promise<SendKey> => {
         const { userIds } = platform.getChannel(channelId)!;
-        return Promise.all(userIds.map(syncDm)).then((): SendKey | Promise<SendKey> => {
+        return Promise.all(userIds.map(id => syncDm(id))).then((): SendKey | Promise<SendKey> => {
             const problem = getGroupProblem(channelId, userIds);
             if (problem) return problem;
             // This can be only the user. Whoever is let in later can get the older messages too
@@ -1223,7 +1284,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
     /** The first key of a group, where everybody is in that the user has a key with. Or a new start for somebody who isn't in, which the others can ask to join */
     const startGroup = (channelId: string, wasSecure: boolean): Promise<unknown> => {
         const { userIds } = platform.getChannel(channelId)!;
-        return Promise.all(userIds.map(syncDm)).then((): Promise<unknown> => {
+        return Promise.all(userIds.map(id => syncDm(id))).then((): Promise<unknown> => {
             const group = getGroup(channelId);
             if (!group.next && isReader(group, userId)) return prepareGroup(channelId);
             // Somebody else was faster, so now this is about joining them
@@ -1317,7 +1378,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
 
     const decideMember = (channelId: string, memberId: string, getChange: () => Change) => {
         const { userIds = [] } = platform.getChannel(channelId) ?? {};
-        return Promise.all(userIds.map(syncDm)).then(() => enqueue(channelId, () => syncNow(channelId).then(() => {
+        return Promise.all(userIds.map(id => syncDm(id))).then(() => enqueue(channelId, () => syncNow(channelId).then(() => {
             if (!isActive(getGroup(channelId), userId)) throw new Error("The user isn't in this group");
             const change = getChange();
             getRuntime(channelId).unseenKeys = 0;
@@ -1499,14 +1560,23 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         return group?.current !== undefined && epoch > group.current.epoch && !group.seen.includes(keyId);
     };
 
+    const mustSearch = (channelId: string) => isGroup(channelId) && !getRuntime(channelId).isSearched && !isSecure(channelId) && !platform.isOff(channelId);
+    const searchOrCatchUp = (channelId: string, isOnlyOpened = false) => (mustSearch(channelId) ? search(channelId) : Promise.resolve()).then(() => catchUp(channelId, isOnlyOpened));
+
+    /** Loads everything that sending needs, so that it doesn't have to wait for that. Opening a chat is enough for this, so it posts nothing by itself */
+    const prepare = (channelId: string): Promise<unknown> => {
+        const channel = platform.getChannel(channelId);
+        if (isStopped || !channel || !records[channelId] && !mustSearch(channelId)) return Promise.resolve();
+        return enqueue(channelId, () => searchOrCatchUp(channelId, true)).then(() => channel.isGroup && isSecure(channelId) ? Promise.all(channel.userIds.map(id => syncDm(id, true))) : undefined);
+    };
+
     /** The key to send with. It makes sure that the chat is up to date, and starts a new exchange if it is time for one */
     const prepareSend = (channelId: string): Promise<SendKey> => {
         const runtime = getRuntime(channelId);
         const channel = platform.getChannel(channelId);
         if (!channel) return isSecure(channelId) ? Promise.reject(new Error("This chat isn't loaded")) : Promise.resolve(undefined);
-        const mustSearch = channel.isGroup && !runtime.isSearched && !isSecure(channelId) && !platform.isOff(channelId);
-        if (!records[channelId] && !mustSearch && !runtime.isScheduled && !runtime.isSyncing) return Promise.resolve(undefined);
-        return enqueue(channelId, () => (mustSearch ? search(channelId) : Promise.resolve()).then(() => runtime.isSynced && !runtime.isScheduled ? undefined : syncNow(channelId)).then((): SendKey | Promise<SendKey> => {
+        if (!records[channelId] && !mustSearch(channelId) && !runtime.isScheduled && !runtime.isSyncing) return Promise.resolve(undefined);
+        return enqueue(channelId, () => searchOrCatchUp(channelId).then((): SendKey | Promise<SendKey> => {
             if (channel.isGroup) {
                 runtime.unseenKeys = 0;
                 return getRecord(channelId).group?.isSecure ? prepareGroup(channelId) : undefined;
@@ -1539,6 +1609,26 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
             .map(key => ({ key, sharedBy: key.sharedBy, isOutdated: key.until > 0 && time > key.until + WRONG_TIME_MS }));
     };
 
+    const getWait = (channelId: string, keyId: string): "soon" | "others" | undefined => {
+        if (!platform.getChannel(channelId)) return;
+        const { isSynced, isScheduled, isSyncing, failures } = getRuntime(channelId);
+        const { dm, requests } = getRecord(channelId);
+        const { next, linked } = getGroup(channelId);
+        const isReading = !isSynced || isScheduled || isSyncing;
+        if (isReading && !lost.has(keyId)) {
+            if (!hasConnected || failures) return "others";
+            // Messages are also shown in other places than their chat, which would read it
+            if (!isScheduled && !isSyncing) scheduleSync(channelId);
+            return "soon";
+        }
+        if (dm?.missing === keyId) {
+            const request = requests[createRequest(Wanted.DeviceKey, hexToBytes(keyId))];
+            if (!request || request.count < MAX_REQUESTS) return "others";
+        }
+        if ((next?.keyId === keyId || linked?.keyId === keyId) && getGroupState(channelId) === "no-copy") return "others";
+        lost.add(keyId);
+    };
+
     const canOpen = (...args: Parameters<typeof decryptText>) => {
         try {
             decryptText(...args);
@@ -1557,7 +1647,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         try {
             const { keyId, epoch, sealed } = readText(message.bytes);
             const keys = getKeys(channelId, keyId, time);
-            if (!keys.length) return { kind: "missing" };
+            if (!keys.length) return { kind: "missing", wait: getWait(channelId, keyId) };
             const found = keys.find((it, i) => i === keys.length - 1 || canOpen(message.bytes, it.key, { channelId, senderId }, id))!;
             const result = decryptText(message.bytes, found.key, { channelId, senderId }, id);
             if (found.sharedBy) proven.add(found.key.secret);
@@ -1685,7 +1775,9 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         userId,
         read,
         openFile,
+        prepare,
         prepareSend,
+        getProgress: (channelId: string) => getRuntime(channelId).progress,
         /** Whether prepareSend already knows everything that it needs */
         isUpToDate(channelId: string) {
             const channel = platform.getChannel(channelId);
@@ -1773,6 +1865,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
                 if (!message || message.type < 0x10) count(channelId);
                 if (runtime.isSynced) inBackground(Promise.resolve(ask(channelId)));
             }
+            if (message?.type === Type.GroupHistory && senderId !== userId && record?.group?.current && isForUser(message.bytes)) setProgress(channelId, { step: "older" });
             if (message && (message.type >= 0x10 || record && isNewKey(record, text))) {
                 return scheduleSync(channelId);
             }
@@ -1790,6 +1883,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
 
         /** Call this after each connection, because messages could have been missed */
         onConnected() {
+            hasConnected = true;
             runtimes.forEach(runtime => {
                 runtime.isSynced = false;
                 runtime.isSearched = false;
@@ -1804,7 +1898,8 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
                 if (unsafe || isOpen || getTexts(channelId).length) return true;
                 return lastMessageId !== undefined && isAfter(lastMessageId, records[channelId].cursor);
             });
-            return inOrder(changed, channelId => sync(channelId).catch(platform.onError)).then(() => { inBackground(checkNewChats()); });
+            // A chat that the user opened in the meantime is up to date already
+            return inOrder(changed, channelId => enqueue(channelId, () => catchUp(channelId)).catch(platform.onError)).then(() => { inBackground(checkNewChats()); });
         },
 
         start(channelId: string): Promise<unknown> {

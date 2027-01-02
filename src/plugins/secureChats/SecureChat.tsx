@@ -11,7 +11,7 @@ import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
 import { Margins } from "@utils/margins";
 import { RenderModalProps } from "@vencord/discord-types";
-import { ChannelStore, Modal, openModal } from "@webpack/common";
+import { ChannelStore, Modal, openModal, useEffect } from "@webpack/common";
 
 import { DisabledWarning, TurnOff, useAction, VerifySection } from "./chatParts";
 import { GroupMenu } from "./GroupMenu";
@@ -19,8 +19,9 @@ import { PhrasesEntry } from "./Phrases";
 import { ChatRecord } from "./protocol/engine";
 import { NO_KEY_ID } from "./protocol/handshake";
 import { describeOffer } from "./protocol/texts";
-import { getEngine, hasLoadFailed, useEngine } from "./secureChats";
+import { getEngine, hasLoadFailed, setups, useEngine } from "./secureChats";
 import { openSettingsModal } from "./SettingsModal";
+import { SetupProgress } from "./SetupProgress";
 import { disabledChats, getChannelLabel } from "./store";
 import { cl } from "./utils";
 
@@ -36,7 +37,7 @@ function DmSection({ channelId, record }: ChatProps) {
     const name = getChannelLabel(channelId);
     const engine = getEngine()!;
     const state = record?.dm;
-    const start = run(() => engine.start(channelId));
+    const start = run(() => setups.setUp(channelId, () => engine.start(channelId)));
     const isStarting = state?.pending?.base === NO_KEY_ID || state?.ready?.session.base === NO_KEY_ID || state?.approval !== undefined;
 
     if (state?.offer) {
@@ -94,6 +95,8 @@ function SecureChatModal({ rootProps, channelId }: { rootProps: RenderModalProps
     const engine = useEngine();
     const channel = ChannelStore.getChannel(channelId);
     const record = engine?.getRecord(channelId);
+    const setup = setups.get(channelId);
+    useEffect(() => () => setups.close(channelId), [channelId]);
     const more = (
         <>
             {engine?.isSecure(channelId) && <PhrasesEntry />}
@@ -102,14 +105,15 @@ function SecureChatModal({ rootProps, channelId }: { rootProps: RenderModalProps
     );
     return (
         <Modal {...rootProps} title={`Secure chat: ${getChannelLabel(channelId)}`}>
-            {engine && channel?.isGroupDM()
+            {setup && <SetupProgress {...setup} />}
+            {setup?.state !== "running" && (engine && channel?.isGroupDM()
                 ? <GroupMenu channelId={channelId}>{more}</GroupMenu>
                 : <>
                     {engine && channel
                         ? <DmSection channelId={channelId} record={record} />
                         : <Paragraph>{hasLoadFailed() ? "Your keys couldn't be loaded, so nothing is sent in DMs and groups. Restart Discord to try again." : "Loading…"}</Paragraph>}
                     {more}
-                </>}
+                </>)}
         </Modal>
     );
 }

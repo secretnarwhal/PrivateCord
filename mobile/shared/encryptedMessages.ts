@@ -8,7 +8,7 @@ import { isEncryptedText, MAX_TEXT_BYTES } from "../../src/plugins/secureChats/p
 import { createSender } from "../../src/plugins/secureChats/protocol/parts";
 import { splitText } from "../../src/plugins/secureChats/protocol/split";
 import { getLocalMessageEvent, getWaitingLabel, showWaiting } from "../../src/plugins/secureChats/protocol/waiting";
-import { Message, onModule, showChanges, showToast, withChanges } from "./discord";
+import { Message, onModule, redraw, showChanges, showToast, withChanges } from "./discord";
 import { getSealedFiles, hasSealedFiles, startMedia, withoutVoiceMessage } from "./encryptedMedia";
 import { Part, Prepared, shared } from "./encryptionPlugins";
 import { attempt, getBoxText, isStillThere, keepUnsent, notePress } from "./unsent";
@@ -28,6 +28,8 @@ interface Options {
     media: Omit<ReturnType<typeof startMedia>, "encryptUploads">;
     isEncrypted(content: string): boolean;
     decrypt(message: Message): string | undefined;
+    /** Shown in place of a message that can't be decrypted (yet). Only what is drawn changes, and never the message */
+    getProblem?(message: Message): string | undefined;
     /** Shown next to a message, like "edited" */
     getLabel(message: Message, shown: Shown): string | undefined;
     /** Whether messages that are sent now have to be encrypted */
@@ -50,20 +52,23 @@ export type DrawnMessage = Message & {
     sealedMessage?: Message;
 };
 
-const RETRY_DELAY = 500;
+const RETRY_DELAY = 250;
 const NOT_SENT = "Not sent";
 const TURNED_OFF = "Not sent: encryption was turned off before this was encrypted";
-/** Encrypted messages that are new are decrypted before they are drawn, so that the encrypted text is never seen */
-const FRESH_MS = 60_000;
+/** Messages are decrypted before they are drawn, so that the encrypted text is never seen. If there are many, the chat doesn't wait for all of them */
+const DRAW_LIMIT_MS = 30;
 
 const dispatch = (event: object) => { valenced.discord.common.flux.Dispatcher.dispatch(event); };
 const isSent = ({ state }: Message) => state !== "SENDING" && state !== "SEND_FAILED";
 
 /** Shows decrypted messages, and encrypts what is sent */
-export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decrypt, getLabel, isEncrypting, mayEncrypt, isOff, check, open, prepare }: Options) {
+export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decrypt, getProblem, getLabel, isEncrypting, mayEncrypt, isOff, check, open, prepare }: Options) {
     const decrypted = shared.decrypted[pluginId] ??= new Map();
     /** Messages that couldn't be decrypted */
     const failed = new Map<string, Message>();
+    /** What was drawn in place of them */
+    const problems = new Map<string, string>();
+    let drawMs = 0;
     let canEncrypt = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const sendInOrder = createSender();
@@ -85,9 +90,16 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
         const text = decrypt(message);
         if (text === undefined) {
             failed.set(id, message);
+            const problem = getProblem?.(message);
+            if (problems.has(id) && problems.get(id) !== problem) {
+                if (problem) problems.set(id, problem);
+                else problems.delete(id);
+                redraw(message);
+            }
             return;
         }
         failed.delete(id);
+        problems.delete(id);
         decrypted.set(id, text);
         sealedTexts.set(id, content);
 
@@ -195,17 +207,34 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
         }).then(() => { checking.delete(channelId); });
     };
 
+    const decryptToDraw = (message: Message) => {
+        if (drawMs > DRAW_LIMIT_MS) return;
+        if (!drawMs) setTimeout(() => { drawMs = 0; }, 0);
+        const startedAt = Date.now();
+        const text = decrypt(message);
+        drawMs += Date.now() - startedAt + 0.1;
+        return text;
+    };
+
     /** A changed copy of a message, because the chat can't change while it is being drawn. Returns nothing if it is drawn as it is */
     const getShownMessage = (given: DrawnMessage) => {
         // The other plugin can have changed it already
         const message = given.sealedMessage ?? given;
         const waiting = waitingMessages.get(message.id);
-        const isFresh = !isSent(message) || Date.now() - Number(message.timestamp) < FRESH_MS;
         let text: string | undefined;
-        if (given.content === message.content) text = waiting ? waiting.text : isFresh && isSealed(message) ? decrypt(message) : undefined;
+        let problem: string | undefined;
+        if (given.content === message.content) {
+            if (waiting) {
+                text = waiting.text;
+            } else if (isSealed(message)) {
+                text = decryptToDraw(message);
+                problem = text === undefined ? getProblem?.(message) : undefined;
+                if (problem) problems.set(message.id, problem);
+            }
+        }
 
         let shown: DrawnMessage = media.getShownMessage(message, given);
-        if (text !== undefined) shown = withChanges(shown, { content: text });
+        if (text !== undefined || problem) shown = withChanges(shown, { content: text ?? `*${problem}*` });
         return shown === given ? undefined : { text, shown: Object.assign(shown, { sealedMessage: message }) };
     };
 
@@ -229,18 +258,22 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
         const hasSealed = hasSealedFiles(message);
         getSealedFiles(message).forEach(file => sealedFiles.set(file.id, file));
         if (hasSealed) setTimeout(() => media.showFiles(message), 0);
-        if (isTextDecrypted) setTimeout(() => media.showPreviews(message), 0);
+        // Until then this is what the message is hidden in
+        if (decrypted.get(message.id) === message.content) setTimeout(() => media.showPreviews(message), 0);
 
-        addLabel(getLabel(message, {
+        const label = getLabel(message, {
             isReadable: (text !== undefined || !isSealed(message)) && !hasSealed,
             isTextDecrypted,
             hasDecryptedFiles: media.hasDecryptedFiles(message)
-        }));
+        });
+        addLabel([label, isTextDecrypted && media.getPreviewLabel(message)].filter(Boolean).join(" · "));
     };
 
     cleanup(
         () => clearTimeout(retryTimer),
         () => stop(new Error(TURNED_OFF)),
+        // Once this is over, Discord draws them as they are
+        () => setTimeout(() => failed.forEach((message, id) => { if (problems.has(id)) redraw(message); }), 0),
         onModule("actions/MessageActionCreators.tsx", ({ default: actions }) => {
             // Everything that sends a message ends up in this function
             cleanup(valenced.patcher.instead(actions, "_sendMessage", ([channelId, message, options, ...rest], original) =>
@@ -294,8 +327,8 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
             && (decrypted.has(id) || isEncrypted(valenced.discord.flux.Stores.MessageStore.getMessage(channelId, id)?.content ?? "")),
         /** Messages that are already on the screen aren't drawn again when a key changes */
         retry() {
-            clearTimeout(retryTimer);
-            retryTimer = setTimeout(() => {
+            retryTimer ??= setTimeout(() => {
+                retryTimer = undefined;
                 Array.from(failed.values()).forEach(showDecrypted);
                 media.retry();
             }, RETRY_DELAY);
