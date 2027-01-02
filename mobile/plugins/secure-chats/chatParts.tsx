@@ -6,6 +6,7 @@
 
 import { DmState } from "../../../src/plugins/secureChats/protocol/dm";
 import { getSafetyCode } from "../../../src/plugins/secureChats/protocol/handshake";
+import { describeFailure } from "../../../src/plugins/secureChats/protocol/texts";
 import { showToast } from "../../shared/discord";
 import { getEngine } from "./secureChats";
 
@@ -35,7 +36,7 @@ export function Action({ text, variant, size, onPress }: { text: string; variant
         setIsBusy(true);
         onPress().catch(error => {
             console.error("SecureChats", error);
-            showToast("That didn't work. Check your connection and try again");
+            showToast(describeFailure(error));
         }).then(() => setIsBusy(false));
     };
     return <Button text={text} variant={variant} size={size} loading={isBusy} disabled={isBusy} onPress={press} />;
