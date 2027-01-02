@@ -42,9 +42,9 @@ export const PASSWORD_ONLY = "Password only";
 export const UNUSUAL_LABEL = `${ENCRYPTED_LABEL} · See details`;
 export const DETAILS = "Encryption details";
 
-/** What is shown under a message or file of a secure chat */
-export const getLabel = ({ isOutdated, isWrongTime, isCopy, sharedBy }: { isOutdated: boolean; isWrongTime: boolean; isCopy?: boolean; sharedBy?: string; }) =>
-    isOutdated || isWrongTime || isCopy || sharedBy ? UNUSUAL_LABEL : ENCRYPTED_LABEL;
+/** What is shown under a message or file of a secure chat. Only the details say who shared its key, because that is normal for everything from before somebody joined */
+export const getLabel = ({ isOutdated, isWrongTime, isCopy }: { isOutdated: boolean; isWrongTime: boolean; isCopy?: boolean; }) =>
+    isOutdated || isWrongTime || isCopy ? UNUSUAL_LABEL : ENCRYPTED_LABEL;
 
 export const PHRASES = {
     title: "What others see",

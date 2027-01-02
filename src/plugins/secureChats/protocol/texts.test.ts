@@ -24,7 +24,8 @@ const plain = { content: "hello", result: undefined };
 
 test("the label only says more if that matters for trust", () => {
     assert.equal(getLabel(opened), "Encrypted");
-    for (const change of [{ isOutdated: true }, { isWrongTime: true }, { isCopy: true }, { sharedBy: "0" }]) assert.equal(getLabel({ ...opened, ...change }), "Encrypted · See details");
+    assert.equal(getLabel({ ...opened, sharedBy: "7" } as typeof opened), "Encrypted");
+    for (const change of [{ isOutdated: true }, { isWrongTime: true }, { isCopy: true }]) assert.equal(getLabel({ ...opened, ...change }), "Encrypted · See details");
 });
 
 test("details say who can read a message and what Discord has", () => {
