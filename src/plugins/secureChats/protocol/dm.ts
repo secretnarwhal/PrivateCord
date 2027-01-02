@@ -218,7 +218,7 @@ type Source =
 /** Gives the keys of this chat to the linked devices */
 export const shareKeys = (state: DmState, chat: Chat, random: Random): DmState => {
     if (!chat.linkKey) return state;
-    const bytes = fromBase64(createDevicesMessage(chat.linkKey, chat.userId, chat.channelId, getEntries(state).slice(-MAX_ENTRIES), random));
+    const bytes = fromBase64(createDevicesMessage(chat.linkKey, chat.userId, chat.channelId, getEntries(state).slice(-MAX_ENTRIES), random, chat.isPair ? chat.partnerId : undefined));
     return addMine({ ...state, resend: [...state.resend, bytes] }, bytes);
 };
 
@@ -399,6 +399,15 @@ function handleReply(state: DmState, chat: Chat, bytes: Uint8Array, random: Rand
     }, confirm));
 }
 
+/**
+ * For a wish to join a group, which any member can answer. The partner made a new key for it, but there is one already,
+ * so the user has to agree to that first
+ */
+export function offerReply(state: DmState, chat: Chat, pending: Pending, bytes: Uint8Array): Result {
+    const session = acceptReply(chat, undefined, pending, bytes);
+    return session && !isKnown(state, session.keyId) ? warn(state, { kind: "confirmed", session }) : unchanged(state);
+}
+
 /** An own device that isn't linked has a key */
 const noticeUnlinked = (state: DmState, epoch: number): Result => {
     if (state.session && epoch === 1) return warn(state, { kind: "unlinked" });
@@ -513,7 +522,7 @@ function handleOwn(state: DmState, chat: Chat, type: number, bytes: Uint8Array, 
         return commit(state, chat, box.session, state.replyInits[toHex(replyHash)], messageId, now, { kind: "device", previous: box.previous, isConfirmedByPartner: false }, random);
     }
     if (type === Type.Devices && chat.linkKey) {
-        return handleDeviceKeys(state, openDevicesMessage(bytes, chat.linkKey, chat.userId, chat.channelId), getTime(messageId), now);
+        return handleDeviceKeys(state, openDevicesMessage(bytes, chat.linkKey, chat.userId, chat.channelId, chat.isPair ? chat.partnerId : undefined), getTime(messageId), now);
     }
     if (type === Type.Request) {
         const { wanted, id } = readRequest(bytes);
@@ -575,6 +584,26 @@ export const getSendKey = (state: DmState): MessageKey | "blocked" | undefined =
     if (!state.session || state.offer || state.approval || isStartReady(state) || state.isRestored) return "blocked";
     return state.session;
 };
+
+/**
+ * For two members of a group: the key to lock a group key for the partner with, and the only one that theirs may be locked with.
+ * An exchange that only the other side still has to finish is enough, because nobody else can open what is locked with it
+ */
+export function getLockKey(state: DmState): MessageKey | undefined {
+    const { ready, replies, approval, offer, isSecure, isRestored } = state;
+    if (offer || isRestored) return;
+    if (ready && isFresh(ready.session.base)) return ready.session;
+    const answered = Object.entries(replies).filter(([init, { session, isDeclined, isReplaced }]) =>
+        isFresh(session.base) && !isDeclined && !isReplaced && (!isSecure || approval?.init === init.split(" ")[0])).at(-1);
+    if (answered) return answered[1].session;
+    const key = getSendKey(state);
+    return typeof key === "object" ? key : undefined;
+}
+
+/** What the partner could still be using */
+export const getRecentKeys = ({ session, replies, ready, history }: DmState): MessageKey[] => [
+    ...session ? [session] : [], ...ready ? [ready.session] : [], ...Object.values(replies).map(reply => reply.session), ...history.slice(-5)
+];
 
 const LATE_MS = 10 * 60 * 1000;
 

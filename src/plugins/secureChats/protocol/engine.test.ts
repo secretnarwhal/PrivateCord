@@ -9,132 +9,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MAGIC, toBase64, toSnowflake } from "./bytes";
-import { hide } from "./carrier";
+import { MAGIC, toBase64 } from "./bytes";
 import { createRandom } from "./createVectors";
 import { addQrCode, createQrCodes, readQrTransfer, writeTransfer } from "./devices";
 import { ROTATE_AFTER_MS } from "./dm";
-import { ACCOUNT, Account, ChatRecord, createEngine, Engine, Platform, RawMessage } from "./engine";
+import { RawMessage } from "./engine";
 import { createRequest, Wanted } from "./messages";
-
-const [ALICE, BOB, CAROL, DAVE] = ["100000000000000001", "100000000000000002", "100000000000000003", "100000000000000004"];
-const GROUP = "500";
-
-const drain = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)); };
-
-function createDiscord() {
-    const channels: Record<string, { userIds: string[]; isGroup: boolean; log: RawMessage[]; }> = {
-        [GROUP]: { userIds: [ALICE, BOB, CAROL, DAVE], isGroup: true, log: [] }
-    };
-    const people = [ALICE, BOB, CAROL, DAVE];
-    people.forEach((a, i) => people.slice(i + 1).forEach(b => { channels[`7${i}${people.indexOf(b)}`] = { userIds: [a, b], isGroup: false, log: [] }; }));
-    const getDm = (a: string, b: string) => Object.keys(channels).find(id => !channels[id].isGroup && channels[id].userIds.includes(a) && channels[id].userIds.includes(b))!;
-
-    let now = 1_798_761_600_000;
-    let count = 0;
-    const timers: { time: number; resolve(value: unknown): void; }[] = [];
-    const devices: Device[] = [];
-
-    const send = (channelId: string, senderId: string, text: string) => {
-        const message = { id: String(BigInt(toSnowflake(now)) + BigInt(count++)), senderId, text };
-        channels[channelId].log.push(message);
-        devices.filter(({ isOnline, userId }) => isOnline && channels[channelId].userIds.includes(userId)).forEach(({ engine }) => engine.onMessage(channelId, message));
-        return message;
-    };
-
-    /** Lets everything happen that is going to, for a minute or until a time */
-    const pass = async (ms = 90_000) => {
-        const end = now + ms;
-        for (;;) {
-            await drain();
-            const next = timers.filter(({ time }) => time <= end).sort((a, b) => a.time - b.time)[0];
-            if (!next) break;
-            timers.splice(timers.indexOf(next), 1);
-            now = Math.max(now, next.time);
-            next.resolve(undefined);
-        }
-        now = end;
-    };
-
-    const addDevice = (userId: string, options: Partial<Platform> = {}, name = `engine ${devices.length}`) => {
-        const disk: Record<string, unknown> = {};
-        const random = createRandom(name);
-        const device = { userId, isOnline: true, events: [] as string[], errors: [] as unknown[], disk } as Device;
-        const platform: Platform = {
-            random,
-            now: () => now,
-            wait: ms => new Promise(resolve => timers.push({ time: now + ms, resolve })),
-            save: async (name, value) => { disk[name] = structuredClone(value); },
-            post: async (channelId, text) => {
-                if (!device.isOnline) throw new Error("Offline");
-                send(channelId, userId, text);
-            },
-            fetch: async (channelId, after, limit) => {
-                const log = channels[channelId].log.filter(({ id }) => !after || BigInt(id) > BigInt(after));
-                return (after ? log.slice(0, limit) : log.slice(-limit)).reverse();
-            },
-            exists: async (channelId, id) => channels[channelId].log.some(message => message.id === id),
-            getChannel: channelId => {
-                const channel = channels[channelId];
-                return channel?.userIds.includes(userId) ? { isGroup: channel.isGroup, userIds: channel.userIds.filter(id => id !== userId), lastMessageId: channel.log.at(-1)?.id } : undefined;
-            },
-            getDm: partnerId => getDm(userId, partnerId),
-            mustAsk: () => false,
-            getPasswordKey: async () => undefined,
-            onEvent: (_, event) => device.events.push(event),
-            onError: error => device.errors.push(error),
-            ...options
-        };
-        const open = () => {
-            const { [ACCOUNT]: account = {}, ...chats } = structuredClone(disk);
-            device.engine = createEngine(platform, userId, account as Account, chats as Record<string, ChatRecord>);
-        };
-        device.restart = () => {
-            device.engine.stop();
-            open();
-            return device.engine.onConnected();
-        };
-        open();
-        devices.push(device);
-        return device;
-    };
-
-    const say = async (device: Device, channelId: string, text: string) => {
-        const preparing = device.engine.prepareSend(channelId);
-        let isDone = false;
-        const done = () => { isDone = true; };
-        preparing.then(done, done);
-        for (let i = 0; i < 60 && !isDone; i++) await pass(1000);
-        const key = await preparing;
-        if (typeof key !== "object") return key ?? "plain";
-        return send(channelId, device.userId, hide(device.engine.encrypt(channelId, text, key), "👋"));
-    };
-    const see = (device: Device, channelId: string, message: RawMessage | string) => {
-        assert(typeof message === "object", `Not sent: ${message}`);
-        const result = device.engine.read(channelId, message, now);
-        return result?.kind === "text" ? result.text : result?.kind;
-    };
-
-    const remove = (channelId: string, id: string) => {
-        channels[channelId].log = channels[channelId].log.filter(message => message.id !== id);
-        devices.filter(({ isOnline }) => isOnline).forEach(({ engine }) => engine.onDeleted(channelId, id));
-    };
-    const connect = async (a: Device, b: Device) => {
-        await a.engine.start(getDm(a.userId, b.userId));
-        await pass();
-    };
-    return { channels, getDm, send, pass, addDevice, say, see, remove, connect, getNow: () => now };
-}
-
-interface Device {
-    userId: string;
-    isOnline: boolean;
-    engine: Engine;
-    events: string[];
-    errors: unknown[];
-    disk: Record<string, unknown>;
-    restart(): Promise<unknown>;
-}
+import { ALICE, BOB, CAROL, createDiscord, DAVE, Device, getStates, GROUP, letIn, link, startGroup } from "./simulation";
 
 const getKeyId = ({ engine }: Device, channelId: string) => engine.getRecord(channelId)?.dm?.session?.keyId;
 
@@ -229,39 +110,29 @@ test("a changed key stops sending until the user decides", async () => {
     assert.equal(discord.see(newBob, dm, await discord.say(alice, dm, "secret")), "secret");
 });
 
-test("groups share one key, and people who leave don't get the next one", async () => {
+test("a group starts without any 1:1 chat, and people who leave don't get the next key", async () => {
     const discord = createDiscord();
     const [alice, bob, carol, dave] = [ALICE, BOB, CAROL, DAVE].map(id => discord.addDevice(id));
     assert.equal(await discord.say(alice, GROUP, "hi"), "plain");
-    const starting = alice.engine.start(GROUP);
-    await discord.pass();
-    assert.equal(await starting, "no-members");
-    assert(!alice.engine.isSecure(GROUP));
+    await startGroup(discord, alice);
+    assert.equal(await discord.say(alice, GROUP, "hi"), "no-members");
+    assert.equal(await discord.say(bob, GROUP, "hi"), "not-let-in");
+    assert.deepEqual(getStates(alice), { [BOB]: "asks", [CAROL]: "asks", [DAVE]: "asks" });
+    assert.equal(alice.engine.getAttention(GROUP).count, 3);
 
-    await discord.connect(alice, bob);
-    await discord.connect(alice, carol);
-    const started = alice.engine.start(GROUP);
-    await discord.pass();
-    await started;
+    await letIn(discord, alice, BOB);
+    await letIn(discord, alice, CAROL);
     const hello = await discord.say(alice, GROUP, "hello");
-    assert.equal(discord.see(bob, GROUP, hello), "hello");
-    assert.equal(discord.see(carol, GROUP, hello), "hello");
-    assert.equal(discord.see(dave, GROUP, hello), "missing");
-
-    // Dave gets a copy as soon as he has a secure chat with somebody who has the key
-    await discord.connect(dave, bob);
-    await discord.pass();
-    assert.equal(discord.see(dave, GROUP, hello), "hello");
-    const answer = await discord.say(bob, GROUP, "answer");
-    assert.equal(discord.see(alice, GROUP, answer), "answer");
+    assert.deepEqual([bob, carol, dave].map(device => discord.see(device, GROUP, hello)), ["hello", "hello", "missing"]);
+    assert.equal(discord.see(carol, GROUP, await discord.say(bob, GROUP, "answer")), "answer");
 
     discord.channels[GROUP].userIds = [ALICE, BOB, DAVE];
     const secret = await discord.say(bob, GROUP, "without carol");
     await discord.pass();
-    assert.equal(discord.see(alice, GROUP, secret), "without carol");
-    assert.equal(discord.see(dave, GROUP, secret), "without carol");
-    assert.equal(discord.see(carol, GROUP, secret), "missing");
+    assert.deepEqual([alice, carol, dave].map(device => discord.see(device, GROUP, secret)), ["without carol", "missing", "missing"]);
     assert.deepEqual([alice, bob, carol, dave].map(({ errors }) => errors), [[], [], [], []]);
+    // Nothing of this is in the 1:1 chats
+    assert(Object.entries(discord.channels).every(([id, { log }]) => id === GROUP || !log.length));
 });
 
 test("two people make a group key at once", async () => {
@@ -276,7 +147,7 @@ test("two people make a group key at once", async () => {
     const [a, b] = [await discord.say(alice, GROUP, "a"), await discord.say(bob, GROUP, "b")];
     assert.deepEqual([bob, carol].map(device => discord.see(device, GROUP, a)), ["a", "a"]);
     assert.deepEqual([alice, carol].map(device => discord.see(device, GROUP, b)), ["b", "b"]);
-    assert.equal(alice.engine.getRecord(GROUP)!.group!.state!.keyId, bob.engine.getRecord(GROUP)!.group!.state!.keyId);
+    assert.equal(alice.engine.getRecord(GROUP)!.group!.current!.keyId, bob.engine.getRecord(GROUP)!.group!.current!.keyId);
 });
 
 test("a phone is linked with codes, gets old and new keys, and can be unlinked", async () => {
@@ -455,15 +326,6 @@ test("a stopped engine doesn't save", async () => {
     await discord.pass();
     assert.deepEqual(alice.disk, before);
 });
-
-/** What the QR codes of one device do on another one */
-const link = async (discord: ReturnType<typeof createDiscord>, from: Device, to: Device, ms?: number) => {
-    await from.engine.prepareLink();
-    let result: ReturnType<typeof addQrCode> | undefined;
-    for (const code of createQrCodes(writeTransfer(from.engine.getTransfer(true)))) result = addQrCode(result?.progress, code);
-    await to.engine.importTransfer(readQrTransfer(result!.transfer!, from.userId, discord.getNow()));
-    await discord.pass(ms);
-};
 
 test("a linked device works if the other one's clock is wrong", async () => {
     for (const difference of [300_000, 0, -300_000]) {
@@ -645,10 +507,10 @@ const runRandom = async (seed: number) => {
             if (typeof message === "string") {
                 // Two exchanges that crossed each other can need the user
                 const isWaiting = people.some(({ engine }) => { const { dm } = engine.getRecord(channelId) ?? {}; return dm?.offer || dm?.pending; });
-                assert(message === "plain" || message === "blocked" && isWaiting || message === "no-members", message);
+                assert(message === "plain" || message === "blocked" && isWaiting || channelId === GROUP && ["no-members", "not-let-in", "no-copy"].includes(message), message);
                 continue;
             }
-            const readers = people.filter(({ engine }) => channelId !== GROUP || engine.getRecord(GROUP)?.group?.state?.session?.keyId === device.engine.getRecord(GROUP)?.group?.state?.session?.keyId);
+            const readers = people.filter(({ engine }) => channelId !== GROUP || engine.getRecord(GROUP)?.group?.current?.keyId === device.engine.getRecord(GROUP)?.group?.current?.keyId);
             readers.forEach(reader => assert.equal(discord.see(reader, channelId, message), "end"));
             if (channelId !== GROUP) assert.equal(readers.length, 2);
         }

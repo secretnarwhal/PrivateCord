@@ -24,6 +24,8 @@ export interface Chat {
     passwordKey?: Uint8Array;
     /** For strangers: the user decides whether to answer their first init */
     mustAsk?: boolean;
+    /** The two are members of this group, and use the key only for it */
+    isPair?: boolean;
 }
 
 export interface Session extends MessageKey {
@@ -122,7 +124,11 @@ const isFinished = (bytes: Uint8Array, root: Uint8Array, role: string) =>
 const passwordTag = (root: Uint8Array, role: string, { passwordKey }: Chat) =>
     passwordKey ? mac(derive(root, `password ${role}`), passwordKey) : NO_KEY;
 
-const boxKey = (linkKey: Uint8Array, chat: Chat) => derive(checkLinkKey(linkKey), "device box", concat(id(chat.userId), id(chat.channelId)));
+/** Keys of one pair can't be passed off as those of another */
+export const getDeviceContext = ({ userId, channelId, partnerId, isPair }: Pick<Chat, "userId" | "channelId"> & Partial<Chat>) =>
+    concat(id(userId), id(channelId), ...isPair ? [id(partnerId!)] : []);
+
+const boxKey = (linkKey: Uint8Array, chat: Chat) => derive(checkLinkKey(linkKey), "device box", getDeviceContext(chat));
 
 /** Random if there are no other devices, so that the partner doesn't know */
 const createBox = (session: Session, previous: string, before: Uint8Array, chat: Chat, random: Random) => chat.linkKey

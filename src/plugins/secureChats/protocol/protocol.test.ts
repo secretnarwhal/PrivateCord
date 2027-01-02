@@ -13,11 +13,12 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { fromBase64, toBase64, toHex } from "./bytes";
-import { ALICE, BOB, BOB_CAROL_DM, CAROL, createRandom, createVectors, deriveKey, DM, GROUP } from "./createVectors";
+import { ALICE, BOB, CAROL, createRandom, createVectors, deriveKey, DM, GROUP } from "./createVectors";
 import { xwing } from "./crypto";
-import { addQrCode, createDevicesMessage, createQrCodes, MAX_ENTRIES, openBackup, openDevicesMessage, readBackupHeader, readQrTransfer, readTransfer } from "./devices";
-import { createGroupKey, getGroupSendKey, handleGroupKey, openGroupKey, readGroupKey, shareGroupKey } from "./group";
-import { decryptText, encryptText, isHidden, MAX_LENGTH, MessageKey, parse, readFileHeader } from "./messages";
+import { addQrCode, createDevicesMessage, createQrCodes, isPairOf, MAX_ENTRIES, openBackup, openDevicesMessage, readBackupHeader, readQrTransfer, readTransfer } from "./devices";
+import { checkProof, createGroup, createGroupKey, createHistory, createJoin, createPair, handleGroupKey, handleGroupShare, hasJoinKey, openGroupKey, openHistory, readGroupKey, readHistory, readJoin, readPair, shareGroupKey } from "./group";
+import { acceptReply, createInit, createReply, NO_KEY_ID, readInit } from "./handshake";
+import { decryptText, encryptText, isHidden, MAX_LENGTH, MessageKey, parse, readFileHeader, toText } from "./messages";
 
 const directory = dirname(process.argv[1]);
 const load = (name: string) => JSON.parse(readFileSync(join(directory, name), "utf8"));
@@ -108,17 +109,51 @@ test("another implementation, which only follows PROTOCOL.md, gets the same keys
     assert.equal(plainFile.subarray(metaEnd).toString(), vectors.file.content);
 
     const groupBytes = Buffer.from(vectors.group.message, "base64");
-    const head = groupBytes.subarray(0, 68);
-    const groupHash = sha(label("group"), Buffer.from([0, 2, 2]), u64(GROUP), u64(ALICE), head);
+    const head = groupBytes.subarray(0, 80);
+    // Alice and Bob, the first two of three members, were let in
+    assert.equal(head.readUInt32BE(76), 0b011);
+    const groupHash = sha(label("group"), Buffer.from([0, 2, 3]), u64(GROUP), u64(ALICE), head);
     assert.equal(groupHash.subarray(0, 8).toString("hex"), vectors.group.keyId);
-    const wrap = groupBytes.subarray(69);
+    const wrap = groupBytes.subarray(81);
     assert.deepEqual(wrap.subarray(0, 8), u64(BOB));
     const wrapKey = kdf(history, "group key", Buffer.concat([groupHash, u64(ALICE), u64(BOB)]));
     const cipher = createDecipheriv("aes-256-gcm", wrapKey, Buffer.alloc(12)).setAuthTag(wrap.subarray(48, 64));
     const key = Buffer.concat([cipher.update(wrap.subarray(16, 48)), cipher.final()]);
     assert.equal(key.toString("hex"), vectors.group.key);
-    assert.deepEqual(kdf(key, "group commitment"), head.subarray(11, 43));
+    assert.deepEqual(kdf(key, "group commitment"), head.subarray(19, 51));
     assert.equal(kdf(key, "history", groupHash).toString("hex"), vectors.group.history);
+
+    // JOIN: type, wanted key, one tag, INIT
+    const { join, pairWithProof, groupTransfer } = vectors;
+    const wish = Buffer.from(join.message, "base64");
+    const joinInit = wish.subarray(24);
+    assert.equal(joinInit.length, 1268);
+    assert.equal(wish.subarray(7, 15).toString("hex"), vectors.group.keyId);
+    const initHash = sha(label("init"), joinInit);
+    const tagKey = kdf(Buffer.from(vectors.group.bobAndCarolKey.history, "hex"), "join", Buffer.concat([u64(GROUP), u64(CAROL), u64(BOB)]));
+    assert.deepEqual(hmac(tagKey, initHash).subarray(0, 8), wish.subarray(16, 24));
+    // PAIR: type, partner, no proof, REPLY
+    const reply = Buffer.from(join.reply, "base64");
+    assert.deepEqual(reply.subarray(7, 47), Buffer.concat([u64(CAROL), Buffer.alloc(32)]));
+    const core = reply.subarray(47, 47 + 1164);
+    assert.deepEqual(core.subarray(12, 44), initHash);
+    const pairScope = Buffer.concat([Buffer.from([0, 2, 1]), u64(GROUP), u64(BOB), u64(CAROL)]);
+    const pairRoot = kdf(decapsulateXWing(Buffer.from(join.seed, "hex"), core.subarray(44)), "root", sha(label("transcript"), pairScope, u64(CAROL), u64(BOB), joinInit, core), 32, Buffer.alloc(32));
+    assert.equal(pairRoot.toString("hex"), join.session.root);
+    // The proof with the group key
+    const withProof = Buffer.from(pairWithProof.message, "base64");
+    const proofKey = kdf(Buffer.from(join.groupKey.history, "hex"), "pair proof", Buffer.concat([u64(ALICE), u64(CAROL)]));
+    assert.deepEqual(hmac(proofKey, Buffer.concat([Buffer.from(pairWithProof.proofKeyId, "hex"), withProof.subarray(47)])), withProof.subarray(15, 47));
+    // The older key
+    const shared = Buffer.from(join.groupHistory, "base64");
+    const historyKey = kdf(kdf(pairRoot, "history"), "group history", Buffer.concat([u64(GROUP), u64(BOB), u64(CAROL)]));
+    const older = decrypt(historyKey, shared.subarray(23), shared.subarray(0, 23));
+    assert.deepEqual(older.subarray(0, 5), Buffer.from([1, 0, 0, 0, 1]));
+    assert.equal(older.subarray(5, 13).toString("hex") + older.subarray(19).toString("hex"), vectors.group.keyId + vectors.group.history);
+    // The keys of a pair for a linked device
+    const devices = Buffer.from(groupTransfer.devicesForPair, "base64");
+    const devicesKey = kdf(Buffer.from(vectors.linkKeyOfAlice, "hex"), "devices", Buffer.concat([u64(BOB), u64(GROUP), u64(CAROL)]));
+    assert.equal(decrypt(devicesKey, devices.subarray(7), devices.subarray(0, 7)).subarray(-32).toString("hex"), join.session.root);
 });
 
 test("texts are bound to the person, chat, key and edited message", () => {
@@ -155,38 +190,39 @@ const readGroup = (text: string, senderId: string) => {
     const { bytes, type } = parse(text)!;
     return readGroupKey(bytes, type, GROUP, senderId);
 };
-
 const current = (key: MessageKey) => ({ key, isCurrent: true });
+const MEMBERS = [ALICE, BOB, CAROL];
 
-test("group keys reach members through 1:1 keys, and others through a share", () => {
+test("group keys reach members through the keys with them, and others through a share", () => {
     const { random, aliceBob, bobCarol } = groupSetup();
-    const { session, text } = createGroupKey(GROUP, ALICE, [CAROL, BOB], { [BOB]: aliceBob }, undefined, random);
+    const { session, text } = createGroupKey({ channelId: GROUP, userId: ALICE, memberIds: [CAROL, BOB], allowedIds: [BOB, CAROL], dmKeys: { [BOB]: aliceBob } }, random);
     const message = readGroup(text, ALICE);
-    const bob = openGroupKey(message, BOB, (partner, keyId) => partner === ALICE && keyId === aliceBob.keyId ? current(aliceBob) : undefined)!;
+    const bob = openGroupKey(message, BOB, (partner, keyId) => partner === ALICE && keyId === aliceBob.keyId ? current(aliceBob) : undefined)!.session;
     assert.deepEqual(bob, session);
-    assert.deepEqual(bob.readerIds, [ALICE, BOB]);
+    assert.deepEqual(bob.allowedIds, MEMBERS);
     assert.equal(openGroupKey(message, CAROL, () => current(bobCarol)), undefined);
 
-    const members = [ALICE, BOB, CAROL];
-    const before = handleGroupKey(undefined, message, undefined, false, members);
-    assert.equal(getGroupSendKey(before, members), undefined);
+    const context = { userId: CAROL, userIds: MEMBERS, time: 1, now: 1 };
+    const before = handleGroupKey(createGroup(), message, undefined, context);
+    assert.equal(before.current, undefined);
+    assert.equal(before.next!.keyId, session.keyId);
     const share = readGroup(shareGroupKey(GROUP, BOB, bob, { [CAROL]: bobCarol }), BOB);
-    const carol = openGroupKey(share, CAROL, partner => partner === BOB ? current(bobCarol) : undefined)!;
-    assert.deepEqual(carol.secret, session.secret);
-    assert.equal(getGroupSendKey(handleGroupKey(before, share, carol, true, members), members), carol);
+    const opened = openGroupKey(share, CAROL, partner => partner === BOB ? current(bobCarol) : undefined)!;
+    assert.deepEqual(opened.session.secret, session.secret);
+    assert.equal(handleGroupShare(before, share, opened, context).current, opened.session);
     // Another device of Alice uses the copy that is for Bob
-    assert.deepEqual(openGroupKey(message, ALICE, partner => partner === BOB ? current(aliceBob) : undefined)!.secret, session.secret);
+    assert.deepEqual(openGroupKey(message, ALICE, partner => partner === BOB ? current(aliceBob) : undefined)!.session.secret, session.secret);
 });
 
 test("group keys can't be moved, changed, replaced or sent by others", () => {
     const { random, aliceBob, bobCarol } = groupSetup();
-    const { text, session } = createGroupKey(GROUP, ALICE, [BOB, CAROL], { [BOB]: aliceBob }, undefined, random);
+    const { text, session } = createGroupKey({ channelId: GROUP, userId: ALICE, memberIds: [BOB, CAROL], allowedIds: [BOB], dmKeys: { [BOB]: aliceBob } }, random);
     const { bytes, type } = parse(text)!;
     const open = (message: ReturnType<typeof readGroupKey>) => openGroupKey(message, BOB, (partner, keyId) => partner === ALICE && keyId === aliceBob.keyId ? current(aliceBob) : undefined);
-    assert.deepEqual(open(readGroupKey(bytes, type, GROUP, ALICE)), session);
+    assert.deepEqual(open(readGroupKey(bytes, type, GROUP, ALICE))!.session, session);
     assert.equal(open(readGroupKey(bytes, type, DM, ALICE)), undefined);
-    assert.equal(openGroupKey(readGroupKey(bytes, type, GROUP, CAROL), BOB, () => current(aliceBob)), undefined);
-    assert.throws(() => readGroupKey(bytes, type, GROUP, BOB_CAROL_DM));
+    // She is in the group, but wasn't let in
+    assert.throws(() => readGroupKey(bytes, type, GROUP, CAROL), /Not let in/);
     for (let i = 7; i < bytes.length; i++) {
         const changed = bytes.slice();
         changed[i] ^= 1;
@@ -194,49 +230,98 @@ test("group keys can't be moved, changed, replaced or sent by others", () => {
         try { opened = open(readGroupKey(changed, type, GROUP, ALICE)); } catch { }
         assert.equal(opened, undefined, `Byte ${i}`);
     }
-    // Bob was in the group. He makes a copy for himself, and Discord shows it as sent by Alice
-    const outsider = createGroupKey(GROUP, ALICE, [BOB, CAROL], { [BOB]: aliceBob }, undefined, random);
-    const forged = parse(outsider.text)!.bytes.slice();
-    const withoutBob = new Uint8Array([...forged.slice(0, 43), 2, ...forged.slice(44, 52), ...forged.slice(60)]);
-    assert.throws(() => readGroupKey(withoutBob, type, GROUP, ALICE), /Invalid copy/);
-    const fake = shareGroupKey(GROUP, BOB, { ...session, key: random(32) }, { [CAROL]: bobCarol });
-    assert.equal(openGroupKey(readGroup(fake, BOB), CAROL, () => current(bobCarol)), undefined);
+    // Bob makes a copy for somebody who wasn't let in, and Discord shows it as sent by Alice
+    const forged = new Uint8Array(bytes);
+    forged.set(hex("0429d069189e0003"), bytes.length - 64);
+    assert.throws(() => readGroupKey(forged, type, GROUP, ALICE), /Invalid copy/);
+    const fake = shareGroupKey(GROUP, BOB, { ...session, allowedIds: MEMBERS, key: random(32) }, { [CAROL]: bobCarol });
+    assert.throws(() => readGroup(fake, BOB), /Invalid copy/);
+    const all = createGroupKey({ channelId: GROUP, userId: ALICE, memberIds: [BOB, CAROL], allowedIds: [BOB, CAROL], dmKeys: {} }, random).session;
+    const wrongKey = shareGroupKey(GROUP, BOB, { ...all, key: random(32) }, { [CAROL]: bobCarol });
+    assert.equal(openGroupKey(readGroup(wrongKey, BOB), CAROL, () => current(bobCarol)), undefined);
 });
 
-test("everybody uses the newest group key, and only sends if it is safe", () => {
+test("everybody uses the newest group key of somebody who was let in, and only sends if it is safe", () => {
     const { random, aliceBob } = groupSetup();
-    const members = [ALICE, BOB];
-    const create = (creator: string, other: string, state?: Parameters<typeof createGroupKey>[4]) => {
-        const { text } = createGroupKey(GROUP, creator, [other], { [other]: aliceBob }, state, random);
+    const create = (creator: string, other: string, replaces?: { epoch: number; keyId: string; }, allowedIds = [other]) => {
+        const { text, session } = createGroupKey({ channelId: GROUP, userId: creator, memberIds: MEMBERS.filter(id => id !== creator), allowedIds, dmKeys: { [other]: aliceBob }, replaces }, random);
         const message = readGroup(text, creator);
-        return { message, open: (isCurrent: boolean) => openGroupKey(message, other, () => ({ key: aliceBob, isCurrent })) };
+        return { session, message, open: (isCurrent: boolean) => openGroupKey(message, other, () => ({ key: aliceBob, isCurrent })) };
     };
+    const context = { userId: BOB, userIds: MEMBERS, time: 1, now: 1 };
     const a = create(ALICE, BOB);
-    const b = create(BOB, ALICE);
-    const state = handleGroupKey(handleGroupKey(undefined, a.message, a.open(true), false, members), b.message, b.open(true), false, members)!;
-    assert.equal(getGroupSendKey(state, members)!.creatorId, BOB);
+    const first = handleGroupKey(createGroup(), a.message, a.open(true), context);
+    assert.equal(first.current!.creatorId, ALICE);
+
+    // Both replaced the first key, and the one that is later in the chat counts
+    const [b, c] = [create(ALICE, BOB, a.session), create(ALICE, BOB, a.session)];
+    const state = [b, c].reduce((group, { message, open }) => handleGroupKey(group, message, open(true), context), first);
+    assert.equal(state.current!.keyId, c.session.keyId);
     // Repeating an old one doesn't bring it back
-    assert.equal(handleGroupKey(state, a.message, a.open(true), false, members), state);
-    assert.equal(getGroupSendKey(state, [...members, CAROL]), undefined);
-    assert.equal(getGroupSendKey(state, [ALICE]), undefined);
-    // Somebody with an old 1:1 key could have made it
-    assert.equal(getGroupSendKey(handleGroupKey(undefined, a.message, a.open(false), false, members), members), undefined);
-    assert.equal(handleGroupKey(state, a.message, a.open(true), false, [BOB]), state);
-    // Somebody who wasn't in the group at that time
-    const skipped = handleGroupKey(undefined, a.message, a.open(true), false, [BOB])!;
-    assert.equal(getGroupSendKey(handleGroupKey(skipped, a.message, a.open(true), false, members), members), undefined);
+    assert.equal(handleGroupKey(state, a.message, a.open(true), context), state);
+    assert.equal(handleGroupKey(state, b.message, b.open(true), context), state);
+    // A start by somebody who didn't know that there was one already
+    const other = create(ALICE, BOB);
+    assert.equal(handleGroupKey(state, other.message, other.open(true), context).current, state.current);
+    // Somebody with an old key could have made it, so nothing can be sent
+    const old = create(ALICE, BOB, state.current);
+    const waiting = handleGroupKey(state, old.message, old.open(false), context);
+    assert.equal(waiting.next!.keyId, old.session.keyId);
+    assert(waiting.keys.some(({ keyId }) => keyId === old.session.keyId));
+    // Carol wasn't let in, and she isn't in the group anymore in the second case
+    const foreign = create(CAROL, BOB, state.current, [ALICE, BOB]);
+    assert.equal(handleGroupKey(state, foreign.message, foreign.open(true), context).current, state.current);
+    assert.equal(handleGroupKey(first, b.message, b.open(true), { ...context, userIds: [BOB, CAROL] }).current, first.current);
     // The number can't be used up
-    const last = { ...state, epoch: 2 ** 31 };
-    assert.equal(create(ALICE, BOB, last).message.epoch, 2 ** 31);
+    assert.equal(create(ALICE, BOB, { ...a.session, epoch: 2 ** 31 }).message.epoch, 2 ** 31);
 });
 
-test("the biggest group fits in one message", () => {
+test("the biggest messages of a group fit in one message", () => {
     const { random, aliceBob } = groupSetup();
     const members = Array.from({ length: 19 }, (_, i) => String(BigInt(CAROL) + BigInt(i)));
     const keys = Object.fromEntries(members.map(member => [member, aliceBob]));
-    const { text, session } = createGroupKey(GROUP, ALICE, members, keys, undefined, random);
-    assert(text.length <= MAX_LENGTH);
-    assert(shareGroupKey(GROUP, ALICE, session, keys).length <= MAX_LENGTH);
+    const { text, session } = createGroupKey({ channelId: GROUP, userId: ALICE, memberIds: members, allowedIds: members, dmKeys: keys }, random);
+    assert.equal(session.allowedIds.length, 20);
+    const init = createInit({ channelId: GROUP, userId: ALICE, partnerId: "0" }, undefined, random);
+    const reply = createReply({ channelId: GROUP, userId: BOB, partnerId: ALICE }, undefined, readInit(init.init), random);
+    const old = Array.from({ length: 60 }, (_, i) => ({ epoch: i + 1, keyId: toHex(random(8)), secret: random(32), until: 1 }));
+    for (const message of [
+        text,
+        shareGroupKey(GROUP, ALICE, session, keys),
+        toText(createJoin(GROUP, ALICE, session.keyId, init.init, keys)),
+        createPair(ALICE, BOB, init.init, session),
+        createPair(BOB, ALICE, reply.bytes, session),
+        createHistory(GROUP, ALICE, BOB, aliceBob, old, random)
+    ]) assert(message.length <= MAX_LENGTH, String(message.length));
+});
+
+test("the vectors of groups can be opened", () => {
+    const { join, group, pairWithProof, groupTransfer } = vectors;
+    const bytesOf = (text: string) => parse(text)!.bytes;
+    const wish = readJoin(bytesOf(join.message));
+    const bobCarol = { epoch: 1, keyId: group.bobAndCarolKey.keyId, secret: hex(group.bobAndCarolKey.history) };
+    assert(hasJoinKey(wish, GROUP, CAROL, BOB, [bobCarol]));
+    assert(!hasJoinKey(wish, GROUP, CAROL, ALICE, [bobCarol]));
+    const reply = readPair(bytesOf(join.reply), BOB);
+    const session = acceptReply({ channelId: GROUP, userId: CAROL, partnerId: BOB, isPair: true }, undefined, { init: wish.init, base: NO_KEY_ID, previous: NO_KEY_ID, seed: hex(join.seed) }, reply.bytes)!;
+    assert.equal(toHex(session.root), join.session.root);
+    const opened = openGroupKey(readGroup(join.groupKey.message, BOB), CAROL, () => current(session))!.session;
+    assert.equal(toHex(opened.secret), join.groupKey.history);
+    const history = openHistory(readHistory(bytesOf(join.groupHistory)), GROUP, BOB, session);
+    assert.deepEqual(history.map(({ keyId, secret, sharedBy }) => [keyId, toHex(secret), sharedBy]), [[group.keyId, group.history, BOB]]);
+
+    const pair = readPair(bytesOf(pairWithProof.message), ALICE);
+    const reader = { ...createGroup(), proofKeys: [opened.keyId], keys: [{ ...opened, until: 0 }] };
+    assert.equal(checkProof(reader, pair.proof!, ALICE, CAROL, pair.bytes), pairWithProof.proofKeyId);
+    assert.equal(checkProof(reader, pair.proof!, BOB, CAROL, pair.bytes), undefined);
+    assert.equal(checkProof({ ...reader, proofKeys: [] }, pair.proof!, ALICE, CAROL, pair.bytes), undefined);
+
+    const transfer = readTransfer(hex(groupTransfer.bytes));
+    assert.deepEqual(transfer.chats.map(chat => isPairOf(transfer, chat)), [false, true]);
+    const linkKey = hex(vectors.linkKeyOfAlice);
+    const devices = bytesOf(groupTransfer.devicesForPair);
+    assert.deepEqual(openDevicesMessage(devices, linkKey, BOB, GROUP, CAROL), transfer.chats[1].entries);
+    assert.throws(() => openDevicesMessage(devices, linkKey, BOB, GROUP));
 });
 
 test("devices, QR codes and backups", () => {
