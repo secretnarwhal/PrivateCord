@@ -408,7 +408,7 @@ It shows that member that this is the same device as before, so it doesn't look 
 
   At most 3 in a row, and never if the user turned encryption off in this group. **Somebody who was removed, and a device that lost its keys, only ask if the user taps "Ask to be let in".** A JOIN that was deleted is posted again.
 - **Wishes:** only the newest JOIN of each person counts. One that was handled before is ignored. It is gone when the person is let in by anybody, finishes an exchange, or writes with the current key. If they are let in already and one of the tags fits, they only need a copy.
-- **Letting in:** the UI of everybody who was let in shows who asked. Nothing happens without the user's tap, and the tap is about one person. The UI asks whether they may also read older messages, and **the default is no**.
+- **Letting in:** the UI of everybody who was let in shows who asked. Nothing happens without the user's tap, and the tap is about one person. It is only for the JOIN that the UI showed, so if another one came in the meantime, the user has to look again. The UI asks whether they may also read older messages, and **the default is no**.
   1. If there was no fitting tag, a REPLY to the JOIN is posted. If the two had a key before, the UI says first that it changed. From then on the key of the pair counts here, and not that old key of the 1:1 chat.
   2. Right after that, a new group key with their bit and a copy for them. So they can't read what was written before.
   3. If the user chose to share older messages, GROUP_HISTORY once that key is in the chat.
