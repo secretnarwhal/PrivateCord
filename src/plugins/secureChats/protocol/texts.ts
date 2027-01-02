@@ -33,6 +33,17 @@ export const PROBLEMS: Record<Exclude<ReadResult["kind"], "text">, string> = {
     hidden: "Part of a key exchange, with a text that others can see"
 };
 
+/** In place of a message whose key can still come */
+const WAITING = {
+    soon: "Decrypting…",
+    others: "Waiting for the key. This continues by itself."
+};
+export const DECRYPTING = WAITING.soon;
+
+/** Why a message can't be read */
+export const describeProblem = (result: Exclude<ReadResult, { kind: "text"; }>) =>
+    result.kind === "missing" && result.wait ? WAITING[result.wait] : PROBLEMS[result.kind];
+
 export const PLAIN = "Not encrypted";
 export const ENCRYPTED_LABEL = "Encrypted";
 /** Somebody who knows the password could have written it */

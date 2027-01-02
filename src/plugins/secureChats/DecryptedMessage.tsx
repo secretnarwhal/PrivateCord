@@ -105,6 +105,11 @@ export function useDecryptedReply(message: Message, getText?: () => string | und
         };
     }, [referencedMessageId]);
 
+    // The key can come later than the reply
+    useEffect(() => {
+        if (referencedMessageId && replyText === undefined) setReplyText(getText?.());
+    });
+
     // Hide the reply bar's encrypted reference text and show the decrypted version
     useEffect(() => {
         if (!replyText) return;
@@ -140,13 +145,10 @@ interface DecryptedTextProps {
     isOriginalShown?: boolean;
 }
 
-/** In place of the encrypted text */
-export function DecryptedText({ message, text, isOriginalShown }: DecryptedTextProps) {
-    const containerRef = useRef<HTMLDivElement>(null);
-
-    // Hide the original encrypted message content when decrypted, before it is ever painted; show when toggled
+/** Before the encrypted text is ever painted */
+export function useHiddenContent(messageId: string, isHidden = true) {
     useLayoutEffect(() => {
-        if (isOriginalShown) return;
+        if (!isHidden) return;
 
         const ac = new AbortController();
         let mc: HTMLElement | null = null;
@@ -157,9 +159,9 @@ export function DecryptedText({ message, text, isOriginalShown }: DecryptedTextP
             hideRefcounts.set(el, (hideRefcounts.get(el) ?? 0) + 1);
             el.style.display = "none";
         };
-        const existing = findMessageContentEl(message.id);
+        const existing = findMessageContentEl(messageId);
         if (existing) hide(existing);
-        else findMessageContentElAsync(message.id, ac.signal).then(hide);
+        else findMessageContentElAsync(messageId, ac.signal).then(hide);
 
         return () => {
             ac.abort();
@@ -172,7 +174,13 @@ export function DecryptedText({ message, text, isOriginalShown }: DecryptedTextP
                 hideRefcounts.set(mc, n);
             }
         };
-    }, [isOriginalShown, message.id]);
+    }, [isHidden, messageId]);
+}
+
+/** In place of the encrypted text */
+export function DecryptedText({ message, text, isOriginalShown }: DecryptedTextProps) {
+    const containerRef = useRef<HTMLDivElement>(null);
+    useHiddenContent(message.id, !isOriginalShown);
 
     // Match decrypted text color to the actual message content color
     useEffect(() => {

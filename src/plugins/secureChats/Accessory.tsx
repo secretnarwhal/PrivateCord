@@ -8,14 +8,15 @@ import { isPluginEnabled } from "@api/PluginManager";
 import { Message } from "@vencord/discord-types";
 import { MessageStore, useEffect, useMemo } from "@webpack/common";
 
-import { DecryptedText, rememberText, useDecryptedReply } from "./DecryptedMessage";
+import { DecryptedText, rememberText, useDecryptedReply, useHiddenContent } from "./DecryptedMessage";
 import { openedFiles, PASSWORD_MESSAGE } from "./Details";
 import { decryptChatFile, hasMagic, isEncryptedAttachmentName } from "./encryptedAttachment";
 import { AttachmentError, EncryptedAttachments } from "./EncryptedAttachments";
 import { LinkPreviews } from "./LinkPreview";
 import { waitingMessages } from "./outgoing";
-import { getLabel, PLAIN, PROBLEMS } from "./protocol/texts";
-import { isSecureChat, isUnexpectedlyPlain, isWrongTime, openChatFile, readMessage, useEngine } from "./secureChats";
+import { isEncryptedText } from "./protocol/messages";
+import { DECRYPTING, describeProblem, getLabel, PLAIN } from "./protocol/texts";
+import { hasLoadFailed, isRunning, isSecureChat, isUnexpectedlyPlain, isWrongTime, openChatFile, readMessage, useEngine } from "./secureChats";
 import { settings } from "./settings";
 import { ShieldIcon } from "./ShieldIcon";
 import { cl } from "./utils";
@@ -41,11 +42,19 @@ async function decryptFile(message: Message, bytes: Uint8Array, id: string) {
     return { ...file, label: getLabel(opened) };
 }
 
+/** In place of a message whose key isn't here (yet) */
+function MissingText({ messageId, text }: { messageId: string; text: string; }) {
+    useHiddenContent(messageId);
+    return <div className={cl("missing")} role="status">{text === DECRYPTING && <span className={cl("spinner")} />}{text}</div>;
+}
+
 export function Accessory({ message }: { message: Message; }) {
     const { linkPreviews, previewEverySite } = settings.use(["linkPreviews", "previewEverySite"]);
     const engine = useEngine();
     const record = engine?.getRecord(message.channel_id);
-    const result = useMemo(() => readMessage(message), [engine, record?.dm?.session, record?.dm?.history, record?.dm?.replies, record?.group?.keys, message.id, message.content, message.editedTimestamp]);
+    const read = useMemo(() => readMessage(message), [engine, record?.dm?.session, record?.dm?.history, record?.dm?.replies, record?.group?.keys, message.id, message.content, message.editedTimestamp]);
+    // Whether the key can still come changes all the time
+    const result = read?.kind === "missing" ? readMessage(message) : read;
     const waiting = waitingMessages.get(message.id);
     const text = waiting?.text ?? (result?.kind === "text" ? result.text : undefined);
 
@@ -68,6 +77,7 @@ export function Accessory({ message }: { message: Message; }) {
         />
     );
     // The label of a file says nothing about the text next to it
+    if (!engine && isRunning() && !hasLoadFailed() && !waiting && isEncryptedText(message.content)) return <MissingText messageId={message.id} text={DECRYPTING} />;
     if (!result && !waiting) return <>{plainLabel}{files}</>;
 
     const label = result?.kind === "text" ? getLabel(result) : waiting?.label && <><span className={cl("spinner")} />{waiting.label}</>;
@@ -83,7 +93,8 @@ export function Accessory({ message }: { message: Message; }) {
                         <span className={cl("meta")} role={waiting && "status"}><span className={cl("encoding-label")}>{label ?? "\u00a0"}</span></span>
                     </>
                 )}
-                {result && result.kind !== "text" && <div className={cl("attachment-error")}>{PROBLEMS[result.kind]}</div>}
+                {result?.kind === "missing" && <MissingText messageId={message.id} text={describeProblem(result)} />}
+                {result && result.kind !== "text" && result.kind !== "missing" && <div className={cl("attachment-error")}>{describeProblem(result)}</div>}
                 {files}
                 {!waiting && text !== undefined && linkPreviews && <LinkPreviews text={text} isEverySiteAllowed={previewEverySite} />}
             </div>

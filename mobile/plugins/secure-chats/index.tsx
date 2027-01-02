@@ -10,7 +10,7 @@ import { isEncryptedText, MAX_TEXT_BYTES } from "../../../src/plugins/secureChat
 import { defaultPhrases, PhraseSettings } from "../../../src/plugins/secureChats/protocol/phrases";
 import { shorten } from "../../../src/plugins/secureChats/protocol/short";
 import { splitFirst } from "../../../src/plugins/secureChats/protocol/split";
-import { DETAILS, ENCRYPTED_LABEL, getLabel, PLAIN, PROBLEMS, UNREAD, UNUSUAL_LABEL } from "../../../src/plugins/secureChats/protocol/texts";
+import { DECRYPTING, describeProblem, DETAILS, ENCRYPTED_LABEL, getLabel, PLAIN, UNREAD, UNUSUAL_LABEL } from "../../../src/plugins/secureChats/protocol/texts";
 import { addCommand, ENCRYPTED, onModule, showToast, withChanges } from "../../shared/discord";
 import { hasSealedFiles, startMedia } from "../../shared/encryptedMedia";
 import { DrawnMessage, refuse, startMessages } from "../../shared/encryptedMessages";
@@ -22,7 +22,7 @@ import { Devices } from "./Devices";
 import { callNative } from "./native";
 import { PhrasesEntry } from "./Phrases";
 import { openSecureChat } from "./SecureChat";
-import { canHaveSecureFiles, decryptChatFile, encryptChatFile, encryptForChat, FileKey, getDelivery, getDisplayName, getEngine, getProblem as getKeyProblem, isSecureChat, isUnexpectedlyPlain, mayBeSecure, prepareSend, readMessage, startSecureChats, useAttention, waitForKeys } from "./secureChats";
+import { canHaveSecureFiles, decryptChatFile, encryptChatFile, encryptForChat, FileKey, getDelivery, getDisplayName, getEngine, getProblem as getKeyProblem, hasLoadFailed, isSecureChat, isUnexpectedlyPlain, mayBeSecure, prepareSend, readMessage, startSecureChats, useAttention, waitForKeys } from "./secureChats";
 
 interface Settings {
     previewEverySite: boolean;
@@ -200,11 +200,19 @@ export default plugin<Settings>({
                 else phrases.delete(message.id);
                 return result.text;
             },
+            getProblem(message) {
+                const result = readMessage(message);
+                // Until the keys are loaded, or if there are many messages to decrypt
+                if (!result) return hasLoadFailed() ? undefined : DECRYPTING;
+                return result.kind === "text" ? DECRYPTING : result.kind === "missing" ? describeProblem(result) : undefined;
+            },
             getLabel(message, { isReadable, isTextDecrypted, hasDecryptedFiles }) {
                 const { id, channel_id, content, attachments } = message;
                 if (!isTextDecrypted && isEncryptedText(content)) {
                     const result = readMessage(message);
-                    return result && result.kind !== "text" ? PROBLEMS[result.kind] : "not decrypted";
+                    // Then there is something else in place of the text, see getProblem
+                    if (!result) return hasLoadFailed() ? "not decrypted" : undefined;
+                    return result.kind === "text" || result.kind === "missing" ? undefined : describeProblem(result);
                 }
                 const fileLabels = attachments.flatMap(file => openedFiles.get(file.id) ?? []).map(getLabel);
                 const labels = [isTextDecrypted && textLabels.get(id), ...hasDecryptedFiles ? fileLabels : []].filter(Boolean);

@@ -1615,7 +1615,12 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const { dm, requests } = getRecord(channelId);
         const { next, linked } = getGroup(channelId);
         const isReading = !isSynced || isScheduled || isSyncing;
-        if (isReading && !lost.has(keyId)) return hasConnected && !failures ? "soon" : "others";
+        if (isReading && !lost.has(keyId)) {
+            if (!hasConnected || failures) return "others";
+            // Messages are also shown in other places than their chat, which would read it
+            if (!isScheduled && !isSyncing) scheduleSync(channelId);
+            return "soon";
+        }
         if (dm?.missing === keyId) {
             const request = requests[createRequest(Wanted.DeviceKey, hexToBytes(keyId))];
             if (!request || request.count < MAX_REQUESTS) return "others";

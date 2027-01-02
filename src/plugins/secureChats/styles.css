@@ -136,6 +136,11 @@
     font-style: italic;
 }
 
+.vc-secure-chats-missing {
+    color: var(--text-muted);
+    font-style: italic;
+}
+
 .vc-secure-chats-loading {
     display: flex;
     flex: none;
