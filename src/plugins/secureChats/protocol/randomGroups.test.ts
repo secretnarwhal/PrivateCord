@@ -59,7 +59,7 @@ const settle = async (discord: Discord, friends: Device[], say: (device: Device,
             void removeOut(device, truth);
             await discord.pass(5000);
             // They can't remove anybody without the newest key. Until then they see who is on the list, and write nothing that matters
-            const message = await say(device, device.engine.getGroupView(GROUP).memberIds.some(truth.isOut));
+            await say(device, device.engine.getGroupView(GROUP).memberIds.some(truth.isOut));
             await discord.pass(70_000);
             const { state, others, canAsk } = device.engine.getGroupView(GROUP);
             const real = others.filter(chat => !truth.isFakeChat(chat) && ids.includes(chat.makerId));
@@ -71,7 +71,7 @@ const settle = async (discord: Discord, friends: Device[], say: (device: Device,
             else if (canAsk) void device.engine.askToJoin(GROUP).catch(() => { });
             await discord.pass(5000);
             const members = device.engine.getGroupView(GROUP).members.filter(({ id, wish }) => ids.includes(id) && !truth.isFakeWish(wish));
-            const member = members.find(({ state }) => state.startsWith("asks")) ?? (message === "no-members" ? members.find(({ state, canLetIn }) => canLetIn && state === "plugin") : undefined);
+            const member = members.find(({ state }) => state.startsWith("asks")) ?? (device.engine.getGroupView(GROUP).memberIds.length === 1 ? members.find(({ state, canLetIn }) => canLetIn && state === "plugin") : undefined);
             if (member && state === "in") void device.engine.letIn(GROUP, member.id, false).catch(() => { });
             // Somebody says that they aren't in, but it looks like they are. Or they are in, but still not connected, so nobody can read the other
             const outside = friends.find(({ userId, engine }) => ["in", "verified"].includes(getStates(device)[userId]) && ["out", "removed"].includes(engine.getGroupView(GROUP).state))

@@ -22,6 +22,8 @@ export const names: Record<string, string> = { [ALICE]: "alice", [BOB]: "bob", [
 
 const drain = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)); };
 
+const hidden = (text: string) => hide(text, "👋", "dense") ?? text;
+
 /** Whoever changes the text later edits it */
 const createMessage = ({ text: first, ...message }: RawMessage): RawMessage => {
     let text = first;
@@ -133,7 +135,7 @@ export function createDiscord() {
         // A key can be replaced right after this
         const sending = device.engine.prepareSend(channelId).then(key => {
             if (typeof key !== "object") return key ?? "plain";
-            const message = send(channelId, device.userId, hide(device.engine.encrypt(channelId, text, key), "👋"));
+            const message = send(channelId, device.userId, hidden(device.engine.encrypt(channelId, text, key)));
             const { current } = device.engine.getRecord(channelId)?.group ?? {};
             if (current?.keyId === key.keyId) allowed.set(message.id, current.allowedIds);
             return message;
@@ -148,7 +150,7 @@ export function createDiscord() {
     const edit = async (device: Device, channelId: string, message: RawMessage, text: string) => {
         const key = await device.engine.prepareSend(channelId);
         if (typeof key !== "object") return;
-        message.text = hide(device.engine.encrypt(channelId, text, key, message.id), "👋");
+        message.text = hidden(device.engine.encrypt(channelId, text, key, message.id));
         const { current } = device.engine.getRecord(channelId)?.group ?? {};
         allowed.set(message.id, current?.keyId === key.keyId ? current.allowedIds : []);
     };

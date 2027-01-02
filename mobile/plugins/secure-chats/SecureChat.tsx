@@ -6,9 +6,10 @@
 
 import { NO_KEY_ID } from "../../../src/plugins/secureChats/protocol/handshake";
 import { describeOffer } from "../../../src/plugins/secureChats/protocol/texts";
-import { openSheet } from "../../shared/sheets";
+import { openLongSheet } from "../../shared/sheets";
 import { Action, Body, Chat, Code, OffWarning, Title, TurnOff } from "./chatParts";
 import { GroupMenu } from "./GroupMenu";
+import { PhrasesEntry } from "./Phrases";
 import { getChatName, getEngine, hasLoadFailed, useEngine } from "./secureChats";
 
 function Dm(chat: Chat) {
@@ -77,7 +78,12 @@ function SecureChat(chat: Chat) {
                             <>
                                 {engine.isSecure(chat.channelId) && <OffWarning {...chat} />}
                                 <Dm {...chat} />
-                                {engine.isSecure(chat.channelId) && <TurnOff {...chat} />}
+                                {engine.isSecure(chat.channelId) && (
+                                    <>
+                                        <PhrasesEntry storage={chat.storage} />
+                                        <TurnOff {...chat} />
+                                    </>
+                                )}
                             </>
                         )}
                     </>}
@@ -85,4 +91,4 @@ function SecureChat(chat: Chat) {
     );
 }
 
-export const openSecureChat = (chat: Chat) => openSheet(`Secure chat: ${getChatName(chat.channelId)}`, <SecureChat {...chat} />);
+export const openSecureChat = (chat: Chat) => openLongSheet(`Secure chat: ${getChatName(chat.channelId)}`, <SecureChat {...chat} />);

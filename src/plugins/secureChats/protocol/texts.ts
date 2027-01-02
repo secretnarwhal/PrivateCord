@@ -5,7 +5,7 @@
  */
 
 import { DmState, Offer } from "./dm";
-import { GroupView, Member, ReadResult } from "./engine";
+import { GroupView, isSplit, Member, ReadResult } from "./engine";
 
 /** What to tell the user about an offer. isNew is true if the chat never had a key */
 export const WARNINGS: Record<Offer["kind"], (name: string, isNew: boolean) => { text: string; accept: string; decline?: string; }> = {
@@ -47,6 +47,18 @@ export function getLabel(result: { epoch: number; time: number; isOutdated: bool
         result.isCopy && "Copy of an earlier message"
     ].filter(Boolean).join(" · ");
 }
+
+export const PHRASES = {
+    title: "What others see",
+    text: "People without SecureChats see one of these phrases instead of your message. Others with SecureChats see your real message.",
+    off: "Turn this off if somebody with an older version of SecureChats can't read your messages. Everybody else then sees a long text of random letters.",
+    shuffle: "Use a random one each time instead of going in order",
+    placeholder: "A phrase or an emoji",
+    notWorking: "Discord currently removes what is hidden in phrases. Your messages are sent as a long text of random letters instead, and others with SecureChats can still read them.",
+    unsupported: "Phrases don't work with this version of Discord. Your messages are sent as a long text of random letters instead, and others with SecureChats can still read them.",
+    singleNotWorking: "Discord doesn't keep your message in a single word or emoji. Add another word",
+    noneValid: (phrase: string) => `Until one of them can be used, people see “${phrase}”.`
+};
 
 /** How something is colored. It always has an icon and a text too */
 export type Tone = "good" | "waiting" | "question" | "warning" | "muted";
@@ -95,9 +107,15 @@ interface GroupStatus extends Status {
 }
 
 /** The line at the top of the menu of a group */
-export function describeGroup({ state, canAsk, hasAsked, hasChat, others, members }: GroupView): GroupStatus {
+export function describeGroup(view: GroupView): GroupStatus {
+    const { state, canAsk, hasAsked, hasChat, others, members } = view;
     const readers = members.filter(isIn).length + 1;
     const ask = { action: hasAsked ? undefined : "ask", tone: hasAsked ? "waiting" : "muted" } as const;
+    if (isSplit(view)) return {
+        title: "You're alone in your secure chat",
+        text: "There is another one in this group, and you can't read each other. Ask to join that one, or agree that they ask to join yours.",
+        tone: "question"
+    };
     switch (state) {
         case "none": return {
             title: "Not encrypted",
@@ -107,7 +125,7 @@ export function describeGroup({ state, canAsk, hasAsked, hasChat, others, member
         };
         case "in": return {
             title: "Encrypted",
-            text: readers === 1 ? `Only you can read new messages so far. ${members.some(member => needsAnswer(member, state)) ? "You decide who can join." : "Others can ask to join once they have SecureChats."}` : `${readers} of ${members.length + 1} people can read new messages.`,
+            text: readers === 1 ? `Only you can read new messages so far. ${members.some(member => needsAnswer(member, state)) ? "You decide who can join." : "Others ask to join by themselves once they have SecureChats."} When you let somebody in, you can also share older messages.` : `${readers} of ${members.length + 1} people can read new messages.`,
             tone: "good"
         };
         case "no-copy": return {
@@ -169,10 +187,10 @@ export function describeOther({ makerId, memberIds }: GroupView["others"][number
 }
 
 /** For the badge on the button. Returns undefined if there is nothing to answer */
-export function describeAttention({ count, hasWarning }: { count: number; hasWarning: boolean; }) {
-    if (!count && !hasWarning) return;
+export function describeAttention({ count, hasWarning, isSplit }: { count: number; hasWarning: boolean; isSplit?: boolean; }) {
+    if (!count && !hasWarning && !isSplit) return;
     const people = count && `${count} ${count === 1 ? "person wants" : "people want"} to join`;
-    return { count: count || undefined, label: [hasWarning && "Security warning", people].filter(Boolean).join(", ") };
+    return { count: count || undefined, label: [hasWarning && "Security warning", isSplit && "Somebody has another secure chat in this group", people].filter(Boolean).join(", ") };
 }
 
 export const HISTORY = {

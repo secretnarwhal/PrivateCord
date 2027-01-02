@@ -15,6 +15,7 @@ import { ChannelStore, Modal, openModal } from "@webpack/common";
 
 import { DisabledWarning, TurnOff, useAction, VerifySection } from "./chatParts";
 import { GroupMenu } from "./GroupMenu";
+import { PhrasesEntry } from "./Phrases";
 import { ChatRecord } from "./protocol/engine";
 import { NO_KEY_ID } from "./protocol/handshake";
 import { describeOffer } from "./protocol/texts";
@@ -93,16 +94,21 @@ function SecureChatModal({ rootProps, channelId }: { rootProps: RenderModalProps
     const engine = useEngine();
     const channel = ChannelStore.getChannel(channelId);
     const record = engine?.getRecord(channelId);
-    const settingsLink = <TextButton className={Margins.top16} onClick={() => { rootProps.onClose(); openSettingsModal(); }}>Devices and backups</TextButton>;
+    const more = (
+        <>
+            {engine?.isSecure(channelId) && <PhrasesEntry />}
+            <TextButton className={Margins.top16} onClick={() => { rootProps.onClose(); openSettingsModal(); }}>Devices and backups</TextButton>
+        </>
+    );
     return (
         <Modal {...rootProps} title={`Secure chat: ${getChannelLabel(channelId)}`}>
             {engine && channel?.isGroupDM()
-                ? <GroupMenu channelId={channelId}>{settingsLink}</GroupMenu>
+                ? <GroupMenu channelId={channelId}>{more}</GroupMenu>
                 : <>
                     {engine && channel
                         ? <DmSection channelId={channelId} record={record} />
                         : <Paragraph>{hasLoadFailed() ? "Your keys couldn't be loaded, so nothing is sent in DMs and groups. Restart Discord to try again." : "Loading…"}</Paragraph>}
-                    {settingsLink}
+                    {more}
                 </>}
         </Modal>
     );

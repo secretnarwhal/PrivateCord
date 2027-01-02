@@ -64,7 +64,11 @@ declare const valenced: {
             };
         };
     };
-    externals: { ReactNativeClipboard: { Clipboard: { getString(): Promise<string>; setString(text: string): void; }; }; };
+    externals: {
+        Gorhom: { BottomSheet: { BottomSheetScrollView: React.ComponentType<any>; }; };
+        ReactNativeClipboard: { Clipboard: { getString(): Promise<string>; setString(text: string): void; }; };
+        ReactNativeSafeAreaContext: { ReactNativeSafeAreaContext: { useSafeAreaInsets(): { bottom: number; }; }; };
+    };
     modules: {
         finders: {
             filters: { withProps(...names: string[]): unknown; };

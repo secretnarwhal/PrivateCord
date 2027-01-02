@@ -15,7 +15,7 @@ import { addQrCode, createQrCodes, readQrTransfer, writeTransfer } from "./devic
 import { ROTATE_AFTER_MS } from "./dm";
 import { RawMessage } from "./engine";
 import { createRequest, Wanted } from "./messages";
-import { ALICE, BOB, CAROL, createDiscord, DAVE, Device, getStates, GROUP, letIn, link, startGroup } from "./simulation";
+import { ALICE, BOB, CAROL, createDiscord, DAVE, Device, getGroup, getStates, GROUP, letIn, link, startGroup } from "./simulation";
 
 const getKeyId = ({ engine }: Device, channelId: string) => engine.getRecord(channelId)?.dm?.session?.keyId;
 
@@ -110,12 +110,64 @@ test("a changed key stops sending until the user decides", async () => {
     assert.equal(discord.see(newBob, dm, await discord.say(alice, dm, "secret")), "secret");
 });
 
+test("messages from before anybody was let in can be shared with everybody who is let in later", async () => {
+    const discord = createDiscord();
+    const alice = discord.addDevice(ALICE);
+    await startGroup(discord, alice);
+    const first = await discord.say(alice, GROUP, "first");
+    const { keyId } = getGroup(alice).current!;
+    await discord.pass(ROTATE_AFTER_MS + 1);
+    const second = await discord.say(alice, GROUP, "second");
+    assert.notEqual(getGroup(alice).current!.keyId, keyId);
+
+    // They install it much later, and one after the other
+    const [bob, carol] = [BOB, CAROL].map(id => discord.addDevice(id));
+    void bob.engine.onConnected();
+    void carol.engine.onConnected();
+    await discord.pass(120_000);
+    assert.deepEqual([bob, carol].map(({ engine }) => engine.getProblem(GROUP)), ["not-let-in", "not-let-in"]);
+    await letIn(discord, alice, BOB, true);
+    await letIn(discord, alice, CAROL);
+    await discord.pass(60_000);
+    for (const [message, text] of [[first, "first"], [second, "second"]] as const) {
+        assert.deepEqual([alice, bob, carol].map(device => discord.see(device, GROUP, message)), [text, text, "missing"]);
+    }
+
+    // Once everybody left, the one who stays can go on
+    for (const id of [BOB, CAROL]) {
+        void alice.engine.removeMember(GROUP, id);
+        await discord.pass(60_000);
+    }
+    const last = await discord.say(alice, GROUP, "last");
+    assert.deepEqual([alice, bob, carol].map(device => discord.see(device, GROUP, last)), ["last", "missing", "missing"]);
+});
+
+test("two people who are alone in their own chats see that, and can join each other", async () => {
+    const discord = createDiscord();
+    const [alice, bob] = [ALICE, BOB].map(id => discord.addDevice(id));
+    await startGroup(discord, alice);
+    assert.equal(alice.engine.getAttention(GROUP).isSplit, undefined);
+    void bob.engine.start(GROUP);
+    await discord.pass(120_000);
+    assert.deepEqual([alice, bob].map(({ engine }) => engine.getAttention(GROUP).isSplit), [true, true]);
+
+    void bob.engine.askToJoin(GROUP, bob.engine.getGroupView(GROUP).others[0].id);
+    await discord.pass(60_000);
+    await letIn(discord, alice, BOB, true);
+    await discord.pass(60_000);
+    assert.deepEqual([alice, bob].map(({ engine }) => engine.getAttention(GROUP).isSplit), [undefined, undefined]);
+    assert.equal(discord.see(bob, GROUP, await discord.say(alice, GROUP, "together")), "together");
+});
+
 test("a group starts without any 1:1 chat, and people who leave don't get the next key", async () => {
     const discord = createDiscord();
     const [alice, bob, carol, dave] = [ALICE, BOB, CAROL, DAVE].map(id => discord.addDevice(id));
     assert.equal(await discord.say(alice, GROUP, "hi"), "plain");
     await startGroup(discord, alice);
-    assert.equal(await discord.say(alice, GROUP, "hi"), "no-members");
+    assert.equal(alice.engine.getProblem(GROUP), undefined);
+    const alone = await discord.say(alice, GROUP, "hi");
+    assert.equal(discord.see(alice, GROUP, alone), "hi");
+    assert.equal(bob.engine.getProblem(GROUP), "not-let-in");
     assert.equal(await discord.say(bob, GROUP, "hi"), "not-let-in");
     assert.deepEqual(getStates(alice), { [BOB]: "asks", [CAROL]: "asks", [DAVE]: "asks" });
     assert.equal(alice.engine.getAttention(GROUP).count, 3);
@@ -124,6 +176,7 @@ test("a group starts without any 1:1 chat, and people who leave don't get the ne
     await letIn(discord, alice, CAROL);
     const hello = await discord.say(alice, GROUP, "hello");
     assert.deepEqual([bob, carol, dave].map(device => discord.see(device, GROUP, hello)), ["hello", "hello", "missing"]);
+    assert.deepEqual([bob, carol, dave].map(device => discord.see(device, GROUP, alone)), ["missing", "missing", "missing"]);
     assert.equal(discord.see(carol, GROUP, await discord.say(bob, GROUP, "answer")), "answer");
 
     discord.channels[GROUP].userIds = [ALICE, BOB, DAVE];
@@ -509,7 +562,7 @@ const runRandom = async (seed: number) => {
             if (typeof message === "string") {
                 // Two exchanges that crossed each other can need the user
                 const isWaiting = people.some(({ engine }) => { const { dm } = engine.getRecord(channelId) ?? {}; return dm?.offer || dm?.pending; });
-                assert(message === "plain" || message === "blocked" && isWaiting || channelId === GROUP && ["no-members", "not-let-in", "no-copy"].includes(message), message);
+                assert(message === "plain" || message === "blocked" && isWaiting || channelId === GROUP && ["not-let-in", "no-copy"].includes(message), message);
                 continue;
             }
             const readers = people.filter(({ engine }) => channelId !== GROUP || engine.getRecord(GROUP)?.group?.current?.keyId === device.engine.getRecord(GROUP)?.group?.current?.keyId);

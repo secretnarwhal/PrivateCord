@@ -7,10 +7,12 @@
 import { DmState } from "../../../src/plugins/secureChats/protocol/dm";
 import { getSafetyCode } from "../../../src/plugins/secureChats/protocol/handshake";
 import { showToast } from "../../shared/discord";
+import type { PhraseStorage } from "./Phrases";
 import { getEngine } from "./secureChats";
 
 export interface Chat {
     channelId: string;
+    storage: PhraseStorage;
     useIsOff(): boolean;
     setOff(value: boolean): void;
 }

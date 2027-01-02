@@ -157,10 +157,10 @@ interface Runtime {
 }
 
 /**
- * Nothing can be sent with any of these texts. "no-members": nobody else was let in yet.
+ * Nothing can be sent with any of these texts. "blocked": the user has to decide something first.
  * "not-let-in": somebody has to let the user in. "no-copy": others were asked for the newest key
  */
-export type SendKey = MessageKey | "blocked" | "no-members" | "not-let-in" | "no-copy" | undefined;
+export type SendKey = MessageKey | "blocked" | "not-let-in" | "no-copy" | undefined;
 
 export type MemberState =
     | "verified" | "in"
@@ -216,6 +216,9 @@ export interface GroupView {
     memberIds: string[];
     members: Member[];
 }
+
+/** The user is alone in their chat, and others are in another one */
+export const isSplit = ({ state, memberIds, others }: GroupView) => state === "in" && memberIds.length === 1 && others.length > 0;
 
 export type ReadResult =
     | { kind: "text"; text: string; time: number; epoch: number; keyId: string; isOutdated: boolean; isWrongTime: boolean; isCopy: boolean; sharedBy?: string; }
@@ -1181,16 +1184,22 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
 
     const settle = (channelId: string) => platform.wait(SETTLE_MS).then(() => syncNow(channelId));
 
+    /** Why this device can't make or use a key for the group, as far as it knows now */
+    const getGroupProblem = (channelId: string, userIds: string[]) => {
+        const group = getGroup(channelId);
+        if (getGroupState(channelId) === "choose") return "blocked";
+        if (!getNewList(channelId, userIds)) return (getList(group) ? isReader(group, userId) : group.linked !== undefined) ? "no-copy" : "not-let-in";
+        return isStuck(channelId) ? "no-copy" : undefined;
+    };
+
     const prepareGroup = (channelId: string, attempts = 3): Promise<SendKey> => {
         const { userIds } = platform.getChannel(channelId)!;
         return Promise.all(userIds.map(syncDm)).then((): SendKey | Promise<SendKey> => {
-            const group = getGroup(channelId);
-            const { current, next, isStale, since, messages } = group;
-            if (getGroupState(channelId) === "choose") return "blocked";
-            const allowed = getNewList(channelId, userIds);
-            if (!allowed) return (getList(group) ? isReader(group, userId) : group.linked !== undefined) ? "no-copy" : "not-let-in";
-            if (allowed.length === 1) return "no-members";
-            if (isStuck(channelId)) return "no-copy";
+            const problem = getGroupProblem(channelId, userIds);
+            if (problem) return problem;
+            // This can be only the user. Whoever is let in later can get the older messages too
+            const allowed = getNewList(channelId, userIds)!;
+            const { current, next, isStale, since, messages } = getGroup(channelId);
             const isDue = now() - since >= ROTATE_AFTER_MS || messages >= ROTATE_AFTER_MESSAGES;
             const isSame = current?.allowedIds.every(id => allowed.includes(id)) && current.memberIds.length === userIds.length + 1 && userIds.every(id => current.memberIds.includes(id));
             if (current && !next && !isStale && !isDue && isSame && !getOpenChanges(channelId).length) return current;
@@ -1442,13 +1451,15 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         };
     };
 
-    const getAttention = (channelId: string) => {
+    const getAttention = (channelId: string): { count: number; hasWarning: boolean; isSplit?: boolean; } => {
         const { dm, group } = getRecord(channelId);
         const { userIds = [] } = platform.getChannel(channelId) ?? {};
         const canAnswer = group !== undefined && isActive(group, userId);
         return {
             count: canAnswer ? userIds.filter(id => group.asked[id] && !group.asked[id].isIgnored && !(group.changes[id] && !group.changes[id].keyId)).length : 0,
-            hasWarning: dm?.offer !== undefined || getGroupState(channelId) === "choose" || group?.isSecure === true && userIds.some(id => getExchange(channelId, id)?.dm.offer !== undefined)
+            hasWarning: dm?.offer !== undefined || getGroupState(channelId) === "choose" || group?.isSecure === true && userIds.some(id => getExchange(channelId, id)?.dm.offer !== undefined),
+            // Both would only write to themselves. Group members that started before they saw each other, or that had different old keys
+            ...canAnswer && isSplit(getGroupView(channelId)) && { isSplit: true }
         };
     };
 
@@ -1665,6 +1676,12 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         read,
         openFile,
         prepareSend,
+        /** What prepareSend would refuse right now. It may know more after it read the newest messages */
+        getProblem(channelId: string) {
+            const channel = platform.getChannel(channelId);
+            if (!channel?.isGroup) return getDmSendKey(channelId) === "blocked" ? "blocked" : undefined;
+            return getRecord(channelId).group?.isSecure ? getGroupProblem(channelId, channel.userIds) : undefined;
+        },
         sync,
         getTransfer,
         importTransfer,

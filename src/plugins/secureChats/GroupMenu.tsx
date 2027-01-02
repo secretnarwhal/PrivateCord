@@ -17,7 +17,7 @@ import { Avatar, Clickable, IconUtils, useEffect, useRef, UserStore, useState } 
 import { ReactNode } from "react";
 
 import { DisabledWarning, useAction, VerifySection } from "./chatParts";
-import { GroupView, Member } from "./protocol/engine";
+import { GroupView, isSplit, Member } from "./protocol/engine";
 import { ASKS_AGAIN, describeCurrent, describeGroup, describeMember, describeNoAnswer, describeOffer, describeOther, HISTORY, isIn, needsAnswer, REMOVE, sortMembers, Tone } from "./protocol/texts";
 import { getEngine } from "./secureChats";
 import { ShieldIcon } from "./ShieldIcon";
@@ -276,6 +276,12 @@ export function GroupMenu({ channelId, children }: { channelId: string; children
     const others = sortMembers(view.members.filter(it => !waiting.includes(it)));
     const renderRow = (it: Member) => <MemberRow key={it.id} channelId={channelId} view={view} member={it} open={open} />;
     const self = UserStore.getCurrentUser();
+    const otherChats = (
+        <section className={Margins.top16}>
+            <Heading tag="h4" className={cl("section-title")}>Other secure chats in this group</Heading>
+            <OtherChats channelId={channelId} view={view} />
+        </section>
+    );
 
     return (
         <>
@@ -290,6 +296,7 @@ export function GroupMenu({ channelId, children }: { channelId: string; children
             {action === "ask" && <Button className={Margins.top16} disabled={isBusy} onClick={run(() => engine.askToJoin(channelId))}>Ask to be let in</Button>}
             {!view.hasChat && <OtherChats channelId={channelId} view={view} />}
             {view.state !== "none" && <DisabledWarning channelId={channelId} />}
+            {isSplit(view) && otherChats}
             {waiting.length > 0 && <Section title="Waiting for your answer">{waiting.map(renderRow)}</Section>}
             <Section title="Members">
                 <Row userId={self.id} name={`${getDisplayName(self.id)} (you)`}>
@@ -297,12 +304,7 @@ export function GroupMenu({ channelId, children }: { channelId: string; children
                 </Row>
                 {others.map(renderRow)}
             </Section>
-            {view.hasChat && view.others.length > 0 && (
-                <section className={Margins.top16}>
-                    <Heading tag="h4" className={cl("section-title")}>Other secure chats in this group</Heading>
-                    <OtherChats channelId={channelId} view={view} />
-                </section>
-            )}
+            {view.hasChat && view.others.length > 0 && !isSplit(view) && otherChats}
             {!["none", "in", "choose"].includes(view.state) && !isOff && (
                 <section className={Margins.top16}>
                     <Heading tag="h4" className={cl("section-title")}>{describeNoAnswer(view).title}</Heading>

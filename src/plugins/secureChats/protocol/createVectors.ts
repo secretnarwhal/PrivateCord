@@ -11,6 +11,7 @@ import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { concat, toBase64, toHex, toSnowflake,uint } from "./bytes";
+import { hide, hideInSelectors, METHODS } from "./carrier";
 import { Random, seal, sha256 } from "./crypto";
 import { BACKUP_ITERATIONS, createDevicesMessage, createQrCodes, EntryKind, finishBackup, PasswordKind, startBackup, Transfer, writeTransfer } from "./devices";
 import { createState, DmState, getOutbox, handle, rotate, start } from "./dm";
@@ -119,6 +120,7 @@ export function createVectors() {
     const backupHead = startBackup(aliceRandom);
     const backupKey = deriveKey("a long backup password", backupHead.slice(12), BACKUP_ITERATIONS);
 
+    const texts = [textVector("Hello 👋"), textVector("Edited", "700000000000000008")];
     return {
         users: { alice: ALICE, bob: BOB, carol: CAROL },
         channels: { dm: DM, bobAndCarol: BOB_CAROL_DM, group: GROUP },
@@ -127,7 +129,12 @@ export function createVectors() {
         linkKeyOfAlice: toHex(linkKey),
         handshake: first.vector,
         rotation: second.vector,
-        texts: [textVector("Hello 👋"), textVector("Edited", "700000000000000008")],
+        texts,
+        hidden: [...METHODS.map(method => ["Encrypted message", method] as const), ["👋", "dense"] as const, ["<:wave:123456789012345678> hi", "safe"] as const].map(([phrase, method]) => ({
+            phrase, method, message: texts[0].message,
+            content: hide(texts[0].message, phrase, method)!
+        })),
+        hiddenInSelectors: hideInSelectors(texts[0].message, "Encrypted message"),
         file: { filename: "höhle.txt", mimeType: "text/plain", content: "Hello file", time: TIME, file: toBase64(sealedFile) },
         group: {
             epoch: 1, keyId: group.session.keyId, key: toHex(group.session.key), history: toHex(group.session.secret),
@@ -162,5 +169,8 @@ export function createVectors() {
 }
 
 if (process.argv[1].endsWith("createVectors.ts")) {
-    writeFileSync(join(dirname(process.argv[1]), "vectors.json"), JSON.stringify(createVectors(), null, 4) + "\n");
+    // Nobody could see them in the file
+    const text = JSON.stringify(createVectors(), null, 4).replace(/\udb40[\udc00-\uddef]|[\u200b-\u200d\u2060-\u2064\u2800]|[\ufe00-\ufe0f]/g, invisible =>
+        Array.from({ length: invisible.length }, (_, i) => `\\u${invisible.charCodeAt(i).toString(16)}`).join(""));
+    writeFileSync(join(dirname(process.argv[1]), "vectors.json"), text + "\n");
 }
