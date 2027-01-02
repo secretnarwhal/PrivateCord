@@ -6,7 +6,6 @@
 
 package privatecord.encryption
 
-import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.text.Html
 import java.io.File
@@ -16,8 +15,6 @@ private const val MAX_PAGE_BYTES = 512 * 1024
 private const val MAX_IMAGE_BYTES = 32 * 1024 * 1024
 private const val MAX_TITLE = 256
 private const val MAX_DESCRIPTION = 350
-private const val JPEG_QUALITY = 85
-private const val THUMBNAIL_WIDTH = 720
 
 /** Who sent the link can't see who opens these, unlike a site of their own */
 private val KNOWN_SITES = listOf(
@@ -111,23 +108,26 @@ class LinkPreviews(private val directory: File) {
         val extension = IMAGE_EXTENSIONS[response.mimeType] ?: return null
         val file = createFile(directory, extension)
         file.writeBytes(response.read(MAX_IMAGE_BYTES))
-        return describe(file, response.mimeType).takeIf { "width" in it }
+        val image = describe(file, response.mimeType).takeIf { "width" in it } ?: return null
+        val preview = image["preview"] ?: return image
+        return image + mapOf("url" to preview, "proxy_url" to preview)
     }
 
     /** The video is still shown with the [knownSize] if Android can't read it */
     private fun describeVideo(url: String, knownSize: Pair<Int, Int>?): Map<String, Any>? {
-        fun describe(size: Pair<Int, Int>) =
-            mapOf("video" to mapOf("url" to url, "proxy_url" to url, "width" to size.first, "height" to size.second))
+        fun describe(size: Pair<Int, Int>, retriever: MediaMetadataRetriever?): Map<String, Any> {
+            val poster = createFile(directory, "jpg")
+            saveBitmap(getPoster(retriever), poster)
+            val sizes = describeSize(size.first, size.second)
+            return mapOf(
+                "video" to mapOf("url" to url, "proxy_url" to url) + sizes,
+                "thumbnail" to describe(poster, "image/jpeg") + sizes,
+            )
+        }
 
         return useRetriever({ it.setDataSource(url, emptyMap()) }) { retriever ->
-            val size = getVideoSize(retriever).takeIf { (width, height) -> width > 0 && height > 0 } ?: return@useRetriever null
-            val frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return@useRetriever describe(size)
-
-            val file = createFile(directory, "jpg")
-            val scaled = Bitmap.createScaledBitmap(frame, THUMBNAIL_WIDTH, THUMBNAIL_WIDTH * frame.height / frame.width, true)
-            file.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
-            describe(size) + ("thumbnail" to describe(file, "image/jpeg"))
-        } ?: knownSize?.let(::describe)
+            getVideoSize(retriever).takeIf { (width, height) -> width > 0 && height > 0 }?.let { describe(it, retriever) }
+        } ?: knownSize?.let { describe(it, null) }
     }
 
     private fun decode(text: String) = Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY).toString()
