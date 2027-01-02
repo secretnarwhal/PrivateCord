@@ -9,7 +9,7 @@ import { PASSWORD_ONLY } from "../../../src/plugins/secureChats/protocol/texts";
 import { addCommand, ENCRYPTED, showToast } from "../../shared/discord";
 import { startMedia } from "../../shared/encryptedMedia";
 import { refuse, startMessages } from "../../shared/encryptedMessages";
-import { getSecureChats } from "../../shared/secureChats";
+import { shared } from "../../shared/encryptionPlugins";
 import { openAlert } from "../../shared/sheets";
 import { addTrayButton } from "../../shared/tray";
 
@@ -31,7 +31,7 @@ const defaultSettings: Settings = { sharedKey: "", encryptEverything: false, pre
 
 const UNSUPPORTED = "Not sent: EncryptDMs doesn't work with this version of Discord. Turn off encryption to send";
 const MISSING_KEY = "Not sent: there is no key for this chat. Set one in the tray or with /encrypt, or turn off encryption";
-const NO_KEYS = "Not sent: the keys of this chat couldn't be loaded. Try again in a moment";
+const NO_SETTINGS = "Not sent: the settings of EncryptDMs can't be read. Install it again to fix that";
 const FAILED_FILE = "Not sent: a file couldn't be encrypted. It may be too big";
 
 /** Keys have to match exactly, so the keyboard can't change them */
@@ -39,7 +39,7 @@ const KEY_INPUT = { autoCapitalize: "none", autoComplete: "off", autoCorrect: fa
 
 /** Messages of the SecureChats plugin can look the same */
 const isEncrypted = (content: string) => ENCRYPTED.test(content) && !parse(content);
-const isSecureChat = (channelId: string) => getSecureChats()?.isSecure(channelId) ?? false;
+const isSecureChat = (channelId: string) => shared.secureChats?.isSecure(channelId) ?? false;
 
 const encrypt = (text: string, key: string): string =>
     callNativeSync("encrypt", text, key);
@@ -80,15 +80,13 @@ export default plugin<Settings>({
             cleanup,
             callNative,
             isEverySiteAllowed: () => getSettings().previewEverySite,
-            open({ id, channel_id }, file, once) {
+            open({ channel_id }, file, once) {
                 const keys = getReceiveKeys(channel_id);
                 if (!keys.length) return Promise.resolve(null);
-                return once(JSON.stringify([file.id, keys]), () => file.getUrl().then(url => callNative("decrypt-file", url, keys))).then(result => {
-                    if (!result?.file) return result && undefined;
-                    getSecureChats()?.passwordMessages.add(id);
-                    return result.file;
-                });
+                return once(JSON.stringify([file.id, keys]), () => file.getUrl().then(url => callNative("decrypt-file", url, keys)))
+                    .then(result => result && result.file);
             },
+            onDecrypted: ({ id }) => { shared.passwordMessages.add(id); },
             encrypt: (uri, meta, key) => callNative("encrypt-file", uri, meta, key)
         });
 
@@ -97,26 +95,32 @@ export default plugin<Settings>({
             return getReceiveKeys(channelId).reduce<string | undefined>((result, key) => result ?? decrypt(text, key), undefined);
         };
 
+        const openText = (channelId: string, content: string) => isEncrypted(content) ? tryDecrypt(channelId, content) : undefined;
+
         // This doesn't use async functions, because Hermes can lose what they return or throw
         const prepare = (channelId: string, content: string, uploads: object[], editedId?: string) =>
             Promise.resolve(jsonStorage.cache ?? jsonStorage.get()).then(() => {
+                // Valenced ignores a broken file
+                if (!jsonStorage.cache) refuse(NO_SETTINGS);
                 // An edit of an encrypted message stays encrypted, also if encryption is off now
-                if (!isEncrypting(channelId) && !messages.wasEncrypted(editedId) || isEncryptedText(content)) return true;
-                return getSecureChats()?.handlesChat(channelId, editedId) ?? false;
-            }).catch(error => {
-                console.error("EncryptDMs", error);
-                return refuse(NO_KEYS);
-            }).then(isDone => {
-                if (isDone) return { content, uploads };
-                if (!messages.canEncrypt()) refuse(UNSUPPORTED);
-                const key = getKey(channelId) || refuse(MISSING_KEY);
-                // Discord sends failed messages again as they are
-                const isRetry = isEncrypted(content) && tryDecrypt(channelId, content) !== undefined;
-                const sealed = !content || isRetry ? content : encrypt(content, key);
-                return media.encryptUploads(uploads, key).then(encryptedUploads => ({ content: sealed, uploads: encryptedUploads }), () => refuse(FAILED_FILE));
+                if (!isEncrypting(channelId) && !messages.wasEncrypted(editedId)) return { content, uploads };
+
+                return Promise.resolve(shared.secureChats?.prepare(channelId, content, uploads, editedId)).then(prepared => {
+                    if (prepared) return prepared;
+                    if (!messages.canEncrypt()) refuse(UNSUPPORTED);
+                    const key = getKey(channelId) || refuse(MISSING_KEY);
+                    // Discord sends failed messages again as they are
+                    const isSealed = isEncryptedText(content) || openText(channelId, content) !== undefined;
+                    const sealed = !content || isSealed ? content : encrypt(content, key);
+                    return media.encryptUploads(uploads, key).then(encryptedUploads => {
+                        encryptedUploads.forEach((upload, i) => { if (upload !== uploads[i]) shared.passwordUploads.set(upload, uploads[i]); });
+                        return { content: sealed, uploads: encryptedUploads };
+                    }, () => refuse(FAILED_FILE));
+                });
             });
 
         const messages = startMessages({
+            id: "encrypt-dms",
             cleanup,
             media,
             isEncrypted,
@@ -125,12 +129,12 @@ export default plugin<Settings>({
                 if (attempts.get(id) === attempt) return;
                 const text = tryDecrypt(channel_id, content);
                 if (text === undefined) attempts.set(id, attempt);
-                else getSecureChats()?.passwordMessages.add(id);
+                else shared.passwordMessages.add(id);
                 return text;
             },
-            getLabel({ channel_id, content }, { isReadable, wasEncrypted }) {
+            getLabel({ channel_id, content }, { isReadable, isTextDecrypted, hasDecryptedFiles }) {
                 const isSecure = isSecureChat(channel_id);
-                if (isReadable) return wasEncrypted ? isSecure ? PASSWORD_ONLY : "encrypted" : undefined;
+                if (isReadable) return isTextDecrypted || hasDecryptedFiles ? isSecure ? PASSWORD_ONLY : "encrypted" : undefined;
                 // SecureChats has its own label for the rest
                 if (isEncrypting(channel_id) && !isEncryptedText(content) && (!isSecure || isEncrypted(content))) return "not decrypted";
             },
@@ -169,7 +173,9 @@ export default plugin<Settings>({
             showToast(`Encryption is ${isOn ? "off" : "on"} in this chat`);
         };
 
+        shared.openPasswordText = openText;
         cleanup(
+            () => { shared.openPasswordText = undefined; },
             jsonStorage.subscribe(messages.retry),
             addTrayButton("encrypt-dms", {
                 label: "Encryption",

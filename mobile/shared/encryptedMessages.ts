@@ -6,20 +6,19 @@
 
 import { Message, onModule, showChanges, showToast } from "./discord";
 import { hasSealedFiles, startMedia, withoutVoiceMessage } from "./encryptedMedia";
-
-interface Prepared {
-    content: string;
-    uploads: object[];
-}
+import { Prepared, shared } from "./encryptionPlugins";
 
 interface Shown {
     /** Nothing in it is encrypted for Discord's interface anymore, or never was */
     isReadable: boolean;
-    /** This plugin decrypted something in it */
-    wasEncrypted: boolean;
+    /** By this plugin */
+    isTextDecrypted: boolean;
+    hasDecryptedFiles: boolean;
 }
 
 interface Options {
+    /** Something that is only used by this plugin */
+    id: string;
     cleanup(...callbacks: (() => void)[]): void;
     media: Omit<ReturnType<typeof startMedia>, "encryptUploads">;
     isEncrypted(content: string): boolean;
@@ -35,13 +34,16 @@ interface Options {
 const RETRY_DELAY = 500;
 
 /** Shows decrypted messages, and encrypts what is sent */
-export function startMessages({ cleanup, media, isEncrypted, decrypt, getLabel, getProblem, prepare }: Options) {
-    /** Messages that are shown decrypted, with what they were decrypted to */
-    const decrypted = new Map<string, string>();
+export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decrypt, getLabel, getProblem, prepare }: Options) {
+    const decrypted = shared.decrypted[pluginId] ??= new Map();
     /** Messages that couldn't be decrypted */
     const failed = new Map<string, Message>();
     let canEncrypt = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /** What was decrypted can look like something encrypted, for example a hash */
+    const isSealed = ({ id, content }: Message) =>
+        isEncrypted(content) && !Object.values(shared.decrypted).some(texts => texts.get(id) === content);
 
     const showDecrypted = (message: Message) => {
         const { id, channel_id, content } = message;
@@ -94,7 +96,7 @@ export function startMessages({ cleanup, media, isEncrypted, decrypt, getLabel, 
                 const { ReferencedMessageStore } = valenced.discord.flux.Stores;
                 const repliedTo: Message | undefined = ReferencedMessageStore.getMessageByReference(message.messageReference)?.message;
                 // The chat can't change while it is being drawn
-                [message, repliedTo].filter(it => it && isEncrypted(it.content)).forEach(it => setTimeout(() => showDecrypted(it!), 0));
+                [message, repliedTo].filter(it => it && isSealed(it)).forEach(it => setTimeout(() => showDecrypted(it!), 0));
 
                 const isTextDecrypted = decrypted.get(message.id) === message.content;
                 const hasSealed = hasSealedFiles(message);
@@ -102,8 +104,9 @@ export function startMessages({ cleanup, media, isEncrypted, decrypt, getLabel, 
                 if (isTextDecrypted) setTimeout(() => media.showPreviews(message), 0);
 
                 const label = getLabel(message, {
-                    isReadable: !isEncrypted(message.content) && !hasSealed,
-                    wasEncrypted: isTextDecrypted || media.hasDecryptedFiles(message)
+                    isReadable: !isSealed(message) && !hasSealed,
+                    isTextDecrypted,
+                    hasDecryptedFiles: media.hasDecryptedFiles(message)
                 });
                 if (label) row.message.edited = [row.message.edited, label].filter(Boolean).join(", ");
                 return row;

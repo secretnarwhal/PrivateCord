@@ -5,6 +5,7 @@
  */
 
 import { Attachment, Message, onModule, showChanges, showToast } from "./discord";
+import { shared } from "./encryptionPlugins";
 
 interface Options<Key> {
     cleanup(...callbacks: (() => void)[]): void;
@@ -15,6 +16,8 @@ interface Options<Key> {
      * This is called again when something changes, so what doesn't change has to be kept with once
      */
     open(message: Message, file: { id: string; getUrl(): Promise<string>; }, once: Once): Promise<DecryptedFile | null | undefined>;
+    /** Before the decrypted file is shown */
+    onDecrypted?(message: Message): void;
     encrypt(uri: string, meta: string, key: Key): Promise<{ uri: string; filename: string; file: DecryptedFile; }>;
 }
 
@@ -55,14 +58,13 @@ export const hasSealedFiles = (message: Message) => getSealedFiles(message).leng
 const getPath = (url: string) => url.split(/[?#]/)[0];
 
 /** Shows the files and previews that Discord can't, because it can't read encrypted messages */
-export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open, encrypt }: Options<Key>) {
+export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open, onDecrypted, encrypt }: Options<Key>) {
     const loaded = new Map<string, Promise<any>>();
     /** Files that were sent from here, by the name that Discord knows */
     const sentFiles = new Map<string, DecryptedFile>();
     /** Messages with files that aren't decrypted yet */
     const sealed = new Map<string, Message>();
     const names = new Map<string, string>();
-    const encryptedUploads = new WeakSet<object>();
     let refreshUrl = (url: string): Promise<string> => Promise.resolve(url);
 
     const once: Once = (key, load) => {
@@ -92,6 +94,7 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
         return Promise.all(wanted.map(attachment => loadFile(message, attachment).then(file => {
             if (!file) return file === null ? null : false;
             names.set(file.url, file.filename);
+            onDecrypted?.(message);
 
             const current: Message | undefined = valenced.discord.flux.Stores.MessageStore.getMessage(channel_id, id);
             if (!current || !getSealedFiles(current).some(it => it.id === attachment.id)) return true;
@@ -121,7 +124,7 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
 
     // This is a new upload, because the old one has details of the file that Discord would send along
     const encryptUpload = (upload: any, key: Key) => {
-        if (encryptedUploads.has(upload)) return Promise.resolve(upload);
+        if (shared.encryptedUploads.has(upload)) return Promise.resolve(upload);
 
         return Promise.resolve(upload.reactNativeFilePrepped || upload.reactNativeCompressAndExtractData()).then(() => {
             const { item, filename, durationSecs, waveform } = upload;
@@ -131,7 +134,7 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
             const item = { uri, originalUri: uri, filename, mimeType: MIME_TYPE, platform: upload.item.platform };
             const encrypted = new upload.constructor(item, upload.channelId);
             encrypted.spoiler = upload.spoiler;
-            encryptedUploads.add(encrypted);
+            shared.encryptedUploads.add(encrypted);
             sentFiles.set(`${upload.channelId} ${filename}`, file);
             return encrypted;
         });
@@ -170,7 +173,7 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
         onModule("modules/media_viewer/native/MediaSourceUtil.tsx", exports => {
             ["downloadMediaAsset", "downloadMediaAssetWithContentType"].forEach(name => {
                 cleanup(valenced.patcher.instead(exports, name, (args, original) =>
-                    args[0]?.startsWith("file:") ? saveFile(args[0]) : original(...args)
+                    names.has(getPath(args[0] ?? "")) ? saveFile(args[0]) : original(...args)
                 ));
             });
         })
@@ -182,7 +185,7 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
         retry: () => Array.from(sealed.values()).forEach(message => showFiles(message)),
         encryptUploads: (uploads: object[], key: Key): Promise<object[]> => Promise.all(uploads.map(upload => encryptUpload(upload, key))),
         hasDecryptedFiles: ({ attachments }: Message) => attachments.some(({ url }) => names.has(url)),
-        isEncryptedUpload: (upload: object) => encryptedUploads.has(upload)
+        isEncryptedUpload: (upload: object) => shared.encryptedUploads.has(upload)
     };
 }
 

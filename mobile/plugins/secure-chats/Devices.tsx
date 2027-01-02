@@ -95,7 +95,7 @@ const openSave = () => openPasswordAlert(
         const head = startBackup(random);
         showToast("Saving…");
         deriveKey(password, head).then(key => {
-            const backup = finishBackup(head, key, getEngine()!.getTransfer([]), random);
+            const backup = finishBackup(head, key, getEngine()!.getTransfer(), random);
             return callNative("save-bytes", toBase64(backup), `secure-chats-${new Date().toISOString().slice(0, 10)}.vcbak`);
         }).then(() => showToast("Saved to your downloads"), report("The backup couldn't be saved"));
     }
