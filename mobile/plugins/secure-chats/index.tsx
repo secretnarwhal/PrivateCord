@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { getPhrase, reveal } from "../../../src/plugins/secureChats/protocol/carrier";
 import { isEncryptedText, MAX_TEXT_BYTES } from "../../../src/plugins/secureChats/protocol/messages";
+import { defaultPhrases, PhraseSettings } from "../../../src/plugins/secureChats/protocol/phrases";
 import { getLabel, PLAIN, PROBLEMS } from "../../../src/plugins/secureChats/protocol/texts";
 import { addCommand, ENCRYPTED } from "../../shared/discord";
 import { startMedia } from "../../shared/encryptedMedia";
@@ -13,13 +15,17 @@ import { Prepared, shared } from "../../shared/encryptionPlugins";
 import { addTrayButton } from "../../shared/tray";
 import { Devices } from "./Devices";
 import { callNative } from "./native";
+import { PhrasesEntry } from "./Phrases";
 import { openSecureChat } from "./SecureChat";
-import { decryptChatFile, encryptChatFile, encryptForChat, FileKey, getDisplayName, getEngine, getProblem as getKeyProblem, isSecureChat, isUnexpectedlyPlain, prepareSend, readMessage, startSecureChats, useAttention, waitForKeys } from "./secureChats";
+import { decryptChatFile, encryptChatFile, encryptForChat, FileKey, getDelivery, getDisplayName, getEngine, getProblem as getKeyProblem, isSecureChat, isUnexpectedlyPlain, prepareSend, readMessage, startSecureChats, useAttention, waitForKeys } from "./secureChats";
 
 interface Settings {
     previewEverySite: boolean;
     /** Secure chats that the user turned encryption off in, by channel id */
     disabledChats: Record<string, boolean>;
+    phrases?: PhraseSettings;
+    /** Messages that may have to be repaired, as JSON and by user id */
+    sent?: Record<string, string>;
 }
 
 const defaultSettings: Settings = { previewEverySite: false, disabledChats: {} };
@@ -45,6 +51,8 @@ export default plugin<Settings>({
         /** What is shown next to messages. The label of a file says nothing about the text next to it */
         const textLabels = new Map<string, string>();
         const fileLabels = new Map<string, string>();
+        /** What messages are hidden in, because Discord only has the decrypted text then */
+        const phrases = new Map<string, string>();
 
         const getSettings = () => jsonStorage.cache ?? defaultSettings;
         // Valenced ignores a broken file
@@ -54,6 +62,7 @@ export default plugin<Settings>({
 
         const openChat = (channelId: string) => openSecureChat({
             channelId,
+            storage: jsonStorage,
             useIsOff() {
                 jsonStorage.use();
                 return isOff(channelId);
@@ -83,6 +92,13 @@ export default plugin<Settings>({
             encrypt: encryptChatFile
         });
 
+        /** The last step before it is sent. Edited messages and failed ones that are sent again keep their phrase */
+        const hideText = (channelId: string, content: string, encrypted: string, editedId?: string) => {
+            const text = reveal(encrypted);
+            const phrase = editedId ? phrases.get(editedId) : getPhrase(content);
+            return getDelivery()?.hide({ channelId, text, editedId, phrase }) ?? Promise.resolve(text);
+        };
+
         /** Resolves with nothing if this isn't a secure chat. This doesn't use async functions, because Hermes can lose what they return or throw */
         const prepare = (channelId: string, content: string, uploads: object[], editedId?: string): Promise<Prepared | undefined> => {
             // Discord sends failed messages again as they are
@@ -109,9 +125,10 @@ export default plugin<Settings>({
                     const text = sealed?.text ?? shared.openPasswordText?.(channelId, content) ?? content;
                     if (getByteLength(text) > MAX_TEXT_BYTES) refuse(TOO_LONG);
                     const encrypted = !text || sealed?.keyId === key.keyId ? content : encryptForChat(channelId, text, key, editedId);
-                    if (!uploads.length) return { content: encrypted, uploads };
-                    return media.encryptUploads(uploads.map(upload => shared.passwordUploads.get(upload) ?? upload), engine.startFile(channelId, key))
-                        .then(encryptedUploads => ({ content: encrypted, uploads: encryptedUploads }), () => refuse(FAILED_FILE));
+                    return (uploads.length
+                        ? media.encryptUploads(uploads.map(upload => shared.passwordUploads.get(upload) ?? upload), engine.startFile(channelId, key)).catch(() => refuse(FAILED_FILE))
+                        : Promise.resolve(uploads)
+                    ).then(encryptedUploads => hideText(channelId, content, encrypted, editedId).then(hidden => ({ content: hidden, uploads: encryptedUploads })));
                 });
             });
         };
@@ -125,6 +142,9 @@ export default plugin<Settings>({
                 const result = readMessage(message);
                 if (result?.kind !== "text") return;
                 textLabels.set(message.id, getLabel(result, getDisplayName));
+                const phrase = getPhrase(message.content);
+                if (phrase) phrases.set(message.id, phrase);
+                else phrases.delete(message.id);
                 return result.text;
             },
             getLabel(message, { isReadable, isTextDecrypted, hasDecryptedFiles }) {
@@ -172,7 +192,10 @@ export default plugin<Settings>({
                 isOff: channelId => !jsonStorage.cache || isOff(channelId),
                 // The settings may still be loading
                 onSecured: channelId => { loadSettings().then(() => { if (isOff(channelId)) setOff(channelId, false); }); },
-                onChange: messages.retry
+                onChange: messages.retry,
+                getPhrases: () => getSettings().phrases ?? defaultPhrases,
+                loadSent: userId => getSettings().sent?.[userId],
+                saveSent: (userId, text) => jsonStorage.set({ sent: { [userId]: text } })
             })
         );
     },
@@ -184,6 +207,7 @@ export default plugin<Settings>({
 
         return (
             <Page>
+                <PhrasesEntry storage={jsonStorage} />
                 <Devices />
                 <TableRowGroup>
                     <TableSwitchRow

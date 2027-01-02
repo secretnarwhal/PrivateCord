@@ -12,16 +12,20 @@ import { Logger } from "@utils/Logger";
 import { Message } from "@vencord/discord-types";
 import { AuthenticationStore, ChannelStore, Constants, MessageStore, RelationshipStore, RestAPI, showToast, useEffect, useReducer } from "@webpack/common";
 
+import { createDelivery, Delivery, DeliveryState } from "./protocol/delivery";
 import { ACCOUNT, Account, ChatRecord, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "./protocol/engine";
 import { isHidden, MessageKey, parse } from "./protocol/messages";
+import { defaultPhrases } from "./protocol/phrases";
 import { toRaw } from "./protocol/raw";
 import { describeAttention, needsAnswer } from "./protocol/texts";
+import { settings } from "./settings";
 import { disabledChats, getChannelLabel, getDisplayName } from "./store";
 
 const logger = new Logger("SecureChats");
 const SUPPRESS_NOTIFICATIONS = 1 << 12;
 
 let engine: Engine | undefined;
+let delivery: Delivery | undefined;
 let loading: Promise<Engine> | undefined;
 let loadingId: string | undefined;
 let hasFailed = false;
@@ -107,6 +111,28 @@ async function createFromStore(userId: string) {
     return createEngine(createPlatform(userId), userId, account as Account, chats as Record<string, ChatRecord>);
 }
 
+/** Without this, messages aren't hidden in phrases, but everything else works */
+async function loadDelivery(userId: string) {
+    const storeKey = `secureChats_sent_${userId}`;
+    try {
+        const saved = await DataStore.get<DeliveryState>(storeKey);
+        return createDelivery({
+            now: Date.now,
+            wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
+            save: state => DataStore.set(storeKey, state),
+            fetch: (channelId, query) => RestAPI.get({ url: Constants.Endpoints.MESSAGES(channelId), query, retries: 2 }).then(({ body }) => body),
+            edit: (channelId, messageId, body) => RestAPI.patch({ url: Constants.Endpoints.MESSAGE(channelId, messageId), body, retries: 2 }).then(response => response.body),
+            getLastMessageId: channelId => ChannelStore.getChannel(channelId)?.lastMessageId ?? undefined,
+            canRead: (channelId, text, messageId) => engine?.reopen(channelId, text, messageId) !== undefined,
+            getPhrases: () => settings.plain.phrases ?? defaultPhrases,
+            onChange: notify,
+            onError: error => logger.error("Couldn't check a hidden message", error)
+        }, userId, saved);
+    } catch (error) {
+        logger.error("Couldn't load what was sent", error);
+    }
+}
+
 /** In the browser only one tab may change the keys. The one that was used last takes over */
 const lockTab = (onLost: () => void) => new Promise<() => void>((resolve, reject) => {
     navigator.locks.request("EncryptDMs", { steal: true }, () => new Promise<void>(unlock => resolve(unlock))).catch(error => {
@@ -127,13 +153,14 @@ function load(): Promise<Engine> {
     const current: Promise<Engine> = locked.then(unlock => {
         if (loading === current) unlockTab = unlock;
         else unlock();
-        return createFromStore(userId);
-    }).then(loaded => {
+        return Promise.all([createFromStore(userId), loadDelivery(userId)]);
+    }).then(([loaded, loadedDelivery]) => {
         if (loading !== current) {
             loaded.stop();
             throw new Error("The account changed");
         }
         engine = loaded;
+        delivery = loadedDelivery;
         hasFailed = false;
         engine.subscribe(notify);
         notify();
@@ -162,7 +189,10 @@ const connectIfStopped = () => { if (!loading && AuthenticationStore.getId()) co
 export const connect = () => {
     // The tab that is used has the keys. This one gets them once it is in front
     if (IS_WEB && document.hidden && !loading) return;
-    load().then(loaded => loaded.onConnected()).catch(error => logger.error("Couldn't load the keys", error));
+    load().then(loaded => {
+        delivery?.onConnected();
+        return loaded.onConnected();
+    }).catch(error => logger.error("Couldn't load the keys", error));
 };
 
 /** When the plugin is turned off */
@@ -174,9 +204,11 @@ export function endSecureChats() {
 
 export function stopSecureChats() {
     engine?.stop();
+    delivery?.stop();
     unlockTab();
     unlockTab = () => { };
     engine = undefined;
+    delivery = undefined;
     loading = undefined;
     loadingId = undefined;
     notify();
@@ -184,6 +216,7 @@ export function stopSecureChats() {
 
 export const isRunning = () => isStarted;
 export const getEngine = () => engine;
+export const getDelivery = () => delivery;
 export const hasLoadFailed = () => hasFailed;
 /** Resolves once messages can be read */
 export const waitForKeys = (): Promise<unknown> => load();
@@ -245,6 +278,7 @@ export const openChatFile = (message: Message, head: Uint8Array) =>
 /** Discord doesn't get to see the messages of exchanges, so they aren't in the chat. Returns whether to drop the event */
 export function interceptEvent(event: any): boolean {
     try {
+        delivery?.onEvent(event);
         switch (event.type) {
             case "MESSAGE_CREATE": {
                 const { channelId, message, optimistic } = event;
@@ -255,6 +289,11 @@ export function interceptEvent(event: any): boolean {
                     loaded.onShown(channelId, [raw]);
                 });
                 return isHidden(message.content ?? "");
+            }
+            case "MESSAGE_UPDATE": {
+                const { message } = event;
+                if (message?.author && message.content && getPrivateChannel(message.channel_id)) withEngine(loaded => loaded.onShown(message.channel_id, [toRaw(message)]));
+                return false;
             }
             case "LOAD_MESSAGES_SUCCESS":
             case "LOCAL_MESSAGES_LOADED": {

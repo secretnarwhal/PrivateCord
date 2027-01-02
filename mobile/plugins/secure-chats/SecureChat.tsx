@@ -9,6 +9,7 @@ import { describeOffer } from "../../../src/plugins/secureChats/protocol/texts";
 import { openLongSheet } from "../../shared/sheets";
 import { Action, Body, Chat, Code, OffWarning, Title, TurnOff } from "./chatParts";
 import { GroupMenu } from "./GroupMenu";
+import { PhrasesEntry } from "./Phrases";
 import { getChatName, getEngine, hasLoadFailed, useEngine } from "./secureChats";
 
 function Dm(chat: Chat) {
@@ -77,7 +78,12 @@ function SecureChat(chat: Chat) {
                             <>
                                 {engine.isSecure(chat.channelId) && <OffWarning {...chat} />}
                                 <Dm {...chat} />
-                                {engine.isSecure(chat.channelId) && <TurnOff {...chat} />}
+                                {engine.isSecure(chat.channelId) && (
+                                    <>
+                                        <PhrasesEntry storage={chat.storage} />
+                                        <TurnOff {...chat} />
+                                    </>
+                                )}
                             </>
                         )}
                     </>}
