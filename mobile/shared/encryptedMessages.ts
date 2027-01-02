@@ -90,7 +90,12 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
         const text = decrypt(message);
         if (text === undefined) {
             failed.set(id, message);
-            if (problems.has(id) && problems.get(id) !== getProblem?.(message)) redraw(message);
+            const problem = getProblem?.(message);
+            if (problems.has(id) && problems.get(id) !== problem) {
+                if (problem) problems.set(id, problem);
+                else problems.delete(id);
+                redraw(message);
+            }
             return;
         }
         failed.delete(id);
@@ -267,6 +272,8 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
     cleanup(
         () => clearTimeout(retryTimer),
         () => stop(new Error(TURNED_OFF)),
+        // Once this is over, Discord draws them as they are
+        () => setTimeout(() => failed.forEach((message, id) => { if (problems.has(id)) redraw(message); }), 0),
         onModule("actions/MessageActionCreators.tsx", ({ default: actions }) => {
             // Everything that sends a message ends up in this function
             cleanup(valenced.patcher.instead(actions, "_sendMessage", ([channelId, message, options, ...rest], original) =>
