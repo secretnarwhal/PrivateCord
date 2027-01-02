@@ -342,6 +342,51 @@ test("somebody who was removed isn't in again because Discord hid that from anot
     }
 });
 
+test("somebody who was removed isn't trusted again because a made-up key ends the question which chat is right", async () => {
+    // Discord shows a key that lets Dave in again: of somebody who Bob knows, also after one of Alice, or only of Alice
+    for (const makers of [[CAROL], [ALICE, CAROL], [ALICE]]) {
+        const { discord, devices: [alice, bob, carol, dave] } = createGroup(ALICE, BOB, CAROL, DAVE);
+        await startGroup(discord, dave, bob, carol);
+        for (const device of [bob, carol, dave]) await say(discord, device);
+        await discord.pass();
+        bob.isOnline = false;
+        await letIn(discord, dave, ALICE);
+        await discord.pass();
+        const added = getLog(discord, DAVE, Type.GroupKey).at(-1)!;
+        await removeMember(discord, alice, DAVE);
+        await discord.pass();
+        const removed = getCurrent(alice);
+        const lock = getPairKey(dave, BOB);
+        dave.isOnline = false;
+        dave.engine.stop();
+        discord.remove(GROUP, added.id);
+        bob.isOnline = true;
+        void bob.engine.onConnected();
+        await discord.pass(5000);
+        assert.equal(bob.engine.getGroupView(GROUP).state, "choose");
+
+        let last = removed;
+        for (const as of makers) last = forgeKey(discord, { as, allowedIds: [ALICE, BOB, CAROL, DAVE], replaces: last });
+        const forged = forgeKey(discord, { as: DAVE, allowedIds: [ALICE, BOB, CAROL], dmKeys: { [BOB]: lock }, replaces: last });
+        await discord.pass(5000);
+        assert.notEqual(getCurrent(bob).keyId, forged.keyId, `After ${makers.length} keys`);
+        for (let i = 0; i < 3; i++) {
+            const message = await discord.say(bob, GROUP, "secret");
+            assert(typeof message === "string" || readWith(forged, message) === undefined);
+            await discord.pass(300_000);
+        }
+        await assertSecret(discord, forged, bob, carol);
+        assert.deepEqual([bob, carol].map(getList), Array(2).fill([BOB, CAROL]));
+        // Bob's device can't know whether Alice is in, so she has to ask
+        assert.equal(await discord.say(alice, GROUP, "secret"), "not-let-in");
+        await askToJoin(discord, alice);
+        await letIn(discord, bob, ALICE);
+        await discord.pass();
+        await assertSecret(discord, forged, alice, bob, carol);
+        assert.deepEqual([alice, bob, carol].map(getList), Array(3).fill([ALICE, BOB, CAROL]));
+    }
+});
+
 test("somebody who left and came back isn't in without a tap", async () => {
     const { discord, devices: [alice, bob, carol] } = createGroup(ALICE, BOB, CAROL);
     await startGroup(discord, alice, bob, carol);
