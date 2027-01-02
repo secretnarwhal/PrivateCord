@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { isSplit } from "./engine";
 import { createSetups, Setup } from "./setup";
 import { ALICE, BOB, createDiscord, GROUP, letIn } from "./simulation";
 import { DECRYPTING, describeProblem, SETUP } from "./texts";
@@ -145,6 +146,24 @@ test("starting twice does it once, and sending meanwhile works", async () => {
     await menu.pass(20_000);
     assert.equal(typeof await sending, "object");
     assert.equal(menu.seen.filter(setup => setup?.state === "done").length, 1);
+});
+
+test("it doesn't say ready if nobody else can read the chat", async () => {
+    const menu = createMenu([ALICE, BOB]);
+    const { discord, device, pass, setups } = menu;
+    const bob = discord.addDevice(BOB);
+    await discord.pass();
+    void bob.engine.start(GROUP);
+    await pass(10_000);
+    void device.engine.onConnected();
+    await pass(30_000);
+    assert.notEqual(device.engine.getGroupView(GROUP).state, "in");
+
+    void menu.start();
+    await pass(30_000);
+    assert(isSplit(device.engine.getGroupView(GROUP)));
+    assert.equal(setups.get(GROUP), undefined);
+    assert(!getShown(menu).texts.includes(SETUP.ready));
 });
 
 test("whoever is let in sees it, also while older messages arrive", async () => {
