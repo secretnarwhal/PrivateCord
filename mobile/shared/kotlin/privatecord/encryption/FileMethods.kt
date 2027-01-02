@@ -17,6 +17,7 @@ fun createDirectory(context: Context, name: String) = File(context.cacheDir, nam
 fun HostScope.registerFileMethods(prefix: String, files: FileStore, directory: File) {
     val previews = LinkPreviews(directory)
     registerNativeAsyncMethod("$prefix.save-file") { (uri, name) -> files.save(uri as String, name as String) }
+    registerNativeAsyncMethod("$prefix.load-spinner") { (isLight) -> saveSpinner(directory, isLight as Boolean) }
     registerNativeAsyncMethod("$prefix.load-preview") { (url, isEverySiteAllowed) ->
         previews.load(url as String, isEverySiteAllowed as Boolean)
     }

@@ -18,7 +18,7 @@ import { Devices } from "./Devices";
 import { callNative } from "./native";
 import { PhrasesEntry } from "./Phrases";
 import { openSecureChat } from "./SecureChat";
-import { decryptChatFile, encryptChatFile, encryptForChat, FileKey, getDelivery, getDisplayName, getEngine, getProblem as getKeyProblem, isSecureChat, isUnexpectedlyPlain, mayBeSecure, prepareSend, readMessage, startSecureChats, useAttention, waitForKeys } from "./secureChats";
+import { canHaveSecureFiles, decryptChatFile, encryptChatFile, encryptForChat, FileKey, getDelivery, getDisplayName, getEngine, getProblem as getKeyProblem, isSecureChat, isUnexpectedlyPlain, mayBeSecure, prepareSend, readMessage, startSecureChats, useAttention, waitForKeys } from "./secureChats";
 
 interface Settings {
     previewEverySite: boolean;
@@ -133,6 +133,7 @@ export default plugin<Settings>({
             cleanup,
             callNative,
             isEverySiteAllowed: () => getSettings().previewEverySite,
+            canOpen: ({ channel_id }) => canHaveSecureFiles(channel_id),
             open: (message, file, once) => decryptChatFile(message, file, once).then(opened => {
                 if (opened) fileLabels.set(message.id, opened.label);
                 return opened && opened.file;

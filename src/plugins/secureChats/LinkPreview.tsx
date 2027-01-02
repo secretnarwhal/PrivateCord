@@ -20,6 +20,7 @@ import { PluginNative } from "@utils/types";
 import { RestAPI, useEffect, useState } from "@webpack/common";
 
 import { isGifSite, isKnownSite } from "./knownSites";
+import { Loading, Size } from "./Loading";
 import type { LinkPreviewResult } from "./native";
 import { cl } from "./utils";
 
@@ -111,22 +112,31 @@ interface MediaProps {
     thumb?: boolean;
 }
 
+const THUMB_SIZE: Size = { width: 80, height: 80 };
+const CARD_SIZE: Size = { width: 432, height: 80 };
+
 function MediaElement({ kind, src, href, gif, thumb, onError }: {
     src: string;
     href: string;
     onError?: () => void;
 } & Pick<MediaProps, "kind" | "gif" | "thumb">) {
-    if (kind === "image")
-        return (
-            <a href={href} target="_blank" rel="noreferrer" className={thumb ? cl("preview-thumb-link") : undefined}>
-                <img className={cl(thumb ? "preview-thumb" : "preview-media")} src={src} alt="" onError={onError} />
-            </a>
-        );
-    if (kind === "video")
-        return gif
-            ? <video className={cl("preview-media")} src={src} autoPlay loop muted playsInline onError={onError} />
-            : <video className={cl("preview-media")} src={src} controls onError={onError} />;
-    return <audio className={cl("preview-media")} src={src} controls onError={onError} />;
+    const [isLoaded, setLoaded] = useState(false);
+    const onLoad = () => setLoaded(true);
+    const style = isLoaded ? undefined : { display: "none" };
+
+    if (kind === "audio") return <audio className={cl("preview-media")} src={src} controls onError={onError} />;
+    return (
+        <>
+            {!isLoaded && <Loading size={thumb ? THUMB_SIZE : undefined} />}
+            {kind === "image"
+                ? (
+                    <a href={href} target="_blank" rel="noreferrer" className={thumb ? cl("preview-thumb-link") : undefined} style={style}>
+                        <img className={cl(thumb ? "preview-thumb" : "preview-media")} src={src} alt="" onLoad={onLoad} onError={onError} />
+                    </a>
+                )
+                : <video className={cl("preview-media")} src={src} {...gif ? { autoPlay: true, loop: true, muted: true, playsInline: true } : { controls: true }} style={style} onLoadedMetadata={onLoad} onError={onError} />}
+        </>
+    );
 }
 
 // Fetches the media bytes in the main process (no CORS, no CSP) and renders them
@@ -167,8 +177,8 @@ function NativeBlobMedia(props: MediaProps) {
                 Couldn't load <a className={cl("preview-retry")} href={url} target="_blank" rel="noreferrer">this media</a>.
             </div>
         );
-    if (!blobUrl) return <div className={cl("preview-loading")}>Loading media…</div>;
-    return <MediaElement {...props} src={blobUrl} href={url} />;
+    if (!blobUrl) return <Loading size={props.thumb ? THUMB_SIZE : undefined} />;
+    return <MediaElement {...props} src={blobUrl} href={url} onError={() => setFailed(true)} />;
 }
 
 // Try rendering the remote URL directly first — zero extra copies for hosts on
@@ -234,7 +244,7 @@ function LinkPreview({ url, isEverySiteAllowed }: { url: string; isEverySiteAllo
         );
 
     if (state === "loading")
-        return <div className={cl("preview-loading")}>Loading preview…</div>;
+        return <Loading size={directMedia ? undefined : CARD_SIZE} />;
 
     if (directMedia && state === "loaded")
         return <Media kind={directMedia} url={mediaUrl} gif={urlExtension(url) === "gifv" || isGifSite(url)} isKnownOnly={isKnownOnly} />;

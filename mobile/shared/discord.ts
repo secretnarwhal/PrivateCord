@@ -25,6 +25,8 @@ export interface Message {
     attachments: Attachment[];
     embeds: object[];
     messageReference?: { channel_id: string; message_id: string; };
+    /** Returns a changed copy */
+    set<Key extends "attachments" | "flags">(key: Key, value: Message[Key]): Message;
 }
 
 interface Command {
