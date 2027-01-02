@@ -8,11 +8,14 @@ import { utf8ToBytes } from "@noble/hashes/utils.js";
 
 import { concat, fromBase64, id, isEqual, MAGIC, read, Reader, toBase64, toHex, toUtf8, uint } from "./bytes";
 import { checkLinkKey, derive, open, Random, seal, sha256 } from "./crypto";
+import { getDeviceContext } from "./handshake";
 import { header, startReading, toText, Type } from "./messages";
 
-export const EntryKind = { Current: 1, ReadOnly: 2 } as const;
+/** Group: the group key of the current key, for devices that should send with it. It comes after the same key as ReadOnly */
+export const EntryKind = { Current: 1, ReadOnly: 2, Group: 3 } as const;
 export const PasswordKind = { Shared: 0, User: 1, Chat: 2 } as const;
 const IS_VERIFIED = 1;
+const IS_SHARED = 2;
 export const MAX_ENTRIES = 23;
 const NO_LINK_KEY = new Uint8Array(32);
 
@@ -20,6 +23,8 @@ export interface Entry {
     /** The root of a current 1:1 key. Of old keys and those of groups only what is needed to read messages */
     kind: number;
     isVerified: boolean;
+    /** Another member of the group gave it to the user */
+    isShared?: boolean;
     epoch: number;
     keyId: string;
     /** The key that it replaced, zeros if there was none */
@@ -35,44 +40,56 @@ export interface Transfer {
     linkKey?: Uint8Array;
     userId: string;
     time: number;
+    /** partnerId is 0 for the keys of a group itself */
     chats: { channelId: string; partnerId: string; entries: Entry[]; }[];
     passwords: { kind: number; id: string; password: string; }[];
 }
 
-const writeEntry = ({ kind, isVerified, epoch, keyId, previous, until, secret }: Entry) =>
-    concat(uint(kind, 1), uint(isVerified ? IS_VERIFIED : 0, 1), uint(epoch, 4), uint(BigInt(`0x${keyId}`), 8), uint(BigInt(`0x${previous}`), 8), uint(until, 6), secret);
+const writeEntry = ({ kind, isVerified, isShared, epoch, keyId, previous, until, secret }: Entry) =>
+    concat(uint(kind, 1), uint((isVerified ? IS_VERIFIED : 0) | (isShared ? IS_SHARED : 0), 1), uint(epoch, 4), uint(BigInt(`0x${keyId}`), 8), uint(BigInt(`0x${previous}`), 8), uint(until, 6), secret);
 
 const readEntry = (reader: Reader): Entry => {
     const [kind, flags, epoch] = [reader.number(1), reader.number(1), reader.number(4)];
-    if (kind < EntryKind.Current || kind > EntryKind.ReadOnly || flags & ~IS_VERIFIED || epoch < 1) throw new Error("Invalid key");
+    if (kind < EntryKind.Current || kind > EntryKind.Group || flags & ~(IS_VERIFIED | IS_SHARED) || epoch < 1) throw new Error("Invalid key");
     return {
-        kind, isVerified: flags === IS_VERIFIED, epoch,
+        kind, isVerified: (flags & IS_VERIFIED) > 0, ...flags & IS_SHARED ? { isShared: true } : {}, epoch,
         keyId: toHex(reader.bytes(8)), previous: toHex(reader.bytes(8)), until: reader.number(6), secret: reader.bytes(32)
     };
 };
 
-const deviceKey = (linkKey: Uint8Array, userId: string, channelId: string) => derive(checkLinkKey(linkKey), "devices", concat(id(userId), id(channelId)));
+/** partnerId is only for keys of two members of a group */
+const deviceKey = (linkKey: Uint8Array, userId: string, channelId: string, partnerId?: string) =>
+    derive(checkLinkKey(linkKey), "devices", getDeviceContext({ userId, channelId, partnerId, isPair: partnerId !== undefined }));
 
 /** Gives keys of a chat to the user's other devices, in that chat */
-export function createDevicesMessage(linkKey: Uint8Array, userId: string, channelId: string, entries: Entry[], random: Random) {
+export function createDevicesMessage(linkKey: Uint8Array, userId: string, channelId: string, entries: Entry[], random: Random, partnerId?: string) {
     if (entries.length > MAX_ENTRIES) throw new Error("Too many keys");
     const head = header(Type.Devices);
-    return toText(concat(head, seal(deviceKey(linkKey, userId, channelId), concat(uint(entries.length, 1), ...entries.map(writeEntry)), head, random)));
+    return toText(concat(head, seal(deviceKey(linkKey, userId, channelId, partnerId), concat(uint(entries.length, 1), ...entries.map(writeEntry)), head, random)));
 }
 
 /** Throws if it isn't from a linked device */
-export function openDevicesMessage(bytes: Uint8Array, linkKey: Uint8Array, userId: string, channelId: string) {
+export function openDevicesMessage(bytes: Uint8Array, linkKey: Uint8Array, userId: string, channelId: string, partnerId?: string) {
     const message = startReading(bytes, Type.Devices);
     const head = message.done();
-    const reader = read(open(deviceKey(linkKey, userId, channelId), message.rest(), head));
+    const reader = read(open(deviceKey(linkKey, userId, channelId, partnerId), message.rest(), head));
     const entries = Array.from({ length: reader.number(1) }, () => readEntry(reader));
     reader.end();
     return entries;
 }
 
-export function writeTransfer({ linkKey, userId, time, chats, passwords }: Transfer) {
+/** Whether this has the keys with one member of a group */
+export const isPairOf = ({ chats }: Transfer, { channelId, partnerId }: Transfer["chats"][number]) =>
+    partnerId !== "0" && chats.some(chat => chat.channelId === channelId && chat.partnerId === "0");
+
+/** Version 1 doesn't know what was added for groups */
+const getVersion = (transfer: Transfer) =>
+    transfer.chats.some(chat => isPairOf(transfer, chat) || chat.entries.some(({ kind, isShared }) => kind === EntryKind.Group || isShared)) ? 2 : 1;
+
+export function writeTransfer(transfer: Transfer) {
+    const { linkKey, userId, time, chats, passwords } = transfer;
     return concat(
-        uint(1, 1), linkKey ?? NO_LINK_KEY, id(userId), uint(time, 6),
+        uint(getVersion(transfer), 1), linkKey ?? NO_LINK_KEY, id(userId), uint(time, 6),
         uint(chats.length, 2),
         ...chats.flatMap(({ channelId, partnerId, entries }) => [id(channelId), id(partnerId), uint(entries.length, 2), ...entries.map(writeEntry)]),
         uint(passwords.length, 2),
@@ -85,7 +102,7 @@ export function writeTransfer({ linkKey, userId, time, chats, passwords }: Trans
 
 export function readTransfer(bytes: Uint8Array): Transfer {
     const reader = read(bytes);
-    if (reader.number(1) !== 1) throw new Error("Made by a newer version");
+    if (![1, 2].includes(reader.number(1))) throw new Error("Made by a newer version");
     const linkKey = reader.bytes(32);
     const transfer = {
         linkKey: isEqual(linkKey, NO_LINK_KEY) ? undefined : linkKey,
@@ -173,8 +190,11 @@ export function readBackupHeader(bytes: Uint8Array) {
     return { iterations, salt: reader.bytes(32), head: reader.done(), sealed: reader.rest() };
 }
 
-export const finishBackup = (head: Uint8Array, key: Uint8Array, transfer: Transfer, random: Random) =>
-    concat(head, seal(key, writeTransfer({ ...transfer, linkKey: undefined }), head, random));
+/** Without what lets others act for the user: the link key, and the keys that groups use now */
+export function finishBackup(head: Uint8Array, key: Uint8Array, transfer: Transfer, random: Random) {
+    const chats = transfer.chats.map(chat => ({ ...chat, entries: chat.entries.filter(({ kind }) => kind !== EntryKind.Group) }));
+    return concat(head, seal(key, writeTransfer({ ...transfer, chats, linkKey: undefined }), head, random));
+}
 
 export const openBackup = (bytes: Uint8Array, key: Uint8Array) => {
     const { head, sealed } = readBackupHeader(bytes);

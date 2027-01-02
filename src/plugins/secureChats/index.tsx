@@ -14,11 +14,12 @@ import { ChannelStore, DraftType, FluxDispatcher, Menu, showToast, UploadAttachm
 
 import { Accessory } from "./Accessory";
 import { encryptText, encryptUpload } from "./encrypt";
-import { ChatBarIcon, ShieldIcon } from "./Icon";
+import { ChatBarIcon } from "./Icon";
 import { addEncoder, NotSentError, Outgoing, refuse } from "./outgoing";
 import { openSecureChatModal } from "./SecureChat";
-import { connect, endSecureChats, getEngine, interceptEvent, isSecureChat, mayBeSecure, startSecureChats, stopSecureChats } from "./secureChats";
+import { connect, endSecureChats, getEngine, interceptEvent, isSecureChat, mayBeSecure, startSecureChats, stopSecureChats, useAttention } from "./secureChats";
 import { settings } from "./settings";
+import { ShieldIcon } from "./ShieldIcon";
 import { disabledChats } from "./store";
 import { canEncrypt, getUploadPatches, noteDraftType } from "./uploads";
 
@@ -109,6 +110,7 @@ export default definePlugin({
     chatBarButton: {
         icon: ShieldIcon,
         render: ChatBarIcon,
+        useBadge: useAttention,
     },
 
     /** Also in the text box, so that the message stays there if it can't be sent */

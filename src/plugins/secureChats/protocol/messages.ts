@@ -12,7 +12,13 @@ import { derive, hash, open, Random, seal } from "./crypto";
 
 const MAGIC_TEXT = toBase64(MAGIC);
 
-export const Type = { Text: 0x01, Init: 0x10, Reply: 0x11, Confirm: 0x12, Request: 0x13, GroupKey: 0x20, GroupShare: 0x21, Devices: 0x30 } as const;
+/** 0x20 and 0x21 were the group keys of versions before 1.2, which had no list of who was let in */
+export const Type = {
+    Text: 0x01,
+    Init: 0x10, Reply: 0x11, Confirm: 0x12, Request: 0x13,
+    Pair: 0x22, GroupKey: 0x23, GroupShare: 0x24, GroupHistory: 0x25, Join: 0x26,
+    Devices: 0x30
+} as const;
 
 /** What messages are encrypted with. The secret can't be used to get newer keys of the same chat */
 export interface MessageKey {
@@ -72,7 +78,7 @@ export const startReading = (bytes: Uint8Array, type: number) => {
     return reader;
 };
 
-const hexToBytes = (hex: string) => new Uint8Array(hex.match(/../g)!.map(byte => parseInt(byte, 16)));
+export const hexToBytes = (hex: string) => new Uint8Array(hex.match(/../g)!.map(byte => parseInt(byte, 16)));
 const keyHeader = ({ epoch, keyId }: MessageKey) => concat(uint(epoch, 4), hexToBytes(keyId));
 
 // Text

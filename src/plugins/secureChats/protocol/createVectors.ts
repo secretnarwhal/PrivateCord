@@ -14,9 +14,9 @@ import { concat, toBase64, toHex, toSnowflake,uint } from "./bytes";
 import { Random, seal, sha256 } from "./crypto";
 import { BACKUP_ITERATIONS, createDevicesMessage, createQrCodes, EntryKind, finishBackup, PasswordKind, startBackup, Transfer, writeTransfer } from "./devices";
 import { createState, DmState, getOutbox, handle, rotate, start } from "./dm";
-import { createGroupKey, shareGroupKey } from "./group";
-import { Chat, getSafetyCode, NO_KEY_ID, Session } from "./handshake";
-import { createRequest, encryptText, startFile, toText, Wanted } from "./messages";
+import { createGroupKey, createHistory, createJoin, createPair, shareGroupKey } from "./group";
+import { acceptReply, Chat, createConfirm, createInit, createReply, getSafetyCode, NO_KEY_ID, readInit, Session } from "./handshake";
+import { createRequest, encryptText, hexToBytes, startFile, toText, Wanted } from "./messages";
 
 /** Predictable, only for tests */
 export const createRandom = (name: string): Random => {
@@ -79,7 +79,18 @@ export function createVectors() {
     const sealedFile = concat(file.head, seal(file.key, concat(uint(TIME, 6), uint(meta.length, 2), meta, content), file.aad, aliceRandom));
 
     const bobCarolKey = { epoch: 1, keyId: "0123456789abcdef", secret: createRandom("bob and carol")(32) };
-    const group = createGroupKey(GROUP, ALICE, [BOB, CAROL], { [BOB]: session }, undefined, aliceRandom);
+    const group = createGroupKey({ channelId: GROUP, userId: ALICE, memberIds: [BOB, CAROL], allowedIds: [BOB], dmKeys: { [BOB]: session } }, aliceRandom);
+    // Carol asks, and Bob lets her in
+    const carolRandom = createRandom("carol");
+    const join = createInit({ channelId: GROUP, userId: CAROL, partnerId: "0" }, undefined, carolRandom);
+    const [bobPair, carolPair]: Chat[] = [{ channelId: GROUP, userId: BOB, partnerId: CAROL, isPair: true }, { channelId: GROUP, userId: CAROL, partnerId: BOB, isPair: true }];
+    const joinReply = createReply(bobPair, undefined, readInit(join.init), bobRandom);
+    const pairSession = acceptReply(carolPair, undefined, join, joinReply.bytes)!;
+    const joinConfirm = createConfirm(carolPair, pairSession, NO_KEY_ID, joinReply.bytes, carolRandom);
+    const nextGroup = createGroupKey({ channelId: GROUP, userId: BOB, memberIds: [ALICE, CAROL], allowedIds: [ALICE, CAROL], dmKeys: { [ALICE]: session, [CAROL]: pairSession }, replaces: group.session }, bobRandom);
+    const oldKey = { epoch: 1, keyId: group.session.keyId, secret: group.session.secret, until: TIME };
+    // Alice and Carol don't have a key yet, and both can read
+    const introduction = createInit({ channelId: GROUP, userId: ALICE, partnerId: CAROL }, undefined, createRandom("introduction"));
 
     const transfer: Transfer = {
         linkKey, userId: ALICE, time: TIME,
@@ -90,6 +101,20 @@ export function createVectors() {
             ]
         }],
         passwords: [{ kind: PasswordKind.Shared, id: "0", password: "correct horse" }, { kind: PasswordKind.User, id: BOB, password: "pässword" }]
+    };
+    const { epoch, keyId, key, secret } = nextGroup.session;
+    const groupTransfer: Transfer = {
+        linkKey, userId: BOB, time: TIME, passwords: [],
+        chats: [{
+            channelId: GROUP, partnerId: "0", entries: [
+                { kind: EntryKind.ReadOnly, isVerified: false, isShared: true, epoch: 1, keyId: group.session.keyId, previous: NO_KEY_ID, until: TIME, secret: group.session.secret },
+                { kind: EntryKind.ReadOnly, isVerified: false, epoch, keyId, previous: NO_KEY_ID, until: TIME, secret },
+                { kind: EntryKind.Group, isVerified: false, epoch, keyId, previous: NO_KEY_ID, until: 0, secret: key }
+            ]
+        }, {
+            channelId: GROUP, partnerId: CAROL,
+            entries: [{ kind: EntryKind.Current, isVerified: false, epoch: 1, keyId: pairSession.keyId, previous: NO_KEY_ID, until: 0, secret: pairSession.root }]
+        }]
     };
     const backupHead = startBackup(aliceRandom);
     const backupKey = deriveKey("a long backup password", backupHead.slice(12), BACKUP_ITERATIONS);
@@ -106,13 +131,32 @@ export function createVectors() {
         file: { filename: "höhle.txt", mimeType: "text/plain", content: "Hello file", time: TIME, file: toBase64(sealedFile) },
         group: {
             epoch: 1, keyId: group.session.keyId, key: toHex(group.session.key), history: toHex(group.session.secret),
+            allowed: group.session.allowedIds,
             message: group.text,
             bobAndCarolKey: { keyId: bobCarolKey.keyId, history: toHex(bobCarolKey.secret) },
-            shareByBob: shareGroupKey(GROUP, BOB, group.session, { [CAROL]: bobCarolKey })
+            shareByBob: shareGroupKey(GROUP, BOB, nextGroup.session, { [CAROL]: bobCarolKey })
         },
-        request: createRequest(Wanted.GroupKey, new Uint8Array(group.session.keyId.match(/../g)!.map(it => parseInt(it, 16)))),
+        join: {
+            seed: toHex(join.seed),
+            message: toText(createJoin(GROUP, CAROL, group.session.keyId, join.init, { [BOB]: bobCarolKey })),
+            reply: createPair(BOB, CAROL, joinReply.bytes),
+            confirm: createPair(CAROL, BOB, joinConfirm.bytes),
+            session: describe(pairSession),
+            groupKey: {
+                epoch: 2, keyId: nextGroup.session.keyId, key: toHex(nextGroup.session.key), history: toHex(nextGroup.session.secret),
+                allowed: nextGroup.session.allowedIds,
+                message: nextGroup.text
+            },
+            groupHistory: createHistory(GROUP, BOB, CAROL, pairSession, [oldKey], bobRandom)
+        },
+        pairWithProof: { proofKeyId: nextGroup.session.keyId, message: createPair(ALICE, CAROL, introduction.init, nextGroup.session) },
+        request: createRequest(Wanted.GroupKey, hexToBytes(group.session.keyId)),
         devices: createDevicesMessage(linkKey, ALICE, DM, transfer.chats[0].entries, aliceRandom),
         transfer: { bytes: toHex(writeTransfer(transfer)), qrCodes: createQrCodes(writeTransfer(transfer)) },
+        groupTransfer: {
+            bytes: toHex(writeTransfer(groupTransfer)),
+            devicesForPair: createDevicesMessage(linkKey, BOB, GROUP, groupTransfer.chats[1].entries, createRandom("devices of a pair"), CAROL)
+        },
         backup: { password: "a long backup password", file: toBase64(finishBackup(backupHead, backupKey, transfer, aliceRandom)) }
     };
 }

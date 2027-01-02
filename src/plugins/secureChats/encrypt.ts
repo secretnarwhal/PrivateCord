@@ -23,7 +23,9 @@ import { getFileForChat, replaceFile } from "./uploads";
 
 const PROBLEMS: Record<Extract<SendKey, string>, string> = {
     blocked: "this chat is waiting for a new key, or for you to decide about one.",
-    "no-members": "nobody in this group has a secure chat with you. Start one with somebody here, or turn encryption off for this group."
+    "no-members": "nobody else can read this chat yet. Let somebody in, or turn encryption off for this group.",
+    "not-let-in": "somebody in this group has to let you in first.",
+    "no-copy": "this device doesn't have the newest key yet. It is asking the others, so try again in a minute."
 };
 
 const stickerWarnSeen = new Set<string>();
@@ -37,7 +39,7 @@ export const setPasswordOpener = (opener: PasswordOpener | undefined) => { openP
 
 async function getKey(channelId: string, isRequired = false) {
     const key = await prepareSend(channelId);
-    if (key === "blocked") openSecureChatModal(channelId);
+    if (key === "blocked" || key === "not-let-in") openSecureChatModal(channelId);
     if (typeof key === "string") return refuse(PROBLEMS[key]);
     // The engine could have stopped in the meantime
     return key ?? (isRequired || isSecureChat(channelId) ? refuse("this chat doesn't have a key.") : undefined);

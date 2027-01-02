@@ -11,11 +11,12 @@ import { MessageStore, useEffect, useMemo } from "@webpack/common";
 import { DecryptedText, rememberText, useDecryptedReply } from "./DecryptedMessage";
 import { decryptChatFile, hasMagic, isEncryptedAttachmentName } from "./encryptedAttachment";
 import { AttachmentError, EncryptedAttachments } from "./EncryptedAttachments";
-import { ShieldIcon } from "./Icon";
 import { LinkPreviews } from "./LinkPreview";
 import { getLabel, PLAIN, PROBLEMS } from "./protocol/texts";
 import { isSecureChat, isUnexpectedlyPlain, isWrongTime, openChatFile, readMessage, useEngine } from "./secureChats";
 import { settings } from "./settings";
+import { ShieldIcon } from "./ShieldIcon";
+import { getDisplayName } from "./store";
 import { cl } from "./utils";
 
 /** Encrypted with a password by EncryptDMs */
@@ -36,7 +37,7 @@ async function decryptFile(message: Message, bytes: Uint8Array) {
     if (!fileKey) throw new AttachmentError("Made by a newer version of SecureChats.");
     if (fileKey === "missing") throw new AttachmentError("This device doesn't have the key of this attachment.");
     const file = await decryptChatFile(bytes, fileKey);
-    return { ...file, label: getLabel({ ...fileKey, time: file.time, isWrongTime: isWrongTime(message, file.time) }) };
+    return { ...file, label: getLabel({ ...fileKey, time: file.time, isWrongTime: isWrongTime(message, file.time) }, getDisplayName) };
 }
 
 export function Accessory({ message }: { message: Message; }) {
@@ -74,7 +75,7 @@ export function Accessory({ message }: { message: Message; }) {
                 {result.kind === "text"
                     ? <>
                         <DecryptedText message={message} text={result.text} />
-                        <span className={cl("meta")}><span className={cl("encoding-label")}>{getLabel(result)}</span></span>
+                        <span className={cl("meta")}><span className={cl("encoding-label")}>{getLabel(result, getDisplayName)}</span></span>
                     </>
                     : <div className={cl("attachment-error")}>{PROBLEMS[result.kind]}</div>}
                 {files}

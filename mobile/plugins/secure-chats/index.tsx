@@ -14,7 +14,7 @@ import { addTrayButton } from "../../shared/tray";
 import { Devices } from "./Devices";
 import { callNative } from "./native";
 import { openSecureChat } from "./SecureChat";
-import { decryptChatFile, encryptChatFile, encryptForChat, FileKey, getEngine, isBlocked, isSecureChat, isUnexpectedlyPlain, prepareSend, readMessage, startSecureChats, waitForKeys } from "./secureChats";
+import { decryptChatFile, encryptChatFile, encryptForChat, FileKey, getDisplayName, getEngine, isBlocked, isSecureChat, isUnexpectedlyPlain, prepareSend, readMessage, startSecureChats, useAttention, waitForKeys } from "./secureChats";
 
 interface Settings {
     previewEverySite: boolean;
@@ -26,7 +26,9 @@ const defaultSettings: Settings = { previewEverySite: false, disabledChats: {} }
 
 const UNSUPPORTED = "Not sent: SecureChats doesn't work with this version of Discord. Turn off encryption to send";
 const BLOCKED = "Not sent: this chat waits for a new key, or for you to decide about one";
-const NO_MEMBERS = "Not sent: nobody in this group has a secure chat with you. Start one with somebody here, or turn off encryption";
+const NO_MEMBERS = "Not sent: nobody else can read this chat yet. Let somebody in, or turn off encryption";
+const NOT_LET_IN = "Not sent: somebody in this group has to let you in first";
+const NO_COPY = "Not sent: your phone doesn't have the newest key yet. It is asking the others, so try again in a minute";
 const NO_KEY = "Not sent: this chat doesn't have a key";
 const TOO_LONG = "Not sent: this is too long to encrypt. Split it into shorter messages";
 const NO_SETTINGS = "Not sent: the settings of SecureChats can't be read. Install it again to fix that";
@@ -94,9 +96,10 @@ export default plugin<Settings>({
                     if (!key) return wasEncrypted || isSecureChat(channelId) ? refuse(NO_KEY) : undefined;
                     if (!messages.canEncrypt()) refuse(UNSUPPORTED);
                     if (key === "no-members") return refuse(NO_MEMBERS);
-                    if (key === "blocked") {
+                    if (key === "no-copy") return refuse(NO_COPY);
+                    if (key === "blocked" || key === "not-let-in") {
                         openChat(channelId);
-                        return refuse(BLOCKED);
+                        return refuse(key === "blocked" ? BLOCKED : NOT_LET_IN);
                     }
 
                     const engine = getEngine()!;
@@ -119,7 +122,7 @@ export default plugin<Settings>({
             decrypt(message) {
                 const result = readMessage(message);
                 if (result?.kind !== "text") return;
-                textLabels.set(message.id, getLabel(result));
+                textLabels.set(message.id, getLabel(result, getDisplayName));
                 return result.text;
             },
             getLabel(message, { isReadable, isTextDecrypted, hasDecryptedFiles }) {
@@ -146,14 +149,25 @@ export default plugin<Settings>({
 
         cleanup(
             () => { shared.secureChats = undefined; },
-            addTrayButton("secure-chats", { label: "Secure chat", icon: "ShieldIcon", onPress: openChat }),
+            addTrayButton("secure-chats", {
+                label: "Secure chat",
+                icon: "ShieldIcon",
+                useBadge(channelId) {
+                    jsonStorage.use();
+                    return useAttention(channelId);
+                },
+                onPress: openChat
+            }),
             addCommand("-5003", {
                 name: "secure",
-                description: "Start a secure chat here without a password, compare codes, or answer a warning",
+                description: "Start a secure chat here without a password, let people in, compare codes, or answer a warning",
                 execute(_, channelId) { openChat(channelId); }
             }),
             // After the functions for sending, so nothing is sent unencrypted if this fails
             startSecureChats({
+                // Messages can be read without the settings, but then nothing is sent
+                ready: () => Promise.resolve(jsonStorage.cache ?? jsonStorage.get()).catch(() => { }),
+                isOff: channelId => !jsonStorage.cache || isOff(channelId),
                 // The settings may still be loading
                 onSecured: channelId => { loadSettings().then(() => { if (isOff(channelId)) setOff(channelId, false); }); },
                 onChange: messages.retry

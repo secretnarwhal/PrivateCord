@@ -80,8 +80,22 @@ export interface ChatBarProps {
 }
 
 export type ChatBarButtonFactory = (props: ChatBarProps & { isMainChat: boolean; isAnyChat: boolean; }) => JSX.Element | null;
+
+/** A small red bubble on a button, for something that needs an answer */
+export interface ChatBarBadge {
+    /** Only a dot without it */
+    count?: number;
+    /** What it is about. It is read out and added to the tooltip */
+    label: string;
+}
+
+/** Runs as a React hook */
+export type ChatBarBadgeHook = (channelId: string) => ChatBarBadge | undefined;
+
 export type ChatBarButtonData = {
     render: ChatBarButtonFactory;
+    /** For plugins that hide buttons, so that they can show the badge somewhere else. Your button still has to show it with the badge prop */
+    useBadge?: ChatBarBadgeHook;
     /**
      * This icon is used only for Settings UI. Your render function must still render an icon,
      * and it can be different from this one.
@@ -122,12 +136,13 @@ export function _injectButtons(buttons: ReactNode[], props: ChatBarProps) {
  * The icon argument is used only for Settings UI. Your render function must still render an icon,
  * and it can be different from this one.
  */
-export const addChatBarButton = (id: string, render: ChatBarButtonFactory, icon: IconComponent) => ChatBarButtonMap.set(id, { render, icon });
+export const addChatBarButton = (id: string, render: ChatBarButtonFactory, icon: IconComponent, useBadge?: ChatBarBadgeHook) => ChatBarButtonMap.set(id, { render, icon, useBadge });
 export const removeChatBarButton = (id: string) => ChatBarButtonMap.delete(id);
 
 export interface ChatBarButtonProps {
     children: ReactNode;
     tooltip: string;
+    badge?: ChatBarBadge;
     onClick: MouseEventHandler;
     onContextMenu?: MouseEventHandler;
     onAuxClick?: MouseEventHandler;
@@ -135,12 +150,14 @@ export interface ChatBarButtonProps {
 }
 
 export const ChatBarButton = ErrorBoundary.wrap((props: ChatBarButtonProps) => {
+    const { badge } = props;
+    const label = badge ? `${props.tooltip}: ${badge.label}` : props.tooltip;
     return (
-        <Tooltip text={props.tooltip}>
+        <Tooltip text={label}>
             {({ onMouseEnter, onMouseLeave }) => (
                 <div className={`expression-picker-chat-input-button ${ChannelTextAreaClasses?.buttonContainer ?? ""} vc-chatbar-button`}>
                     <Clickable
-                        aria-label={props.tooltip}
+                        aria-label={label}
                         onMouseEnter={onMouseEnter}
                         onMouseLeave={onMouseLeave}
                         className={classes(ButtonWrapperClasses.button, ChannelTextAreaClasses?.button)}
@@ -152,6 +169,7 @@ export const ChatBarButton = ErrorBoundary.wrap((props: ChatBarButtonProps) => {
                         <div className={ButtonWrapperClasses.buttonWrapper}>
                             {props.children}
                         </div>
+                        {badge && <span className={classes("vc-chatbar-badge", badge.count === undefined && "vc-chatbar-badge-dot")} aria-hidden>{badge.count}</span>}
                     </Clickable>
                 </div>
             )}

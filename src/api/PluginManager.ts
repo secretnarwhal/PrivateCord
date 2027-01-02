@@ -254,7 +254,7 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
     if (onBeforeMessageSend) addMessagePreSendListener(onBeforeMessageSend);
     if (onMessageClick) addMessageClickListener(onMessageClick);
 
-    if (chatBarButton) addChatBarButton(name, chatBarButton.render, chatBarButton.icon);
+    if (chatBarButton) addChatBarButton(name, chatBarButton.render, chatBarButton.icon, chatBarButton.useBadge);
     if (renderMemberListDecorator) addMemberListDecorator(name, renderMemberListDecorator);
     if (renderMessageDecoration) addMessageDecoration(name, renderMessageDecoration);
     if (renderMessageAccessory) addMessageAccessory(name, renderMessageAccessory);
