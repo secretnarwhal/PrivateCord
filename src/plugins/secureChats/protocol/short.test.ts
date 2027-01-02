@@ -15,9 +15,11 @@ import { createRandom, createVectors } from "./createVectors";
 import { createDevicesMessage, Entry, EntryKind, MAX_ENTRIES } from "./devices";
 import { createGroupKey, createHistory, createJoin, createPair, MAX_HISTORY, MAX_MEMBERS, shareGroupKey } from "./group";
 import { createInit, NO_KEY_ID } from "./handshake";
-import { createRequest, encryptText, isEncryptedText, isHidden, MAX_TEXT_BYTES, MessageKey, parse, toText, Type, Wanted } from "./messages";
+import { createRequest, encryptText, header, isEncryptedText, isHidden, MAX_TEXT_BYTES, MessageKey, parse, toText, Type, Wanted } from "./messages";
 import { expand, shorten } from "./short";
 
+/** This version only hides it */
+const ROLES = 0x27;
 const random = createRandom("short");
 const [USER, PARTNER, CHANNEL] = ["100000000000000001", "100000000000000002", "500"];
 const key: MessageKey = { epoch: 7, keyId: "0123456789abcdef", secret: random(32) };
@@ -44,15 +46,16 @@ const createMessages = () => {
         const text = createRequest(wanted, random(8));
         messages.push(text, createPair(USER, PARTNER, parse(text)!.bytes));
     }
+    messages.push(toText(concat(header(ROLES), random(1241))));
     return messages;
 };
 
 /** They don't have much that can be checked */
-const isMarked = (text: string) => [Type.Request, Type.GroupHistory, Type.Devices].some(type => type === parse(text)!.type);
+const isMarked = (text: string) => [Type.Request, Type.GroupHistory, ROLES, Type.Devices].some(type => type === parse(text)!.type);
 
 test("the short form of every message is the same message", () => {
     const messages = createMessages();
-    assert.deepEqual(new Set(messages.map(text => parse(text)!.type)), new Set(Object.values(Type)));
+    assert.deepEqual(new Set(messages.map(text => parse(text)!.type)), new Set([...Object.values(Type), ROLES]));
     for (const text of messages) {
         const short = shorten(text);
         assert.equal(short, `.${text.slice(8).replace(/=+$/, "")}${isMarked(text) ? "==" : ""}`);
@@ -72,8 +75,8 @@ test("the short form of every message is the same message", () => {
 });
 
 test("versions that don't know a type would show it, so that one isn't short", () => {
-    for (const type of [0x02, 0x14, 0x20, 0x21, 0x27, 0x40]) {
-        const text = toBase64(concat(MAGIC, new Uint8Array([type]), random(100)));
+    for (const type of [0x02, 0x14, 0x20, 0x21, 0x27, 0x28, 0x40]) {
+        const text = toBase64(concat(MAGIC, new Uint8Array([type]), random(type === ROLES ? 1240 : 100)));
         assert.equal(shorten(text), text);
         assert(parse(text));
         assert.equal(expand(`.${text.slice(8)}`.replace(/=+$/, "")), `.${text.slice(8)}`.replace(/=+$/, ""));
@@ -129,7 +132,7 @@ test("random texts are never taken for a message", () => {
     for (let i = 0; i < 20_000; i++) {
         // Also what only differs in the type from a real one
         const bytes = random(1 + (i % 5 ? number(80) : number(1480)));
-        if (i % 2) bytes[0] = Object.values(Type)[number(11)];
+        if (i % 2) bytes[0] = [...Object.values(Type), ROLES][number(12)];
         const content = `.${toBase64(bytes).replace(/=+$/, "")}`;
         assertNormal(content);
     }
