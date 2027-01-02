@@ -83,5 +83,6 @@ test("ids are never used twice, and errors don't stop anything", () => {
     const waiting = showWaiting(chat.messages, { ...chat.platform, add: broken, change: broken, remove: broken }, { channelId: "1", parts: ["x"], id: "5", label: LABEL });
     assert.equal(waiting.handOver("sealed", []), "5");
     waiting.stop();
-    assert.equal(chat.errors.length, 2);
+    // What was never there isn't changed either
+    assert.equal(chat.errors.length, 1);
 });

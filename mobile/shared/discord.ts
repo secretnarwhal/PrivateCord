@@ -53,6 +53,9 @@ export const showToast = (text: string) => valenced.discord.actions.ToastActionC
 
 type Changes = Partial<Pick<Message, "content" | "flags" | "attachments" | "embeds">>;
 
+/** Returns a changed copy, also of an object with a class */
+export const withChanges = <T extends object>(object: T, changes: Partial<T>): T => Object.assign(Object.create(Object.getPrototypeOf(object)), object, changes);
+
 /** Changes how a message is shown. This isn't dispatched, because Discord would save it to its database */
 export function showChanges(channelId: string, id: string, changes: Changes, store: "MessageStore" | "ReferencedMessageStore" = "MessageStore") {
     const type = "MESSAGE_UPDATE";

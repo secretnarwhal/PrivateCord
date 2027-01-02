@@ -136,10 +136,16 @@
     font-style: italic;
 }
 
-.vc-secure-chats-attachment-loading {
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-    font-style: italic;
+.vc-secure-chats-loading {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 240px;
+    max-width: 100%;
+    height: 180px;
+    border-radius: 4px;
+    background: var(--background-mod-subtle);
 }
 
 /* ─── Click-to-load link previews ──────────────────────────────────────────── */
@@ -168,12 +174,6 @@
 
 .vc-secure-chats-load-preview:is(:hover, :focus-visible) {
     background: var(--button-secondary-background-hover);
-}
-
-.vc-secure-chats-preview-loading {
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-    font-style: italic;
 }
 
 .vc-secure-chats-preview-error {

@@ -87,6 +87,7 @@ export default plugin<Settings>({
             cleanup,
             callNative,
             isEverySiteAllowed: () => getSettings().previewEverySite,
+            canOpen: ({ channel_id }) => getReceiveKeys(channel_id).length > 0,
             open({ channel_id }, file, once) {
                 const keys = getReceiveKeys(channel_id);
                 if (!keys.length) return Promise.resolve(null);

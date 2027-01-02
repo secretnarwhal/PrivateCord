@@ -8,7 +8,7 @@ import { isEncryptedText, MAX_TEXT_BYTES } from "../../src/plugins/secureChats/p
 import { createSender } from "../../src/plugins/secureChats/protocol/parts";
 import { splitText } from "../../src/plugins/secureChats/protocol/split";
 import { getLocalMessageEvent, getWaitingLabel, showWaiting } from "../../src/plugins/secureChats/protocol/waiting";
-import { Message, onModule, showChanges, showToast } from "./discord";
+import { Message, onModule, showChanges, showToast, withChanges } from "./discord";
 import { hasSealedFiles, startMedia, withoutVoiceMessage } from "./encryptedMedia";
 import { Part, Prepared, shared } from "./encryptionPlugins";
 import { attempt, getBoxText, isStillThere, keepUnsent, notePress } from "./unsent";
@@ -44,6 +44,12 @@ interface Options {
     prepare(channelId: string, content: string, uploads: object[], editedId?: string, part?: Part): Promise<Prepared>;
 }
 
+/** What Discord gets to draw a row with */
+type DrawnMessage = Message & {
+    /** The one that it really has */
+    sealedMessage?: Message;
+};
+
 const RETRY_DELAY = 500;
 const NOT_SENT = "Not sent";
 const TURNED_OFF = "Not sent: encryption was turned off before this was encrypted";
@@ -52,7 +58,6 @@ const FRESH_MS = 60_000;
 
 const dispatch = (event: object) => { valenced.discord.common.flux.Dispatcher.dispatch(event); };
 const isSent = ({ state }: Message) => state !== "SENDING" && state !== "SEND_FAILED";
-const withChanges = <T extends object>(object: T, changes: Partial<T>): T => Object.assign(Object.create(Object.getPrototypeOf(object)), object, changes);
 
 /** Shows decrypted messages, and encrypts what is sent */
 export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decrypt, getLabel, isEncrypting, mayEncrypt, isOff, check, open, prepare }: Options) {
@@ -63,7 +68,6 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const sendInOrder = createSender();
     const waitingMessages = shared.waiting ??= new Map();
-    const drawn = shared.drawn ??= new WeakMap();
     let stop!: (reason: Error) => void;
     const stopped = new Promise<never>((_, reject) => { stop = reject; });
     stopped.catch(() => { });
@@ -188,6 +192,48 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
         }).then(() => { checking.delete(channelId); });
     };
 
+    /** A changed copy of a message, because the chat can't change while it is being drawn. Returns nothing if it is drawn as it is */
+    const getShownMessage = (given: DrawnMessage) => {
+        // The other plugin can have changed it already
+        const message = given.sealedMessage ?? given;
+        const waiting = waitingMessages.get(message.id);
+        const isFresh = !isSent(message) || Date.now() - Number(message.timestamp) < FRESH_MS;
+        let text: string | undefined;
+        if (given.content === message.content) text = waiting ? waiting.text : isFresh && isSealed(message) ? decrypt(message) : undefined;
+
+        let shown: DrawnMessage = media.getShownMessage(message, given);
+        if (text !== undefined) shown = withChanges(shown, { content: text });
+        return shown === given ? undefined : { text, shown: Object.assign(shown, { sealedMessage: message }) };
+    };
+
+    /** The text is only given if this plugin put it into the row */
+    const changeRow = (row: any, message: Message, text: string | undefined) => {
+        if (row.attachments) row.attachments = media.usePictures(row.attachments);
+        const addLabel = (label: string | undefined) => {
+            if (label) row.edited = [row.edited, label].filter(Boolean).join(", ");
+        };
+        const waiting = waitingMessages.get(message.id);
+        if (waiting) {
+            if (text !== undefined) addLabel(waiting.label);
+            return;
+        }
+
+        const { ReferencedMessageStore } = valenced.discord.flux.Stores;
+        const repliedTo: Message | undefined = ReferencedMessageStore.getMessageByReference(message.messageReference)?.message;
+        [message, repliedTo].filter(it => it && isSent(it) && isSealed(it)).forEach(it => setTimeout(() => showDecrypted(it!), 0));
+
+        const isTextDecrypted = text !== undefined || decrypted.get(message.id) === message.content;
+        const hasSealed = hasSealedFiles(message);
+        if (hasSealed) setTimeout(() => media.showFiles(message), 0);
+        if (isTextDecrypted) setTimeout(() => media.showPreviews(message), 0);
+
+        addLabel(getLabel(message, {
+            isReadable: (text !== undefined || !isSealed(message)) && !hasSealed,
+            isTextDecrypted,
+            hasDecryptedFiles: media.hasDecryptedFiles(message)
+        }));
+    };
+
     cleanup(
         () => clearTimeout(retryTimer),
         () => stop(new Error(TURNED_OFF)),
@@ -211,45 +257,20 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
         }),
         onModule("modules/messages/native/renderer/RowGenerator.tsx", ({ default: RowManager }) => {
             cleanup(valenced.patcher.instead(RowManager.prototype, "generate", function (args, original) {
-                const given: Message | undefined = args[0].message;
+                const [options, ...rest] = args;
+                const given: DrawnMessage | undefined = options.message;
                 if (!given) return original.apply(this, args);
-                // Another plugin of ours may have replaced the text already
-                const message = drawn.get(given) ?? given;
-                const waiting = waitingMessages.get(message.id);
-                const isFresh = !isSent(message) || Date.now() - Number(message.timestamp) < FRESH_MS;
-                let text: string | undefined;
-                if (message === given) text = waiting ? waiting.text : isFresh && isSealed(message) ? decrypt(message) : undefined;
-                if (text !== undefined) {
-                    const shown = withChanges(given, { content: text });
-                    drawn.set(shown, message);
-                    args = [withChanges(args[0], { message: shown }), ...args.slice(1)];
+                // Nothing in the chat is drawn anymore if this function throws
+                const changed = attempt(() => getShownMessage(given));
+                let row;
+                try {
+                    row = changed ? original.call(this, { ...options, message: changed.shown }, ...rest) : original.apply(this, args);
+                } catch (error) {
+                    if (!changed) throw error;
+                    console.error("PrivateCord", error);
+                    return original.apply(this, args);
                 }
-
-                const row = original.apply(this, args);
-                if (!row?.message) return row;
-                const addLabel = (label: string | undefined) => {
-                    if (label) row.message.edited = [row.message.edited, label].filter(Boolean).join(", ");
-                };
-                if (waiting) {
-                    if (text !== undefined) addLabel(waiting.label);
-                    return row;
-                }
-
-                const { ReferencedMessageStore } = valenced.discord.flux.Stores;
-                const repliedTo: Message | undefined = ReferencedMessageStore.getMessageByReference(message.messageReference)?.message;
-                // The chat can't change while it is being drawn
-                [message, repliedTo].filter(it => it && isSent(it) && isSealed(it)).forEach(it => setTimeout(() => showDecrypted(it!), 0));
-
-                const isTextDecrypted = text !== undefined || decrypted.get(message.id) === message.content;
-                const hasSealed = hasSealedFiles(message);
-                if (hasSealed) setTimeout(() => media.showFiles(message), 0);
-                if (isTextDecrypted) setTimeout(() => media.showPreviews(message), 0);
-
-                addLabel(getLabel(message, {
-                    isReadable: (text !== undefined || !isSealed(message)) && !hasSealed,
-                    isTextDecrypted,
-                    hasDecryptedFiles: media.hasDecryptedFiles(message)
-                }));
+                if (row?.message) attempt(() => changeRow(row.message, given.sealedMessage ?? given, changed?.text));
                 return row;
             }));
         })

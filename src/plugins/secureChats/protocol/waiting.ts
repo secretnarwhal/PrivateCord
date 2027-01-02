@@ -95,6 +95,8 @@ export const getWaitingLabel = (isEncrypting: boolean, files: number) =>
 /** Every message that waits now is in messages, by id, until it is handed over */
 export function showWaiting(messages: Map<string, WaitingMessage>, platform: WaitingPlatform, { channelId, parts, id, label }: Options) {
     const ids: string[] = [];
+    /** Without the ones that Discord couldn't add */
+    const shown = new Set<string>();
     let isLate = false;
     const attempt = (action: () => void) => {
         try {
@@ -104,20 +106,27 @@ export function showWaiting(messages: Map<string, WaitingMessage>, platform: Wai
         }
     };
 
+    const change = (waitingId: string, content: string) => {
+        if (shown.has(waitingId)) attempt(() => platform.change(channelId, waitingId, content));
+    };
+
     let added = 0;
     const add = (texts: string[]) => texts.forEach(text => {
         const isFirst = added++ === 0;
         const newId = isFirst && id || createId();
         ids.push(newId);
         messages.set(newId, { channelId, text, label: isLate ? label : undefined });
-        attempt(() => platform.add(channelId, newId, PLACEHOLDER, isFirst));
+        attempt(() => {
+            platform.add(channelId, newId, PLACEHOLDER, isFirst);
+            shown.add(newId);
+        });
     });
     const timer = setTimeout(() => {
         isLate = true;
         ids.forEach(waitingId => {
             messages.set(waitingId, { ...messages.get(waitingId)!, label });
             // Discord only draws what has changed
-            attempt(() => platform.change(channelId, waitingId, `${PLACEHOLDER} `));
+            change(waitingId, `${PLACEHOLDER} `);
         });
     }, LABEL_DELAY_MS);
 
@@ -128,7 +137,7 @@ export function showWaiting(messages: Map<string, WaitingMessage>, platform: Wai
         handOver(content: string, rest: string[]) {
             const readyId = ids.shift()!;
             messages.delete(readyId);
-            attempt(() => platform.change(channelId, readyId, content));
+            change(readyId, content);
             if (!ids.length) add(rest);
             if (!ids.length) clearTimeout(timer);
             return readyId;
