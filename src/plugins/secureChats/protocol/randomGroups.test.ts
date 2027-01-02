@@ -465,11 +465,13 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
     check();
 };
 
-const repeat = async (run: (seed: number) => Promise<string | void>) => {
+/** found: seeds that failed once */
+const repeat = async (run: (seed: number) => Promise<string | void>, found: number[] = []) => {
     const end = Date.now() + Number(process.env.SECONDS ?? 3) * 1000;
     const first = Number(process.env.SEED ?? 1);
     const results: Record<string, number> = {};
-    for (let seed = first; Date.now() < end; seed++) {
+    for (let i = 0; i < found.length || Date.now() < end; i++) {
+        const seed = found[i] ?? first + i - found.length;
         try {
             const result = await run(seed) ?? "fine";
             results[result] = (results[result] ?? 0) + 1;
@@ -485,4 +487,4 @@ const repeat = async (run: (seed: number) => Promise<string | void>) => {
 
 test("random groups", { timeout: 600_000 }, () => repeat(runRandom));
 test("random groups with an outsider and a removed member", { timeout: 600_000 }, () => repeat(seed => runAttack(seed, false)));
-test("random groups with a Discord that lies", { timeout: 600_000 }, () => repeat(seed => runAttack(seed, true)));
+test("random groups with a Discord that lies", { timeout: 600_000 }, () => repeat(seed => runAttack(seed, true), [93000166]));

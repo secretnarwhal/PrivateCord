@@ -106,6 +106,8 @@ export interface OtherChat extends NextKey {
      * somebody who was removed could have deleted the key that let in its maker. Once the user is in, nothing may be sent before they decided
      */
     isUndecided?: boolean;
+    /** People in the group who weren't in this chat at some point. If it turns out to be the one that the user follows, they were out there too */
+    absent?: string[];
 }
 
 export interface GroupKey extends MessageKey {
@@ -524,13 +526,16 @@ function findOther(others: OtherChat[], message: GroupKeyMessage): OtherChat | u
 const getOut = (before: OtherChat | undefined, message: GroupKeyMessage, userIds: string[]) =>
     !before ? {} : before.keyId === message.keyId ? before.out : countKey(before, message, userIds);
 
+const getAbsent = (chat: Pick<Roster, "allowedIds" | "out">, userIds: string[]) => userIds.filter(it => !isIn(chat, it));
+
 /** Somebody who is in one of the other chats goes on with that one, and everybody else starts an own one. Nobody uses more than one */
-function addChat({ others }: GroupChat, message: GroupKeyMessage, { time, now, message: raw, userIds = [] }: KeyContext, isUndecided?: boolean): OtherChat[] {
+function addChat({ current, others }: GroupChat, message: GroupKeyMessage, { time, now, message: raw, userIds = [] }: KeyContext, isUndecided?: boolean): OtherChat[] {
     const before = findOther(others, message);
     const seen = addId(before?.seen ?? [], message.keyId).slice(-MAX_KEYS_SINCE);
     const replaced = others.filter(it => it === before || it.makerId === message.senderId);
     const chat = { ...toNext(message, time, now), makerId: message.senderId, message: raw, out: getOut(before, message, userIds), seen, isUndecided: isUndecided || replaced.some(it => it.isUndecided) || undefined };
-    return [...others.filter(it => !replaced.includes(it)), chat].slice(-MAX_MEMBERS);
+    const absent = sortIds([...replaced.flatMap(it => it.absent ?? []), ...getAbsent(chat, [...userIds, ...current?.allowedIds ?? []])]);
+    return [...others.filter(it => !replaced.includes(it)), { ...chat, absent }].slice(-MAX_MEMBERS);
 }
 
 /** The user has this key from before, so a message with it can only be a repeated one */
@@ -571,14 +576,16 @@ export function handleGroupKey(before: GroupChat, message: GroupKeyMessage, open
     }
 
     const other = list ? undefined : findOther(group.others, message);
+    // Somebody who is in both goes on with the other one here, so now they are the same
+    const same = group.others.filter(it => it !== other && isIn(it, senderId) && it.seen.includes(message.replaces));
+    const doubted = addIds(group.doubted, same.flatMap(it => [...it.absent ?? [], ...getAbsent(it, group.current?.allowedIds ?? [])]));
     const out = list ? countKey({ ...group, allowedIds: list }, message, userIds) : getOut(other, message, userIds);
     const seen = [...addIds(group.seen, other?.seen), keyId].slice(-MAX_SEEN);
     // Those who were in already and ask again still wait for an answer
     const asked = without(group.asked, ...allowedIds.filter(member => !(member in out) && (group.changes[member] || !isReader(group, member))));
-    // Somebody who is in both goes on with the other one here, so now they are the same
-    const others = group.others.filter(it => it !== other && !(isIn(it, senderId) && it.seen.includes(message.replaces)));
-    const counted = updateTrust({ ...group, asked, seen, made, out, changes: keepChanges(group, message), others });
-    if (opened?.isCurrent && (!list || canFollow(group, senderId))) return useKey(counted, opened.session, time, now);
+    const others = group.others.filter(it => it !== other && !same.includes(it));
+    const counted = updateTrust({ ...group, doubted, asked, seen, made, out, changes: keepChanges(group, message), others });
+    if (opened?.isCurrent && (!list || canFollow({ ...group, doubted }, senderId))) return useKey(counted, opened.session, time, now);
 
     const isLocked = opened === undefined && senderId !== userId && wraps.some(({ recipientId }) => recipientId === userId);
     const waiting: GroupChat = { ...counted, isSecure: true, isUnclear: undefined, next: { ...toNext(message, time, now), isLocked } };
