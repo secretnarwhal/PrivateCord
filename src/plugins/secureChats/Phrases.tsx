@@ -33,15 +33,16 @@ function PhraseRow({ phrase, problem, canRemove, isNew, onChange, onRemove }: {
     return (
         <li>
             <div className={cl("phrase")}>
-                <TextInput
-                    className={cl("phrase-input")}
-                    value={phrase}
-                    placeholder={PHRASES.placeholder}
-                    aria-label={PHRASES.placeholder}
-                    aria-invalid={problem !== undefined}
-                    autoFocus={isNew}
-                    onChange={onChange}
-                />
+                <div className={cl("phrase-input")}>
+                    <TextInput
+                        value={phrase}
+                        placeholder={PHRASES.placeholder}
+                        aria-label={PHRASES.placeholder}
+                        aria-invalid={problem !== undefined}
+                        autoFocus={isNew}
+                        onChange={onChange}
+                    />
+                </div>
                 <Button variant="dangerSecondary" size="iconOnly" aria-label={`Remove ${phrase || "phrase"}`} disabled={!canRemove} onClick={onRemove}>
                     <DeleteIcon width={16} height={16} />
                 </Button>
