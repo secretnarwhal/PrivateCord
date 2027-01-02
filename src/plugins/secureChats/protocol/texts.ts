@@ -38,16 +38,13 @@ export const ENCRYPTED_LABEL = "Encrypted";
 /** Somebody who knows the password could have written it */
 export const PASSWORD_ONLY = "Password only";
 
-/** What is shown under a message or file of a secure chat. getName returns the name of a member */
-export function getLabel(result: { time: number; isOutdated: boolean; isWrongTime: boolean; isCopy?: boolean; sharedBy?: string; }, getName: (id: string) => string) {
-    return [
-        ENCRYPTED_LABEL,
-        result.isOutdated && "Old key: somebody who stole it could have written this",
-        result.isWrongTime && `Written on ${new Date(result.time).toLocaleString()}`,
-        result.sharedBy && `Shared by ${result.sharedBy === "0" ? "somebody in this group" : getName(result.sharedBy)}`,
-        result.isCopy && "Copy of an earlier message"
-    ].filter(Boolean).join(" · ");
-}
+/** If something matters for trust. What it is stands in the details of the message, see details.ts */
+export const UNUSUAL_LABEL = `${ENCRYPTED_LABEL} · See details`;
+export const DETAILS = "Encryption details";
+
+/** What is shown under a message or file of a secure chat */
+export const getLabel = ({ isOutdated, isWrongTime, isCopy, sharedBy }: { isOutdated: boolean; isWrongTime: boolean; isCopy?: boolean; sharedBy?: string; }) =>
+    isOutdated || isWrongTime || isCopy || sharedBy ? UNUSUAL_LABEL : ENCRYPTED_LABEL;
 
 export const PHRASES = {
     title: "What others see",

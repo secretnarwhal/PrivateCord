@@ -33,7 +33,7 @@ const TONES: Record<Tone, { icon: string; color: string; }> = {
 
 let useStyles: (() => Record<"summary" | "other" | "row" | "person" | Tone, object>) | undefined;
 
-function getStyles() {
+export function getStyles() {
     const { colors } = valenced.discord.common.tokens.Tokens.default;
     useStyles ??= valenced.discord.design.Design.createStyles({
         summary: { flexDirection: "row", alignItems: "center", gap: 12, padding: 16, borderRadius: 16, backgroundColor: colors.BACKGROUND_MOD_SUBTLE },
@@ -45,7 +45,7 @@ function getStyles() {
     return useStyles!();
 }
 
-function ToneIcon({ tone, icon = TONES[tone].icon, size }: { tone: Tone; icon?: string; size: number; }) {
+export function ToneIcon({ tone, icon = TONES[tone].icon, size }: { tone: Tone; icon?: string; size: number; }) {
     const { Image } = valenced.react.ReactNative;
     const styles = getStyles();
     const source = valenced.assets.getAssetIdByName(icon);

@@ -9,7 +9,7 @@ import { createSender } from "../../src/plugins/secureChats/protocol/parts";
 import { splitText } from "../../src/plugins/secureChats/protocol/split";
 import { getLocalMessageEvent, getWaitingLabel, showWaiting } from "../../src/plugins/secureChats/protocol/waiting";
 import { Message, onModule, showChanges, showToast, withChanges } from "./discord";
-import { hasSealedFiles, startMedia, withoutVoiceMessage } from "./encryptedMedia";
+import { getSealedFiles, hasSealedFiles, startMedia, withoutVoiceMessage } from "./encryptedMedia";
 import { Part, Prepared, shared } from "./encryptionPlugins";
 import { attempt, getBoxText, isStillThere, keepUnsent, notePress } from "./unsent";
 
@@ -45,7 +45,7 @@ interface Options {
 }
 
 /** What Discord gets to draw a row with */
-type DrawnMessage = Message & {
+export type DrawnMessage = Message & {
     /** The one that it really has */
     sealedMessage?: Message;
 };
@@ -68,6 +68,8 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const sendInOrder = createSender();
     const waitingMessages = shared.waiting ??= new Map();
+    const sealedTexts = shared.sealedTexts ??= new Map();
+    const sealedFiles = shared.sealedFiles ??= new Map();
     let stop!: (reason: Error) => void;
     const stopped = new Promise<never>((_, reject) => { stop = reject; });
     stopped.catch(() => { });
@@ -87,6 +89,7 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
         }
         failed.delete(id);
         decrypted.set(id, text);
+        sealedTexts.set(id, content);
 
         const { MessageStore, ReferencedMessageStore } = valenced.discord.flux.Stores;
         if (MessageStore.getMessage(channel_id, id)?.content === content) showChanges(channel_id, id, { content: text });
@@ -224,6 +227,7 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
 
         const isTextDecrypted = text !== undefined || decrypted.get(message.id) === message.content;
         const hasSealed = hasSealedFiles(message);
+        getSealedFiles(message).forEach(file => sealedFiles.set(file.id, file));
         if (hasSealed) setTimeout(() => media.showFiles(message), 0);
         if (isTextDecrypted) setTimeout(() => media.showPreviews(message), 0);
 
@@ -278,6 +282,13 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
 
     return {
         canEncrypt: () => canEncrypt,
+        /** What Discord's servers have. The content is missing if an older version decrypted it */
+        getSealed(given: DrawnMessage) {
+            const message = given.sealedMessage ?? given;
+            const { id, content } = message;
+            const isDecrypted = Object.values(shared.decrypted).some(texts => texts.get(id) === content);
+            return { content: isDecrypted ? sealedTexts.get(id) : content, files: message.attachments.map(file => sealedFiles.get(file.id) ?? file) };
+        },
         /** Also if it was never decrypted here */
         wasEncrypted: (channelId: string, id: string | undefined) => id !== undefined
             && (decrypted.has(id) || isEncrypted(valenced.discord.flux.Stores.MessageStore.getMessage(channelId, id)?.content ?? "")),

@@ -5,15 +5,18 @@
  */
 
 import { getPhrase, reveal } from "../../../src/plugins/secureChats/protocol/carrier";
+import { describeDetails, Opened } from "../../../src/plugins/secureChats/protocol/details";
 import { isEncryptedText, MAX_TEXT_BYTES } from "../../../src/plugins/secureChats/protocol/messages";
 import { defaultPhrases, PhraseSettings } from "../../../src/plugins/secureChats/protocol/phrases";
 import { splitFirst } from "../../../src/plugins/secureChats/protocol/split";
-import { ENCRYPTED_LABEL, getLabel, PLAIN, PROBLEMS, UNREAD } from "../../../src/plugins/secureChats/protocol/texts";
-import { addCommand, ENCRYPTED, showToast } from "../../shared/discord";
-import { startMedia } from "../../shared/encryptedMedia";
-import { refuse, startMessages } from "../../shared/encryptedMessages";
+import { DETAILS, ENCRYPTED_LABEL, getLabel, PLAIN, PROBLEMS, UNREAD, UNUSUAL_LABEL } from "../../../src/plugins/secureChats/protocol/texts";
+import { addCommand, ENCRYPTED, onModule, showToast, withChanges } from "../../shared/discord";
+import { hasSealedFiles, startMedia } from "../../shared/encryptedMedia";
+import { DrawnMessage, refuse, startMessages } from "../../shared/encryptedMessages";
 import { Part, Prepared, shared } from "../../shared/encryptionPlugins";
 import { addTrayButton } from "../../shared/tray";
+import { attempt } from "../../shared/unsent";
+import { openDetails } from "./Details";
 import { Devices } from "./Devices";
 import { callNative } from "./native";
 import { PhrasesEntry } from "./Phrases";
@@ -56,7 +59,8 @@ export default plugin<Settings>({
     start({ cleanup, jsonStorage }) {
         /** What is shown next to messages. The label of a file says nothing about the text next to it */
         const textLabels = new Map<string, string>();
-        const fileLabels = new Map<string, string>();
+        /** What is known about files, by their id */
+        const openedFiles = new Map<string, Opened>();
         /** What messages are hidden in, because Discord only has the decrypted text then */
         const phrases = new Map<string, string>();
 
@@ -137,7 +141,7 @@ export default plugin<Settings>({
             isEverySiteAllowed: () => getSettings().previewEverySite,
             canOpen: ({ channel_id }) => canHaveSecureFiles(channel_id),
             open: (message, file, once) => decryptChatFile(message, file, once).then(opened => {
-                if (opened) fileLabels.set(message.id, opened.label);
+                if (opened) openedFiles.set(file.id, opened.details);
                 return opened && opened.file;
             }),
             encrypt: encryptChatFile
@@ -189,7 +193,7 @@ export default plugin<Settings>({
             decrypt(message) {
                 const result = readMessage(message);
                 if (result?.kind !== "text") return;
-                textLabels.set(message.id, getLabel(result, getDisplayName));
+                textLabels.set(message.id, getLabel(result));
                 const phrase = getPhrase(message.content);
                 if (phrase) phrases.set(message.id, phrase);
                 else phrases.delete(message.id);
@@ -201,7 +205,8 @@ export default plugin<Settings>({
                     const result = readMessage(message);
                     return result && result.kind !== "text" ? PROBLEMS[result.kind] : "not decrypted";
                 }
-                const labels = [isTextDecrypted && textLabels.get(id), hasDecryptedFiles && fileLabels.get(id)].filter(Boolean);
+                const fileLabels = attachments.flatMap(file => openedFiles.get(file.id) ?? []).map(getLabel);
+                const labels = [isTextDecrypted && textLabels.get(id), ...hasDecryptedFiles ? fileLabels : []].filter(Boolean);
                 if (!labels.length && (isTextDecrypted || hasDecryptedFiles)) labels.push(ENCRYPTED_LABEL);
                 // EncryptDMs has its own label for messages with a password
                 if (!ENCRYPTED.test(content) && !shared.passwordMessages.has(id)) {
@@ -210,7 +215,7 @@ export default plugin<Settings>({
                     if (hasPlainPart && (content || isReadable) && isUnexpectedlyPlain(message)) labels.push(PLAIN);
                 }
                 // The text and the files can differ, and only what is unusual has more to say
-                const isUnusual = labels.some(label => label && label.startsWith(`${ENCRYPTED_LABEL} · `));
+                const isUnusual = labels.includes(UNUSUAL_LABEL);
                 return Array.from(new Set(labels)).filter(label => !isUnusual || label !== ENCRYPTED_LABEL).join(", ");
             },
             isEncrypting: channelId => jsonStorage.cache !== undefined && isEncrypting(channelId),
@@ -222,10 +227,67 @@ export default plugin<Settings>({
             prepare: (channelId, content, uploads, editedId, part) => prepare(channelId, content, uploads, editedId, part).then(prepared => prepared ?? { content, uploads })
         });
 
+        const showDetails = (given: DrawnMessage) => {
+            const { content, files } = messages.getSealed(given);
+            const message = withChanges(given.sealedMessage ?? given, { content: content ?? "" });
+            const { id, channel_id, author, attachments } = message;
+            const engine = getEngine()!;
+            const { ChannelStore, UserStore } = valenced.discord.flux.Stores;
+            const channel = ChannelStore.getChannel(channel_id);
+            const dm = engine.getRecord(channel_id)?.dm;
+            const result = readMessage(message);
+            const getState = (i: number) => {
+                const file = { ...message, attachments: [attachments[i]] };
+                return openedFiles.has(files[i].id) || media.hasDecryptedFiles(file) ? "opened" : hasSealedFiles(file) ? "sealed" : "plain";
+            };
+            openDetails(describeDetails({
+                content,
+                result,
+                hasPassword: !result && (content === undefined || shared.passwordMessages.has(id) || ENCRYPTED.test(content)),
+                files: files.map(({ filename, size }, i) => ({ name: filename, size, state: getState(i) })),
+                openedFiles: files.flatMap(file => openedFiles.get(file.id) ?? []),
+                sender: {
+                    name: getDisplayName(author.id),
+                    isSelf: author.id === UserStore.getCurrentUser().id,
+                    isVerified: channel?.isDM() ? dm?.isVerified ?? false : engine.getGroupView(channel_id).members.some(member => member.id === author.id && member.state === "verified")
+                },
+                isCurrentKey: !channel?.isDM() || result?.kind === "text" && result.keyId === dm?.session?.keyId,
+                partner: channel?.isDM() ? getDisplayName(channel.recipients[0]) : undefined,
+                getName: getDisplayName
+            }));
+        };
+
+        /** Returns nothing for messages without details */
+        const addDetails = (sheet: any, message: DrawnMessage | undefined) => {
+            const rows = sheet?.props?.children;
+            // Calls, pins and the like are also messages
+            if (!rows?.props || !message || ![0, 19].includes(message.type) || message.state === "SENDING" || !isSecureChat(message.channel_id)) return;
+
+            const { cloneElement } = valenced.react.React;
+            const { ActionSheetRow } = valenced.discord.design.Design;
+            const { TableRowAssetIcon } = valenced.components;
+            return cloneElement(sheet, {}, cloneElement(rows, {}, rows.props.children,
+                <ActionSheetRow.Group hasIcons>
+                    <ActionSheetRow
+                        label={DETAILS}
+                        icon={<TableRowAssetIcon name="ShieldIcon" />}
+                        onPress={() => showDetails(message)}
+                    />
+                </ActionSheetRow.Group>
+            ));
+        };
+
         shared.secureChats = { isSecure: isEncrypting, prepare };
 
         cleanup(
             () => { shared.secureChats = undefined; },
+            onModule("modules/messages/native/long_press/LongPressMessageActionSheet.tsx", exports => {
+                cleanup(valenced.patcher.instead(exports, "default", (args, original) => {
+                    const sheet = original(...args);
+                    // Without this entry the menu still has to open
+                    return attempt(() => addDetails(sheet, args[0].message)) ?? sheet;
+                }));
+            }),
             addTrayButton("secure-chats", {
                 label: "Secure chat",
                 icon: "ShieldIcon",

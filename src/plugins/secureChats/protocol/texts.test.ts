@@ -9,15 +9,61 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { hide } from "./carrier";
+import { describeDetails } from "./details";
+import { ReadResult } from "./engine";
 import { getLabel } from "./texts";
 
+const opened = { epoch: 4, time: 0, isOutdated: false, isWrongTime: false, isCopy: false };
+const raw = "PrivDMv2AQAAAAEAO6GXC2NaEgJM";
+const describe = (changes: Partial<Parameters<typeof describeDetails>[0]> = {}) => describeDetails({
+    content: raw, result: { kind: "text", text: "secret", keyId: "k", ...opened }, hasPassword: false, files: [], openedFiles: [],
+    sender: { name: "Bob", isSelf: false, isVerified: false }, isCurrentKey: true, partner: "Bob", getName: id => `user ${id}`, ...changes
+});
+const plain = { content: "hello", result: undefined };
+
 test("the label only says more if that matters for trust", () => {
-    const normal = { epoch: 4, time: 0, isOutdated: false, isWrongTime: false };
-    const label = (changes: object) => getLabel({ ...normal, ...changes }, id => `user ${id}`);
-    assert.equal(label({}), "Encrypted");
-    assert.match(label({ isOutdated: true }), /^Encrypted · Old key/);
-    assert.match(label({ isWrongTime: true }), /^Encrypted · Written on /);
-    assert.equal(label({ sharedBy: "7" }), "Encrypted · Shared by user 7");
-    assert.equal(label({ sharedBy: "0" }), "Encrypted · Shared by somebody in this group");
-    assert.equal(label({ isCopy: true }), "Encrypted · Copy of an earlier message");
+    assert.equal(getLabel(opened), "Encrypted");
+    for (const change of [{ isOutdated: true }, { isWrongTime: true }, { isCopy: true }, { sharedBy: "0" }]) assert.equal(getLabel({ ...opened, ...change }), "Encrypted · See details");
+});
+
+test("details say who can read a message and what Discord has", () => {
+    assert.equal(describe().title, "Encrypted");
+    assert.match(describe().text, /^Only you and Bob can read this/);
+    assert.match(describe({ partner: undefined }).text, /let into this secure chat/);
+    assert.equal(describe().raw, raw);
+    assert.deepEqual(describe().notes, []);
+    const hidden = describe({ content: hide(raw, "Encrypted message", "dense") });
+    assert.equal(hidden.phrase, "Encrypted message");
+    assert.equal(hidden.raw, raw);
+    assert.doesNotMatch(JSON.stringify(hidden), /secret/);
+});
+
+test("nothing unencrypted is called encrypted", () => {
+    const file = { name: "a.privc", size: 1500 };
+    assert.equal(describe(plain).title, "Not encrypted");
+    assert.equal(describe(plain).raw, "hello");
+    assert.equal(describe({ ...plain, content: "" }).title, "Not encrypted");
+    assert.equal(describe({ ...plain, content: "", files: [{ ...file, state: "plain" }] }).title, "Not encrypted");
+    // Only the name looks encrypted
+    assert.equal(describe({ ...plain, content: "", files: [{ ...file, state: "sealed" }] }).title, "Not opened here");
+    assert.equal(describe({ ...plain, content: "", files: [{ ...file, state: "opened" }], openedFiles: [opened] }).title, "Encrypted");
+    assert.equal(describe({ ...plain, files: [{ ...file, state: "opened" }], openedFiles: [opened] }).title, "Not encrypted");
+    assert.match(describe({ files: [{ ...file, state: "plain" }] }).notes[0], /files aren't encrypted/);
+    assert.equal(describe({ files: [{ ...file, state: "opened" }] }).files[0].size, "1.5 KB");
+});
+
+test("details explain everything that matters for trust", () => {
+    const withText = (changes: object) => describe({ result: { kind: "text", text: "", keyId: "k", ...opened, ...changes }, sender: { name: "Bob", isSelf: false, isVerified: true } });
+    assert.equal(withText({}).rows[0].value, "Bob, verified");
+    assert.match(withText({ isOutdated: true }).notes[0], /stole that old key/);
+    assert.doesNotMatch(withText({ isOutdated: true }).rows[0].value, /verified/);
+    assert.match(withText({ isWrongTime: true }).notes[0], /isn't when Discord says/);
+    assert.match(withText({ sharedBy: "7" }).notes[0], /^user 7 shared/);
+    assert.match(withText({ sharedBy: "0" }).notes[0], /^Somebody in this group shared/);
+    assert.match(withText({ isCopy: true }).notes[0], /already in this chat/);
+    for (const kind of ["missing", "invalid", "newer", "hidden"] satisfies ReadResult["kind"][]) {
+        assert.notEqual(describe({ result: { kind } }).tone, "good");
+        assert.deepEqual(describe({ result: { kind } }).rows, []);
+    }
 });

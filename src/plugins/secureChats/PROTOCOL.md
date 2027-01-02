@@ -246,7 +246,7 @@ Discord's order is the same for everybody, so both decide the same. A rule like 
 - Nothing can be sent, **not with the old key, a password or unencrypted**, until the user decides and, after accepting, until the new key is confirmed. Received messages can still be read.
 - After accepting, the chat isn't verified anymore. Only what the user was asked about can be accepted. If another INIT comes in the meantime they're asked again, and if they accept that one too, **only the last one counts**. A CONFIRM for an earlier REPLY leads to the `confirmed` warning. That also goes for REPLYs from before the current key.
 - While there is a `device`, `confirmed`, `answer` or `previous` warning (the last two are only for groups), a new INIT doesn't replace it, because somebody already uses that other key. The user is asked about the INIT after that.
-- Keep the old key: what the warning was about is ignored, and the old key is used again. If somebody already uses the other key, it is kept for reading, with the "Old key" label. This is also possible while waiting for the new one. REPLYs that are already posted are remembered, for the `confirmed` warning.
+- Keep the old key: what the warning was about is ignored, and the old key is used again. If somebody already uses the other key, it is kept for reading, with the label for old keys. This is also possible while waiting for the new one. REPLYs that are already posted are remembered, for the `confirmed` warning.
 - A rotation that finishes in the meantime doesn't take back the warning, and doesn't stop the start from the beginning.
 - Starting from the beginning while there is a key works like accepting: nothing can be sent until the new key is confirmed.
 
@@ -259,7 +259,9 @@ Discord's order is the same for everybody, so both decide the same. A rule like 
 
 **No way back to version 1.** After any device of the user had a key in a chat, nothing is sent there with a password or unencrypted by itself, also if this device doesn't have the key. Turning encryption off is a deliberate choice of the user. Received version 1 messages can be read, but have a "Password only" label.
 
-**Old keys.** A message that was sent **or edited** more than 10 minutes after its key was replaced is shown with "Old key", because somebody who stole that key could have written it. For a key that the user gave up after a warning, this goes for everything after that.
+**Labels.** What matters for trust (an old key, a wrong time, a shared key, a copy) gets the label "Encrypted · See details", and the details of the message say what it is. The labels have to differ from a normal "Encrypted" one.
+
+**Old keys.** A message that was sent **or edited** more than 10 minutes after its key was replaced is shown with such a label, because somebody who stole that key could have written it. For a key that the user gave up after a warning, this goes for everything after that.
 
 **Never unencrypted by accident.** These matter as much as the encryption itself:
 - If the keys aren't loaded yet or can't be read, nothing is sent in DMs and groups.
@@ -326,7 +328,7 @@ The extension is `.vcenc`, the name is random. Version 1 plugins show that they 
 `PLAIN` = `u48 time || u16 length of META || META || file`. `META` is JSON as in version 1: `filename`, `mimeType`, and for voice messages `waveform` and `durationSecs`.
 
 - Others can write anything into `META`. Check the types, and only show images (not SVG), videos and audio. Everything else is `application/octet-stream`.
-- Files get the same labels as texts: "Old key", and the time if it is more than 10 minutes off.
+- Files get the same labels as texts, for an old key and for a time that is more than 10 minutes off.
 
 Version 1 (`"VCENC" 01 00 00`) stays as it was.
 

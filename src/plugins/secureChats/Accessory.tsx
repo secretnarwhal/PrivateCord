@@ -9,6 +9,7 @@ import { Message } from "@vencord/discord-types";
 import { MessageStore, useEffect, useMemo } from "@webpack/common";
 
 import { DecryptedText, rememberText, useDecryptedReply } from "./DecryptedMessage";
+import { openedFiles, PASSWORD_MESSAGE } from "./Details";
 import { decryptChatFile, hasMagic, isEncryptedAttachmentName } from "./encryptedAttachment";
 import { AttachmentError, EncryptedAttachments } from "./EncryptedAttachments";
 import { LinkPreviews } from "./LinkPreview";
@@ -17,11 +18,7 @@ import { getLabel, PLAIN, PROBLEMS } from "./protocol/texts";
 import { isSecureChat, isUnexpectedlyPlain, isWrongTime, openChatFile, readMessage, useEngine } from "./secureChats";
 import { settings } from "./settings";
 import { ShieldIcon } from "./ShieldIcon";
-import { getDisplayName } from "./store";
 import { cl } from "./utils";
-
-/** Encrypted with a password by EncryptDMs */
-const PASSWORD_MESSAGE = /^[\w+/=-]{38,}$/;
 
 const readReference = ({ messageReference }: Message) => {
     const message = messageReference && MessageStore.getMessage(messageReference.channel_id, messageReference.message_id!);
@@ -29,7 +26,7 @@ const readReference = ({ messageReference }: Message) => {
     return result?.kind === "text" ? result.text : undefined;
 };
 
-async function decryptFile(message: Message, bytes: Uint8Array) {
+async function decryptFile(message: Message, bytes: Uint8Array, id: string) {
     if (hasMagic(bytes)) {
         if (isPluginEnabled("EncryptDMs")) return;
         throw new AttachmentError("Encrypted with a password. Turn on the EncryptDMs plugin to see it.");
@@ -38,7 +35,10 @@ async function decryptFile(message: Message, bytes: Uint8Array) {
     if (!fileKey) throw new AttachmentError("Made by a newer version of SecureChats.");
     if (fileKey === "missing") throw new AttachmentError("This device doesn't have the key of this attachment.");
     const file = await decryptChatFile(bytes, fileKey);
-    return { ...file, label: getLabel({ ...fileKey, time: file.time, isWrongTime: isWrongTime(message, file.time) }, getDisplayName) };
+    const { epoch, isOutdated, sharedBy } = fileKey;
+    const opened = { epoch, isOutdated, sharedBy, time: file.time, isWrongTime: isWrongTime(message, file.time) };
+    openedFiles.set(id, opened);
+    return { ...file, label: getLabel(opened) };
 }
 
 export function Accessory({ message }: { message: Message; }) {
@@ -62,7 +62,7 @@ export function Accessory({ message }: { message: Message; }) {
     const files = hasFiles && (
         <EncryptedAttachments
             message={message}
-            decrypt={bytes => decryptFile(message, bytes)}
+            decrypt={(bytes, id) => decryptFile(message, bytes, id)}
             keysId={JSON.stringify([record?.dm?.session?.keyId, record?.group?.keys.length])}
             enabled
         />
@@ -70,7 +70,7 @@ export function Accessory({ message }: { message: Message; }) {
     // The label of a file says nothing about the text next to it
     if (!result && !waiting) return <>{plainLabel}{files}</>;
 
-    const label = result?.kind === "text" ? getLabel(result, getDisplayName) : waiting?.label && <><span className={cl("spinner")} />{waiting.label}</>;
+    const label = result?.kind === "text" ? getLabel(result) : waiting?.label && <><span className={cl("spinner")} />{waiting.label}</>;
 
     return (
         <div className={cl("accessory")}>

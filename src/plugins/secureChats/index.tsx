@@ -14,10 +14,12 @@ import { Channel, CloudUpload, Message, User } from "@vencord/discord-types";
 import { ChannelStore, DraftType, FluxDispatcher, Menu, showToast, UploadAttachmentStore } from "@webpack/common";
 
 import { Accessory } from "./Accessory";
+import { hasDetails, openDetails } from "./Details";
 import { encryptText, encryptUpload, hideText, holdMessage, mayEncrypt } from "./encrypt";
 import { ChatBarIcon } from "./Icon";
 import { addEncoder, NotSentError, Outgoing, refuse, waitingMessages } from "./outgoing";
 import { isEncryptedText } from "./protocol/messages";
+import { DETAILS } from "./protocol/texts";
 import { openSecureChatModal } from "./SecureChat";
 import { connect, endSecureChats, getEngine, interceptEvent, isSecureChat, mayBeSecure, readMessage, startSecureChats, stopSecureChats, useAttention } from "./secureChats";
 import { settings } from "./settings";
@@ -86,6 +88,11 @@ const messageContextPatch: NavContextMenuPatchCallback = (children, { message }:
     const text = result?.kind === "text" ? result.text : message && waitingMessages.get(message.id)?.text;
     const item = findGroupChildrenByChildId("copy-text", children)?.find(child => child?.props?.id === "copy-text");
     if (item && text !== undefined) item.props.action = () => copyWithToast(text);
+    if (message && hasDetails(message)) children.push(
+        <Menu.MenuGroup>
+            <Menu.MenuItem id="vc-secure-chats-details" label={DETAILS} icon={ShieldIcon} action={() => openDetails(message)} />
+        </Menu.MenuGroup>
+    );
 };
 
 let removeEncoder: (() => void) | undefined;

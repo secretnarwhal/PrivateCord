@@ -63,7 +63,7 @@ const DISCORD_FILE = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)
 
 const isSealed = ({ filename, url }: Attachment) => filename.endsWith(EXTENSION) && url.startsWith("https:");
 
-const getSealedFiles = ({ attachments }: Message) => attachments.filter(isSealed);
+export const getSealedFiles = ({ attachments }: Message) => attachments.filter(isSealed);
 
 const getLinks = (text: string) => {
     const links = Array.from(text.matchAll(LINK)).filter(([, bracket]) => !bracket).map(([, , url]) => url.replace(/[.,!?)\]}'"]+$/, ""));
