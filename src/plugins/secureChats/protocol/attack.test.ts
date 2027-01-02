@@ -9,74 +9,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fromBase64 } from "./bytes";
+import { askToJoin, assertSecret, forgeAnswer, forgeJoin, forgeKey, getCurrent, getList, getLog, getPairKey, getWarnings, readWith, say } from "./attacker";
 import { createRandom } from "./createVectors";
 import { EntryKind, finishBackup, openBackup, startBackup } from "./devices";
 import { DmState, getLockKey, ROTATE_AFTER_MS, start } from "./dm";
-import { ChatRecord, RawMessage } from "./engine";
-import { createGroupKey, createHistory, createJoin, createPair, openGroupKey, readGroupKey, readJoin, readPair } from "./group";
-import { acceptReply, createInit, createReply, readInit } from "./handshake";
-import { decryptText, MessageKey, parse, toText, Type } from "./messages";
+import { ChatRecord } from "./engine";
+import { createHistory, createJoin, readGroupKey } from "./group";
+import { createInit } from "./handshake";
+import { parse, toText, Type } from "./messages";
 import { ALICE, BOB, CAROL, createDiscord, createGroup, DAVE, Device, Discord, ERIN, getGroup, getStates, GROUP, letIn, link, only, removeMember, startGroup } from "./simulation";
-
-const getLog = (discord: Discord, senderId: string, type: number) => discord.channels[GROUP].log.filter(message => message.senderId === senderId && parse(message.text)?.type === type);
-const getCurrent = (device: Device) => getGroup(device).current!;
-const getList = (device: Device) => getGroup(device).current?.allowedIds;
-const getPairKey = (device: Device, memberId: string) => getLockKey(getGroup(device).pairs[memberId].dm)!;
-const say = async (discord: Discord, device: Device, text = "secret") => {
-    const message = await discord.say(device, GROUP, text);
-    assert(typeof message === "object", `Not sent: ${message}`);
-    return message;
-};
-
-/** What somebody with this key finds in a message */
-const readWith = (key: MessageKey, { id, senderId, text }: RawMessage) => {
-    try {
-        return decryptText(parse(text)!.bytes, key, { channelId: GROUP, senderId }, id).text;
-    } catch { }
-};
-const assertSecret = async (discord: Discord, key: MessageKey, ...devices: Device[]) => {
-    for (const device of devices) assert.equal(readWith(key, await say(discord, device)), undefined);
-};
-
-interface Forged {
-    /** Who it is shown as */
-    as: string;
-    allowedIds: string[];
-    dmKeys?: Record<string, MessageKey>;
-    replaces?: { epoch: number; keyId: string; };
-}
-let forgeries = 0;
-/** Discord shows a group key that the attacker made */
-const forgeKey = (discord: Discord, { as, allowedIds, dmKeys = {}, replaces }: Forged) => {
-    const memberIds = discord.channels[GROUP].userIds.filter(id => id !== as);
-    const { session, text } = createGroupKey({ channelId: GROUP, userId: as, memberIds, allowedIds, dmKeys, replaces }, createRandom(`forged ${forgeries++}`));
-    discord.send(GROUP, as, text);
-    return session;
-};
-/** Returns what reads the answers to it */
-const forgeJoin = (discord: Discord, as: string, memberId: string, keyId = "0".repeat(16)) => {
-    const { text: _, ...pending } = createInit({ channelId: GROUP, userId: as, partnerId: memberId }, undefined, createRandom(`forged ${forgeries++}`));
-    discord.send(GROUP, as, toText(createJoin(GROUP, as, keyId, pending.init, {})));
-    return () => {
-        const { bytes } = readPair(parse(getLog(discord, memberId, Type.Pair).at(-1)!.text)!.bytes, memberId);
-        const key = acceptReply({ channelId: GROUP, userId: as, partnerId: memberId }, undefined, pending, bytes)!;
-        const message = readGroupKey(parse(getLog(discord, memberId, Type.GroupKey).at(-1)!.text)!.bytes, Type.GroupKey, GROUP, memberId);
-        return { key, session: openGroupKey(message, as, (_, keyId) => keyId === key.keyId ? { key, isCurrent: true } : undefined)!.session };
-    };
-};
-const forgeAnswer = (discord: Discord, as: string, memberId: string) => {
-    const { init } = readJoin(fromBase64(getLog(discord, memberId, Type.Join).at(-1)!.text));
-    const { session, bytes } = createReply({ channelId: GROUP, userId: as, partnerId: memberId }, undefined, readInit(init), createRandom(`forged ${forgeries++}`));
-    discord.send(GROUP, as, createPair(as, memberId, bytes));
-    return session;
-};
-const getWarnings = ({ engine }: Device) => engine.getAttention(GROUP).hasWarning;
-const askToJoin = async (discord: Discord, device: Device, otherId?: string) => {
-    const asking = device.engine.askToJoin(GROUP, otherId);
-    await discord.pass();
-    await asking;
-};
 
 test("a group key that Discord shows as the user's own doesn't count", async () => {
     for (const hasDm of [false, true]) {
@@ -176,9 +117,9 @@ test("somebody who was removed is only let in by who is in now", async () => {
         await discord.pass();
         assert.equal(getGroup(carol).current, undefined);
         assert.equal(await discord.say(carol, GROUP, "x"), "not-let-in");
-        // It is there to choose, with who says so
-        const [other] = carol.engine.getGroupView(GROUP).others;
-        assert.deepEqual([other.makerId, other.id], [attacker, forged.keyId]);
+        // At most it is there to choose, with who says so
+        const others = carol.engine.getGroupView(GROUP).others.map(({ id, makerId }) => [id, makerId]);
+        assert.deepEqual(others, isOutsider ? [[forged.keyId, DAVE]] : []);
     }
 });
 
@@ -644,35 +585,64 @@ test("a key that can't be opened doesn't let somebody in again", async () => {
 });
 
 test("an answer that nobody uses doesn't bring back an older key", async () => {
-    const { discord, devices: [alice, bob, carol] } = createGroup(ALICE, BOB, CAROL);
-    await startGroup(discord, alice, bob, carol);
-    const before = getPairKey(bob, ALICE).keyId;
-    alice.isOnline = false;
-    const read = forgeJoin(discord, ALICE, BOB);
-    await discord.pass();
-    assert.equal(getStates(bob)[ALICE], "asks-again");
-    await letIn(discord, bob, ALICE);
-    await discord.pass();
-    const { key: forged } = read();
-    assert.equal(getPairKey(bob, ALICE).keyId, forged.keyId);
+    for (const wasAlice of [false, true]) {
+        const { discord, devices: [alice, bob, carol] } = createGroup(ALICE, BOB, CAROL);
+        await startGroup(discord, alice, bob, carol);
+        for (const device of [bob, carol]) await say(discord, device);
+        await discord.pass(600_000);
+        const before = getPairKey(bob, ALICE).keyId;
+        alice.isOnline = false;
+        const read = forgeJoin(discord, ALICE, BOB);
+        await discord.pass();
+        assert.equal(getStates(bob)[ALICE], "asks-again");
+        await letIn(discord, bob, ALICE);
+        await discord.pass();
+        const { key: forged, session } = read();
+        assert.equal(getPairKey(bob, ALICE).keyId, forged.keyId);
 
-    // The real Alice still uses the key from before
-    alice.isOnline = true;
-    void alice.engine.onConnected();
+        // The real Alice still uses the key from before
+        forgeKey(discord, { as: ALICE, allowedIds: [BOB, CAROL], dmKeys: { [BOB]: getPairKey(alice, BOB) }, replaces: getCurrent(bob) });
+        await discord.pass(1000);
+        const getExchange = () => bob.engine.getGroupView(GROUP).members.find(({ id }) => id === ALICE)!.exchange!;
+        const { offer } = getExchange().dm;
+        assert.equal(offer?.kind, "previous");
+        // Until Bob decides, nobody gets anything from him, and nothing is lost
+        assert.equal(getPairKey(bob, ALICE), undefined);
+        assert(Object.values(getExchange().dm.replies).some(reply => reply.session.keyId === forged.keyId));
+        const message = await discord.say(bob, GROUP, "x");
+        assert(typeof message !== "object" || readWith(session, message) === undefined);
+
+        void (wasAlice ? bob.engine.decline : bob.engine.accept)(GROUP, offer!, ALICE);
+        await discord.pass(600_000);
+        assert.equal(getPairKey(bob, ALICE).keyId, wasAlice ? forged.keyId : before);
+        if (wasAlice) continue;
+        await discord.pass(24 * 60 * 60 * 1000);
+        await say(discord, bob);
+        await discord.pass(600_000);
+        await assertSecret(discord, session, bob, carol);
+    }
+});
+
+test("somebody whose 1:1 chat was replaced by a fake answer can be let in again", async () => {
+    const { discord, devices: [alice, bob, carol] } = createGroup(ALICE, BOB, CAROL);
+    await discord.connect(alice, bob);
+    await startGroup(discord, alice, bob, carol);
+    bob.isOnline = false;
+    const read = forgeJoin(discord, BOB, ALICE);
+    await discord.pass();
+    await letIn(discord, alice, BOB);
+    await discord.pass();
+    const { session } = read();
+    bob.isOnline = true;
+    void bob.engine.onConnected();
+    await discord.pass(2 * 60 * 60 * 1000);
+    await askToJoin(discord, bob);
+    assert.equal(getStates(alice)[BOB], "asks-again");
+    await letIn(discord, alice, BOB);
     await discord.pass(600_000);
-    await say(discord, alice);
-    await discord.pass(1000);
-    const lock = getLockKey(getGroup(bob).pairs[ALICE].dm);
-    assert(lock?.keyId !== before && lock?.keyId !== forged.keyId);
-    const { exchange } = bob.engine.getGroupView(GROUP).members.find(({ id }) => id === ALICE)!;
-    assert.equal(exchange!.dm.offer?.kind, "previous");
-    void bob.engine.accept(GROUP, exchange!.dm.offer!, ALICE);
-    await discord.pass(600_000);
-    await say(discord, bob);
-    await discord.pass(600_000);
-    assert.equal(getPairKey(bob, ALICE).keyId, before);
+    for (const device of [alice, bob]) await say(discord, device);
     assert.equal(getCurrent(alice).keyId, getCurrent(bob).keyId);
-    await assertSecret(discord, forged, bob, alice);
+    await assertSecret(discord, session, alice, bob, carol);
 });
 
 test("somebody can be let in while an exchange with them waits", async () => {
@@ -692,7 +662,7 @@ test("somebody can be let in while an exchange with them waits", async () => {
     assert(getWarnings(bob) || getCurrent(bob).keyId === getCurrent(alice).keyId);
 });
 
-test("somebody who asks with an older key gets a warning instead of copies that they can't open", async () => {
+test("somebody who asks with an older key is let in again with a new one", async () => {
     const { discord, devices: [alice, bob, carol] } = createGroup(ALICE, BOB, CAROL);
     await startGroup(discord, alice, bob, carol);
     const before = getPairKey(bob, ALICE).keyId;
@@ -706,11 +676,18 @@ test("somebody who asks with an older key gets a warning instead of copies that 
     void alice.engine.onConnected();
     await discord.pass(2 * 60 * 60 * 1000);
     await askToJoin(discord, alice);
-    const { exchange } = bob.engine.getGroupView(GROUP).members.find(({ id }) => id === ALICE)!;
-    assert.equal(exchange!.dm.offer?.kind, "previous");
-    void bob.engine.accept(GROUP, exchange!.dm.offer!, ALICE);
+    // Her wish has the key from before, which Bob gave up
+    assert.equal(getStates(bob)[ALICE], "asks-again");
+    await letIn(discord, bob, ALICE);
     await discord.pass(600_000);
-    assert.equal(getPairKey(bob, ALICE).keyId, before);
+    assert.notEqual(getPairKey(bob, ALICE).keyId, before);
+    const { exchange } = alice.engine.getGroupView(GROUP).members.find(({ id }) => id === BOB)!;
+    assert.equal(exchange!.dm.offer?.kind, "answer");
+    void alice.engine.accept(GROUP, exchange!.dm.offer!, BOB);
+    await discord.pass(600_000);
+    await say(discord, bob);
+    await discord.pass(600_000);
+    assert.equal(getPairKey(bob, ALICE).keyId, getPairKey(alice, BOB).keyId);
     assert.equal(getCurrent(alice).keyId, getCurrent(bob).keyId);
 });
 

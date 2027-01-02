@@ -13,7 +13,7 @@ import { hide } from "./carrier";
 import { createRandom } from "./createVectors";
 import { addQrCode, createQrCodes, readQrTransfer, writeTransfer } from "./devices";
 import { ACCOUNT, Account, ChatRecord, createEngine, Engine, Platform, RawMessage } from "./engine";
-import { GroupChat } from "./group";
+import { GroupChat, readGroupKey } from "./group";
 import { parse, Type } from "./messages";
 
 export const [ALICE, BOB, CAROL, DAVE, ERIN] = ["100000000000000001", "100000000000000002", "100000000000000003", "100000000000000004", "100000000000000005"];
@@ -22,9 +22,35 @@ export const names: Record<string, string> = { [ALICE]: "alice", [BOB]: "bob", [
 
 const drain = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)); };
 
+/** Whoever changes the text later edits it */
+const createMessage = ({ text: first, ...message }: RawMessage): RawMessage => {
+    let text = first;
+    return Object.defineProperties({ ...message, text }, {
+        text: { enumerable: true, get: () => text, set: value => { text = value; } },
+        isEdited: { enumerable: true, get: () => text !== first || undefined }
+    });
+};
+
 export function createDiscord() {
+    /** Like in Discord, the group says who leaves and comes back, except for somebody who leaves silently */
+    const members = { ids: [ALICE, BOB, CAROL, DAVE], isSilent: false };
     const channels: Record<string, { userIds: string[]; isGroup: boolean; log: RawMessage[]; }> = {
-        [GROUP]: { userIds: [ALICE, BOB, CAROL, DAVE], isGroup: true, log: [] }
+        [GROUP]: {
+            get userIds() { return members.ids; },
+            set userIds(ids) {
+                const before = members.ids;
+                members.ids = ids;
+                const left = members.isSilent ? [] : before.filter(id => !ids.includes(id));
+                if (devices.length) [...left, ...ids.filter(id => !before.includes(id))].forEach(id => send(GROUP, id, "", [id]));
+            },
+            isGroup: true,
+            log: []
+        }
+    };
+    const leaveSilently = (userId: string) => {
+        members.isSilent = true;
+        channels[GROUP].userIds = members.ids.filter(id => id !== userId);
+        members.isSilent = false;
     };
     const people = [ALICE, BOB, CAROL, DAVE, ERIN];
     people.forEach((a, i) => people.slice(i + 1).forEach(b => { channels[`7${i}${people.indexOf(b)}`] = { userIds: [a, b], isGroup: false, log: [] }; }));
@@ -35,8 +61,8 @@ export function createDiscord() {
     const timers: { time: number; resolve(value: unknown): void; }[] = [];
     const devices: Device[] = [];
 
-    const send = (channelId: string, senderId: string, text: string) => {
-        const message = { id: String(BigInt(toSnowflake(now)) + BigInt(count++)), senderId, text };
+    const send = (channelId: string, senderId: string, text: string, movedIds?: string[]) => {
+        const message = createMessage({ id: String(BigInt(toSnowflake(now)) + BigInt(count++)), senderId, text, ...movedIds && { movedIds } });
         channels[channelId].log.push(message);
         devices.filter(({ isOnline, userId, hides }) => isOnline && channels[channelId].userIds.includes(userId) && !hides(message)).forEach(({ engine }) => engine.onMessage(channelId, message));
         return message;
@@ -118,6 +144,14 @@ export function createDiscord() {
         for (let i = 0; i < 60 && !isDone; i++) await pass(1000);
         return sending;
     };
+    /** Changes a message that the device sent before */
+    const edit = async (device: Device, channelId: string, message: RawMessage, text: string) => {
+        const key = await device.engine.prepareSend(channelId);
+        if (typeof key !== "object") return;
+        message.text = hide(device.engine.encrypt(channelId, text, key, message.id), "👋");
+        const { current } = device.engine.getRecord(channelId)?.group ?? {};
+        allowed.set(message.id, current?.keyId === key.keyId ? current.allowedIds : []);
+    };
     const see = (device: Device, channelId: string, message: RawMessage | string) => {
         assert(typeof message === "object", `Not sent: ${message}`);
         const result = device.engine.read(channelId, message, now);
@@ -132,7 +166,7 @@ export function createDiscord() {
         await a.engine.start(getDm(a.userId, b.userId));
         await pass();
     };
-    return { channels, devices, getDm, send, pass, addDevice, say, allowed, see, remove, connect, getNow: () => now };
+    return { channels, devices, getDm, send, pass, addDevice, say, edit, allowed, see, remove, leaveSilently, connect, getNow: () => now };
 }
 
 export interface Device {
@@ -196,8 +230,14 @@ export const getStates = ({ engine }: Device) => Object.fromEntries(engine.getGr
 
 /** For finding out why a test fails */
 export const show = (discord: Discord, from = 0) => {
-    for (const { id, senderId, text } of discord.channels[GROUP].log.slice(from)) {
-        console.log(getTime(id), names[senderId], Object.entries(Type).find(([, type]) => type === parse(text)?.type)?.[0]);
+    const toNames = (ids: string[] = []) => ids.map(id => names[id]).join();
+    for (const { id, senderId, text, isEdited, movedIds } of discord.channels[GROUP].log.slice(from)) {
+        const message = parse(text);
+        let key: ReturnType<typeof readGroupKey> | undefined;
+        try {
+            key = message?.type === Type.GroupKey ? readGroupKey(message.bytes, message.type, GROUP, senderId) : undefined;
+        } catch { }
+        console.log(getTime(id), names[senderId], movedIds ? `moved ${toNames(movedIds)}` : Object.entries(Type).find(([, type]) => type === message?.type)?.[0], isEdited ? "edited" : "", key ? `${key.keyId} after ${key.replaces} for ${toNames(key.allowedIds)}` : "");
     }
     for (const device of discord.devices) {
         const { current, next, pairs, changes, asked, out, others, isUnclear } = getGroup(device) ?? {};

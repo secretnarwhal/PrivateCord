@@ -27,13 +27,14 @@ const createNext = (seed: string) => {
 /** What the people do until everybody who should be in is in. isFake: what an attacker made, so the user finds out about it when they ask the other person */
 const settle = async (discord: Discord, friends: Device[], say: (device: Device) => Promise<unknown>, isFake: { chat(id: string): boolean; wish(hash?: string): boolean; offer(offer: Offer): boolean; }) => {
     const ids = friends.map(({ userId }) => userId);
-    for (let round = 0; round < 12; round++) {
+    for (let round = 0; round < 15; round++) {
         friends.forEach(({ engine }) => void engine.onConnected());
         // There is a limit for answers per day
         await discord.pass(86_400_000);
         // Also if only some saw a key before it was deleted, or if everybody who was in lost their keys
         const isIn = friends.some(device => getGroup(device)?.current);
-        void friends.find(({ engine }) => !engine.isSecure(GROUP) || !isIn && engine.getGroupView(GROUP).state === "out")?.engine.start(GROUP).catch(() => { });
+        // After a few days without an answer, they find another way
+        void friends.find(({ engine }) => !engine.isSecure(GROUP) || (!isIn || round === 6 || round === 10) && engine.getGroupView(GROUP).canStart)?.engine.start(GROUP).catch(() => { });
         await discord.pass();
         for (const device of friends) {
             const message = await say(device);
@@ -49,6 +50,10 @@ const settle = async (discord: Discord, friends: Device[], say: (device: Device)
             const members = device.engine.getGroupView(GROUP).members.filter(({ id, wish }) => ids.includes(id) && !isFake.wish(wish));
             const member = members.find(({ state }) => state.startsWith("asks")) ?? (message === "no-members" ? members.find(({ state, canLetIn }) => canLetIn && state === "plugin") : undefined);
             if (member && state === "in") void device.engine.letIn(GROUP, member.id, false).catch(() => { });
+            // Somebody says that they aren't in, but it looks like they are. Or they are in, but still not connected, so nobody can read the other
+            const outside = friends.find(({ userId, engine }) => ["in", "verified"].includes(getStates(device)[userId]) && ["out", "removed"].includes(engine.getGroupView(GROUP).state))
+                ?? friends.find(({ userId }) => members.some(it => it.id === userId && it.state === "in" && !it.isConnected));
+            if ((round === 8 || round === 12) && !member && state === "in" && outside) void device.engine.removeMember(GROUP, outside.userId).catch(() => { });
             await discord.pass(70_000);
             // A warning needs an answer
             for (const { id, exchange } of device.engine.getGroupView(GROUP).members) {
@@ -59,7 +64,7 @@ const settle = async (discord: Discord, friends: Device[], say: (device: Device)
         }
     }
 };
-/** Nobody has a key anymore, and everybody thinks that somebody else does. Then only a tap on "Turn off" helps */
+/** Nobody has a key anymore, and everybody thinks that somebody else does */
 const isLost = (friends: Device[]) => friends.every(device => !getGroup(device)?.current);
 
 const assertSame = async (discord: Discord, friends: Device[], say: (device: Device) => Promise<unknown>) => {
@@ -85,16 +90,16 @@ const runRandom = async (seed: number) => {
     const friends = devices.slice(0, 4);
     // Nobody ever lets her in
     const spy = devices[4];
-    const sent: { message: RawMessage; allowedIds: string[]; }[] = [];
+    const sent: RawMessage[] = [];
     const running: Promise<unknown>[] = [];
     const inGroup = ({ userId }: Device) => channel.userIds.includes(userId);
 
     const check = () => {
-        for (const { message, allowedIds } of sent) for (const reader of devices) {
+        for (const message of sent) for (const reader of devices) {
             const result = reader.engine.read(GROUP, message, discord.getNow());
             if (result?.kind !== "text") continue;
             assert(reader !== spy, "Somebody who wasn't let in can read");
-            assert(allowedIds.includes(reader.userId) || result.sharedBy, `${names[reader.userId]} reads what wasn't for them`);
+            assert(discord.allowed.get(message.id)!.includes(reader.userId) || result.sharedBy, `${names[reader.userId]} reads what wasn't for them`);
         }
     };
     const say = async (device: Device) => {
@@ -106,7 +111,7 @@ const runRandom = async (seed: number) => {
             const allowedIds = discord.allowed.get(message.id);
             assert(allowedIds, "Sent with a key that isn't the current one");
             assert(allowedIds.every(id => channel.userIds.includes(id)), "Somebody who left gets the key");
-            sent.push({ message, allowedIds });
+            sent.push(message);
         }
         return message;
     };
@@ -133,13 +138,20 @@ const runRandom = async (seed: number) => {
             case 5: {
                 // Somebody leaves or comes back. Everybody else sees that
                 if (next(3) || !inGroup(other) && !devices.some(inGroup)) break;
-                channel.userIds = inGroup(other) ? channel.userIds.filter(id => id !== other.userId) : [...channel.userIds, other.userId];
+                if (!inGroup(other)) channel.userIds = [...channel.userIds, other.userId];
+                else if (next(2)) discord.leaveSilently(other.userId);
+                else channel.userIds = channel.userIds.filter(id => id !== other.userId);
                 break;
             }
             case 6: if (canAct && other !== device) running.push(device.engine.removeMember(GROUP, other.userId)); break;
             case 7:
             case 8: if (canAct && getStates(device)[other.userId]?.startsWith("asks")) running.push(device.engine.letIn(GROUP, other.userId, next(2) === 0)); break;
-            default: if (canAct) await say(device);
+            default: {
+                if (!canAct) break;
+                const old = sent.findLast(({ senderId }) => senderId === device.userId);
+                if (old && next(4) === 0) running.push(discord.edit(device, GROUP, old, "x"));
+                else await say(device);
+            }
         }
         running.forEach(promise => promise.catch(() => { }));
         await discord.pass(next(3000));
@@ -169,24 +181,21 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
     const people = [ALICE, BOB, CAROL, DAVE, ERIN];
     channel.userIds = people;
     const fakeKeys = new Set<string>();
-    /** Somebody joined a chat that the attacker made. That is only possible for people who ask to be let in, and only if Discord helps */
+    /** Somebody joined a chat that the attacker made. That is only possible for people who just asked to be let in, and only if Discord helps */
     let isFooled = false;
     let wasImpossible = false;
-    const noteFooled = (keyId?: string) => {
-        if (!keyId || !fakeKeys.has(keyId)) return;
+    const noteFooled = (before: ChatRecord | undefined, after: ChatRecord) => {
+        const keyId = after.group?.current?.keyId;
+        if (!keyId || !fakeKeys.has(keyId) || before?.group?.current?.keyId === keyId) return;
         isFooled = true;
-        if (hasDiscord) return;
-        // Or if the key of Dave, or of somebody who he let in, was faster than the one without him
-        const keys = channel.log.filter(({ text }) => parse(text)?.type === Type.GroupKey).map(({ senderId, text }) => readGroupKey(parse(text)!.bytes, Type.GroupKey, GROUP, senderId));
-        const before = keys.slice(0, keys.findIndex(key => key.keyId === keyId));
-        const list = before.reduce((ids, { senderId, allowedIds, replaces }) => ids.length && (!ids.includes(senderId) || !BigInt(`0x${replaces}`)) ? ids : allowedIds, [] as string[]);
-        wasImpossible ||= ![DAVE, ERIN].some(id => list.includes(id));
+        const wasAsking = before?.group?.join !== undefined && !before.group.current;
+        wasImpossible ||= !hasDiscord || !wasAsking;
     };
     const friends = [ALICE, BOB, CAROL].map(id => {
         const disk: Record<string, unknown> = {};
         const save = async (name: string, value: unknown) => {
+            noteFooled(disk[name] as ChatRecord | undefined, value as ChatRecord);
             disk[name] = structuredClone(value);
-            noteFooled((value as ChatRecord).group?.current?.keyId);
         };
         return discord.addDevice(id, { save }, `${seed} ${id}`, disk);
     });
@@ -273,7 +282,8 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
             if (!await removing) return;
             dropped.add(remover);
         } else {
-            channel.userIds = people.filter(id => id !== DAVE);
+            if (next(2)) discord.leaveSilently(DAVE);
+            else channel.userIds = people.filter(id => id !== DAVE);
             const online = friends.filter(device => device.isOnline && getGroup(device)?.current);
             await Promise.all([...online.map(({ engine }) => engine.sync(GROUP)), discord.pass(3000)]);
             online.forEach(device => dropped.add(device));
@@ -282,6 +292,12 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
         wasCaptured = true;
     };
 
+    /** Also by changing an older message, but everybody can see that */
+    const send = (senderId: string, text: string) => {
+        const old = [DAVE, ERIN].includes(senderId) && next(5) === 0 ? pick(channel.log.filter(message => message.senderId === senderId && !message.movedIds)) : undefined;
+        if (old) old.text = text;
+        else discord.send(GROUP, senderId, text);
+    };
     const getSender = () => pick(hasDiscord ? people : [DAVE, ERIN])!;
     const attack = () => {
         const as = getSender();
@@ -299,17 +315,17 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
                 fakeKeys.add(session.keyId);
                 groupKeys.set(session.keyId, session);
                 sessions.set(session.keyId, session);
-                return void discord.send(GROUP, as, text);
+                return void send(as, text);
             }
             case 2: {
                 const session = pick([...sessions.values()]);
                 const lock = lockFor(victim.userId);
-                if (session?.allowedIds.includes(as) && lock) discord.send(GROUP, as, shareGroupKey(GROUP, as, session, { [victim.userId]: lock }));
+                if (session?.allowedIds.includes(as) && lock) send(as, shareGroupKey(GROUP, as, session, { [victim.userId]: lock }));
                 return;
             }
             case 3: {
                 const old = pick(channel.log.filter(({ text }) => isHidden(text)));
-                if (old) discord.send(GROUP, hasDiscord && next(2) ? old.senderId : as, old.text);
+                if (old) send(hasDiscord && next(2) ? old.senderId : as, old.text);
                 return;
             }
             case 4: {
@@ -318,21 +334,21 @@ const runAttack = async (seed: number, hasDiscord: boolean) => {
                 const { session, bytes } = createReply({ channelId: GROUP, userId: as, partnerId: old.senderId }, undefined, readInit(readJoin(parse(old.text)!.bytes).init), random);
                 locks.set(session.keyId, session);
                 if (as === DAVE) (withDave[old.senderId] ??= []).push(session);
-                return void discord.send(GROUP, as, createPair(as, old.senderId, bytes));
+                return void send(as, createPair(as, old.senderId, bytes));
             }
             case 5: {
                 const { init } = createInit({ channelId: GROUP, userId: as, partnerId: "0" }, undefined, random);
                 const bytes = createJoin(GROUP, as, used?.keyId ?? "0".repeat(16), init, {});
                 fakeWishes.add(readJoin(bytes).hash);
-                return void discord.send(GROUP, as, toText(bytes));
+                return void send(as, toText(bytes));
             }
             case 6: {
                 if (as === victim.userId) return;
                 const { init } = createInit({ channelId: GROUP, userId: as, partnerId: victim.userId }, undefined, random);
-                return void discord.send(GROUP, as, createPair(as, victim.userId, init, pick([undefined, ...groupKeys.values()])));
+                return void send(as, createPair(as, victim.userId, init, pick([undefined, ...groupKeys.values()])));
             }
             default: {
-                if (!hasDiscord) return void (newest ?? used ? discord.send(GROUP, as, createRequest(Wanted.GroupKey, Buffer.from((newest ?? used)!.keyId, "hex"))) : undefined);
+                if (!hasDiscord) return void (newest ?? used ? send(as, createRequest(Wanted.GroupKey, Buffer.from((newest ?? used)!.keyId, "hex"))) : undefined);
                 // Only some of the messages from now on are shown there
                 const { hides } = victim;
                 const start = BigInt(channel.log.at(-1)?.id ?? 0);
@@ -407,7 +423,8 @@ const repeat = async (run: (seed: number) => Promise<string | void>) => {
         }
     }
     console.log("Random runs:", results);
-    assert((results.lost ?? 0) <= 1 + (results.fine ?? 0) / 50, "Everybody lost their keys too often");
+    // It was 6% before people could start again after a day without an answer, and then none of 4000
+    assert((results.lost ?? 0) <= 1 + (results.fine ?? 0) / 500, "Everybody lost their keys too often");
 };
 
 test("random groups", { timeout: 600_000 }, () => repeat(runRandom));
