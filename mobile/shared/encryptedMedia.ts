@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Attachment, Message, onModule, showChanges, showToast, withChanges } from "./discord";
+import { Attachment, Message, onModule, redraw, showChanges, showToast, withChanges } from "./discord";
 import { shared } from "./encryptionPlugins";
 
 interface Options<Key> {
@@ -51,6 +51,12 @@ const LINK = /(<?)(https:\/\/[^\s<>|]+)/g;
 const MAX_AUTOMATIC_BYTES = 25 * 1024 * 1024;
 const FAILED_DELAY = 10_000;
 const MAX_PREVIEW_RETRIES = 4;
+/** Most previews are there before that, and then the label would only flash */
+const PREVIEW_LABEL_DELAY = 300;
+/** After this the label says that it failed, even if it is still tried again */
+const PREVIEW_LABEL_LIMIT = 20_000;
+/** A message that is drawn again after this time tries it again */
+const PREVIEW_AGAIN_DELAY = 60_000;
 const MAX_CHECKS = 3;
 const CHECK_DELAY = 400;
 /** The image loader doesn't always answer */
@@ -58,6 +64,14 @@ const CHECK_TIMEOUT = 5000;
 
 const FAILED = "Couldn't load this file. Tap to try again";
 const TOO_BIG = "Encrypted file. Tap to open";
+interface PreviewLoad {
+    content: string;
+    label?: keyof typeof PREVIEW_LABELS;
+    canTryAgain?: boolean;
+    timers: ReturnType<typeof setTimeout>[];
+}
+
+const PREVIEW_LABELS = { loading: "Loading preview…", failed: "Failed loading" };
 /** Links to files on Discord stop working after a day, unless Discord signs them again */
 const DISCORD_FILE = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/(?:ephemeral-)?attachments\//;
 
@@ -145,11 +159,6 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, canOp
 
     const isWanted = ({ id, size }: Attachment) => requested.has(id) || size <= MAX_AUTOMATIC_BYTES;
 
-    const redraw = ({ id, channel_id }: Message) => {
-        const current: Message | undefined = valenced.discord.flux.Stores.MessageStore.getMessage(channel_id, id);
-        if (current) showChanges(channel_id, id, { attachments: [...current.attachments] });
-    };
-
     /** How a file looks in the chat. Another plugin can have changed how it is [shown] already */
     const getShownFile = (attachment: Attachment, shown: Attachment): Attachment => {
         const result = results.get(attachment.id);
@@ -218,13 +227,33 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, canOp
         });
     };
 
-    /** Messages with previews that are tried again later, because a message on the screen isn't drawn again by itself */
-    const previewRetries = new Map<string, ReturnType<typeof setTimeout>>();
-    cleanup(() => previewRetries.forEach(clearTimeout));
+    /** Messages with previews that aren't there yet, by id. Those on the screen aren't drawn again by themselves */
+    const previewLoads = new Map<string, PreviewLoad>();
+    const endPreview = (id: string) => {
+        previewLoads.get(id)?.timers.forEach(clearTimeout);
+        previewLoads.delete(id);
+    };
+    cleanup(() => previewLoads.forEach(({ timers }) => timers.forEach(clearTimeout)));
 
-    const showPreviews = ({ id, channel_id, content, embeds, flags }: Message, retries = 0) => {
+    const showPreviews = (message: Message) => {
+        const { id, channel_id, content, embeds, flags } = message;
+        const before = previewLoads.get(id);
+        if (before?.content === content && !before.canTryAgain) return;
+        endPreview(id);
         const links = embeds.length || flags & SUPPRESS_EMBEDS ? [] : getLinks(content);
         if (!links.length) return;
+
+        const load: PreviewLoad = { content, timers: [] };
+        previewLoads.set(id, load);
+        const isCurrent = () => previewLoads.get(id) === load;
+        const later = (ms: number, action: () => void) => { load.timers.push(setTimeout(() => { if (isCurrent()) action(); }, ms)); };
+        const setLabel = (label: typeof load.label) => {
+            if (load.label === label) return;
+            load.label = label;
+            redraw(message);
+        };
+        later(PREVIEW_LABEL_DELAY, () => setLabel("loading"));
+        later(PREVIEW_LABEL_LIMIT, () => setLabel("failed"));
 
         const isAllowed = isEverySiteAllowed();
         const loadPreview = (link: string) =>
@@ -234,22 +263,24 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, canOp
                     isShown ? preview : preview.type === "image" ? null : { ...preview, thumbnail: undefined }
                 );
             });
-        Promise.all(links.map(link => once(JSON.stringify([link, isAllowed]), () => loadPreview(link)))).then(results => {
-            const previews = results.filter(Boolean);
-            const current: Message | undefined = valenced.discord.flux.Stores.MessageStore.getMessage(channel_id, id);
-            if (current?.content !== content || current.embeds.length) return;
-            // null is a link without a preview, undefined is one that failed
-            if (!previews.length && results.includes(undefined) && retries < MAX_PREVIEW_RETRIES) {
-                clearTimeout(previewRetries.get(id));
-                previewRetries.set(id, setTimeout(() => {
-                    previewRetries.delete(id);
-                    const latest = valenced.discord.flux.Stores.MessageStore.getMessage(channel_id, id);
-                    if (latest?.content === content) showPreviews(latest, retries + 1);
-                }, FAILED_DELAY + 1000));
-                return;
-            }
-            if (previews.length) showChanges(channel_id, id, { embeds: previews });
-        });
+        const tryPreviews = (retries: number) => {
+            Promise.all(links.map(link => once(JSON.stringify([link, isAllowed]), () => loadPreview(link)))).then(results => {
+                if (!isCurrent()) return;
+                const previews = results.filter(Boolean);
+                const current: Message | undefined = valenced.discord.flux.Stores.MessageStore.getMessage(channel_id, id);
+                // null is a link without a preview, undefined is one that failed
+                if (current?.content === content && !current.embeds.length && !previews.length && results.includes(undefined)) {
+                    if (retries < MAX_PREVIEW_RETRIES) return later(FAILED_DELAY + 1000, () => tryPreviews(retries + 1));
+                    setLabel("failed");
+                    return later(PREVIEW_AGAIN_DELAY, () => { load.canTryAgain = true; });
+                }
+                endPreview(id);
+                if (current?.content !== content || current.embeds.length) return;
+                if (previews.length) showChanges(channel_id, id, { embeds: previews });
+                else if (load.label) redraw(message);
+            });
+        };
+        tryPreviews(0);
     };
 
     // This is a new upload, because the old one has details of the file that Discord would send along
@@ -329,6 +360,11 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, canOp
         getShownMessage,
         usePictures,
         showPreviews,
+        /** Shown next to the label of a message while its previews aren't there */
+        getPreviewLabel({ id, content }: Message) {
+            const load = previewLoads.get(id);
+            return load?.content === content && load.label ? PREVIEW_LABELS[load.label] : undefined;
+        },
         retry: () => sealed.forEach(message => {
             // They look different now if this plugin couldn't open them before
             if (canOpen(message) && getSealedFiles(message).some(({ id }) => !results.has(id))) redraw(message);

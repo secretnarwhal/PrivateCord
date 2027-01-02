@@ -229,13 +229,15 @@ export function startMessages({ id: pluginId, cleanup, media, isEncrypted, decry
         const hasSealed = hasSealedFiles(message);
         getSealedFiles(message).forEach(file => sealedFiles.set(file.id, file));
         if (hasSealed) setTimeout(() => media.showFiles(message), 0);
-        if (isTextDecrypted) setTimeout(() => media.showPreviews(message), 0);
+        // Until then this is what the message is hidden in
+        if (decrypted.get(message.id) === message.content) setTimeout(() => media.showPreviews(message), 0);
 
-        addLabel(getLabel(message, {
+        const label = getLabel(message, {
             isReadable: (text !== undefined || !isSealed(message)) && !hasSealed,
             isTextDecrypted,
             hasDecryptedFiles: media.hasDecryptedFiles(message)
-        }));
+        });
+        addLabel([label, isTextDecrypted && media.getPreviewLabel(message)].filter(Boolean).join(" · "));
     };
 
     cleanup(
