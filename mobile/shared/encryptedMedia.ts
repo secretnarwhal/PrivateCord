@@ -11,6 +11,8 @@ interface Options<Key> {
     cleanup(...callbacks: (() => void)[]): void;
     callNative(name: string, ...args: unknown[]): Promise<any>;
     isEverySiteAllowed(): boolean;
+    /** Whether files in this chat can be for this plugin */
+    canOpen(message: Message): boolean;
     /**
      * Resolves with null if another plugin has to do it, and with nothing if it can't be opened now.
      * This is called again when something changes, so what doesn't change has to be kept with once
@@ -30,6 +32,11 @@ export interface DecryptedFile {
     filename: string;
     flags: number;
     waveform?: string;
+    /** Only for pictures and videos */
+    width?: number;
+    height?: number;
+    /** A picture that is shown in the chat instead of the file, not from Discord's API */
+    preview?: string;
 }
 
 const EXTENSION = ".vcenc";
@@ -44,11 +51,19 @@ const LINK = /(<?)(https:\/\/[^\s<>|]+)/g;
 const MAX_AUTOMATIC_BYTES = 25 * 1024 * 1024;
 const FAILED_DELAY = 10_000;
 const MAX_PREVIEW_RETRIES = 4;
+const MAX_CHECKS = 3;
+const CHECK_DELAY = 400;
+/** The image loader doesn't always answer */
+const CHECK_TIMEOUT = 5000;
+
+const FAILED = "Couldn't load this file. Tap to try again";
+const TOO_BIG = "Encrypted file. Tap to open";
 /** Links to files on Discord stop working after a day, unless Discord signs them again */
 const DISCORD_FILE = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/(?:ephemeral-)?attachments\//;
 
-const getSealedFiles = ({ attachments }: Message) =>
-    attachments.filter(({ filename, url }) => filename.endsWith(EXTENSION) && url.startsWith("https:"));
+const isSealed = ({ filename, url }: Attachment) => filename.endsWith(EXTENSION) && url.startsWith("https:");
+
+const getSealedFiles = ({ attachments }: Message) => attachments.filter(isSealed);
 
 const getLinks = (text: string) => {
     const links = Array.from(text.matchAll(LINK)).filter(([, bracket]) => !bracket).map(([, , url]) => url.replace(/[.,!?)\]}'"]+$/, ""));
@@ -60,20 +75,46 @@ export const hasSealedFiles = (message: Message) => getSealedFiles(message).leng
 /** Without the parts of a link that change */
 const getPath = (url: string) => url.split(/[?#]/)[0];
 
+/** Discord's chat shows a broken image if it can't read a picture. This asks the same image loader before the chat does */
+const canShow = (url: string, checks = 1): Promise<boolean> => new Promise<boolean>(resolve => {
+    setTimeout(() => resolve(true), CHECK_TIMEOUT);
+    valenced.react.ReactNative.Image.getSize(url, () => resolve(true), error => {
+        console.warn("[PrivateCord] Discord can't read a picture", error);
+        if (checks >= MAX_CHECKS) resolve(false);
+        else setTimeout(() => resolve(canShow(url, checks + 1)), CHECK_DELAY);
+    });
+});
+
+const openAttachment = (attachment: Attachment, file: DecryptedFile) => ({ ...attachment, ...file, flags: (attachment.flags ?? 0) | file.flags });
+
 /** Shows the files and previews that Discord can't, because it can't read encrypted messages */
-export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open, onDecrypted, encrypt }: Options<Key>) {
+export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, canOpen, open, onDecrypted, encrypt }: Options<Key>) {
     const loaded = new Map<string, Promise<any>>();
+    const failedKeys = new Set<string>();
+    /** What is known about the files, by the ids of their attachments. Those that aren't in here are still loading */
+    const results = new Map<string, DecryptedFile | "failed" | "foreign">();
+    /** Files that were tapped */
+    const requested = new Set<string>();
     /** Files that were sent from here, by the name that Discord knows */
     const sentFiles = new Map<string, DecryptedFile>();
     /** Messages with files that aren't decrypted yet */
     const sealed = new Map<string, Message>();
     const names = new Map<string, string>();
+    const pictures = new Map<string, string>();
+    let spinner: DecryptedFile | undefined;
     let refreshUrl = (url: string): Promise<string> => Promise.resolve(url);
+
+    const forget = (key: string) => {
+        if (failedKeys.delete(key)) loaded.delete(key);
+    };
 
     const once: Once = (key, load) => {
         let result = loaded.get(key);
         if (!result) {
-            result = load().catch(() => { setTimeout(() => loaded.delete(key), FAILED_DELAY); });
+            result = load().catch(() => {
+                failedKeys.add(key);
+                setTimeout(() => forget(key), FAILED_DELAY);
+            });
             loaded.set(key, result);
         }
         return result;
@@ -86,24 +127,89 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
         return sent ? Promise.resolve(sent) : open(message, { id, getUrl: () => refreshUrl(url) }, once);
     };
 
+    const loadSpinner = () => {
+        const isLight = valenced.discord.flux.Stores.ThemeStore?.theme === "light";
+        return once(`spinner ${isLight}`, () => callNative("load-spinner", isLight).then(file => canShow(file.url).then(isShown => {
+            if (isShown) spinner = file;
+        })));
+    };
+
+    /** Shown as a file that can be saved if Discord can't draw it */
+    const checkPicture = (file: DecryptedFile): Promise<DecryptedFile> => {
+        const picture = file.preview ?? file.url;
+        if (!file.width) return Promise.resolve(file);
+        // If not even the spinner could be read, the check doesn't work with this version of Discord
+        return once(`picture ${picture}`, () => loadSpinner().then(() => !spinner || canShow(picture)))
+            .then(isShown => isShown ? file : { ...file, width: undefined, height: undefined });
+    };
+
+    const isWanted = ({ id, size }: Attachment) => requested.has(id) || size <= MAX_AUTOMATIC_BYTES;
+
+    const redraw = ({ id, channel_id }: Message) => {
+        const current: Message | undefined = valenced.discord.flux.Stores.MessageStore.getMessage(channel_id, id);
+        if (current) showChanges(channel_id, id, { attachments: [...current.attachments] });
+    };
+
+    /** How a file looks in the chat. Another plugin can have changed how it is [shown] already */
+    const getShownFile = (attachment: Attachment, shown: Attachment): Attachment => {
+        const result = results.get(attachment.id);
+        if (!isSealed(attachment) || result === "foreign") return shown;
+        if (result && result !== "failed") return openAttachment(attachment, result);
+        if (!isSealed(shown)) return shown;
+        if (result === "failed") return { ...attachment, filename: FAILED };
+        if (!isWanted(attachment)) return { ...attachment, filename: TOO_BIG };
+        return spinner ? { ...attachment, ...spinner, filename: "loading.gif" } : { ...attachment, filename: "Decrypting…" };
+    };
+
+    /** The same message, but with decrypted files, or what is shown instead of them while they load */
+    const getShownMessage = (message: Message, shown: Message): Message => {
+        if (!hasSealedFiles(message) || !canOpen(message)) return shown;
+        // The chat couldn't be drawn at all if this threw
+        try {
+            loadSpinner();
+            const attachments = message.attachments.map((attachment, i) => getShownFile(attachment, shown.attachments[i]));
+            const isVoiceMessage = attachments.some(({ id }) => (results.get(id) as DecryptedFile | undefined)?.waveform);
+            const changed = shown.set("attachments", attachments);
+            return isVoiceMessage ? changed.set("flags", changed.flags | IS_VOICE_MESSAGE) : changed;
+        } catch (error) {
+            console.error("PrivateCord", error);
+            return shown;
+        }
+    };
+
+    /** The chat shows small pictures, and everything else uses the whole file */
+    const usePictures = (attachments: { url?: string; }[]) => attachments.map(attachment => {
+        const path = getPath(attachment.url ?? "");
+        const picture = pictures.get(path);
+        return picture ? { ...attachment, url: picture + attachment.url!.slice(path.length) } : attachment;
+    });
+
     /** Resolves to whether all of them could be decrypted, or null if another plugin has to do it */
-    const showFiles = (message: Message, isRequested = false) => {
+    const showFiles = (message: Message) => {
         const { id, channel_id } = message;
         const files = getSealedFiles(message);
         if (!files.length) return Promise.resolve(true);
         sealed.set(id, message);
+        if (!canOpen(message)) return Promise.resolve(null);
 
-        const wanted = files.filter(({ size }) => isRequested || size <= MAX_AUTOMATIC_BYTES);
-        return Promise.all(wanted.map(attachment => loadFile(message, attachment).then(file => {
-            if (!file) return file === null ? null : false;
+        const wanted = files.filter(isWanted);
+        return Promise.all(wanted.map(attachment => loadFile(message, attachment).then(file => file && checkPicture(file)).catch(() => undefined).then(file => {
+            if (!file) {
+                const result = file === null ? "foreign" : "failed";
+                if (results.get(attachment.id) !== result) {
+                    results.set(attachment.id, result);
+                    redraw(message);
+                }
+                return file === null ? null : false;
+            }
+            results.set(attachment.id, file);
             names.set(file.url, file.filename);
+            if (file.preview) pictures.set(file.url, file.preview);
             onDecrypted?.(message);
 
             const current: Message | undefined = valenced.discord.flux.Stores.MessageStore.getMessage(channel_id, id);
             if (!current || !getSealedFiles(current).some(it => it.id === attachment.id)) return true;
-            const attachments = current.attachments.map(it =>
-                it.id === attachment.id ? { ...it, ...file, flags: (it.flags ?? 0) | file.flags } : it
-            );
+            const attachments = current.attachments.map(it => it.id === attachment.id ? openAttachment(it, file) : it);
             showChanges(channel_id, id, { attachments, flags: file.waveform ? current.flags | IS_VOICE_MESSAGE : current.flags });
             return true;
         }))).then(results => {
@@ -123,7 +229,12 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
 
         const isAllowed = isEverySiteAllowed();
         const loadPreview = (link: string) =>
-            (DISCORD_FILE.test(link) ? refreshUrl(link) : Promise.resolve(link)).then(url => callNative("load-preview", url, isAllowed));
+            (DISCORD_FILE.test(link) ? refreshUrl(link) : Promise.resolve(link)).then(url => callNative("load-preview", url, isAllowed)).then(preview => {
+                if (!preview?.thumbnail) return preview;
+                return canShow(preview.thumbnail.url).then(isShown =>
+                    isShown ? preview : preview.type === "image" ? null : { ...preview, thumbnail: undefined }
+                );
+            });
         Promise.all(links.map(link => once(JSON.stringify([link, isAllowed]), () => loadPreview(link)))).then(results => {
             const previews = results.filter(Boolean);
             const current: Message | undefined = valenced.discord.flux.Stores.MessageStore.getMessage(channel_id, id);
@@ -156,6 +267,7 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
             encrypted.spoiler = upload.spoiler;
             shared.encryptedUploads.add(encrypted);
             sentFiles.set(`${upload.channelId} ${filename}`, file);
+            checkPicture(file);
             return encrypted;
         });
     };
@@ -167,12 +279,20 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
     };
 
     const openFile = (message: Message, openElsewhere: () => void) => {
-        showToast("Decrypting…");
-        showFiles(message, true).then(isDone => {
+        failedKeys.forEach(forget);
+        getSealedFiles(message).forEach(({ id }) => {
+            requested.add(id);
+            if (results.get(id) === "failed") results.delete(id);
+        });
+        redraw(message);
+        showFiles(message).then(isDone => {
             if (isDone === null) openElsewhere();
             else if (!isDone) showToast("The file couldn't be loaded, or has a different key");
         });
     };
+
+    // So that it's there before the first file
+    loadSpinner();
 
     cleanup(
         onModule("modules/messages/AttachmentUrlUtils.tsx", ({ maybeRefreshAttachmentUrl }) => {
@@ -189,6 +309,12 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
                     return message ? openFile(message, () => original(...args)) : original(...args);
                 }));
             });
+            // Discord would open the sealed file as a picture
+            if (contentHandlers.onTapImage) cleanup(valenced.patcher.instead(contentHandlers, "onTapImage", (args, original) => {
+                const { id, index } = args[0].nativeEvent.data;
+                const file = sealed.get(id)?.attachments[index];
+                return file && !results.has(file.id) ? undefined : original(...args);
+            }));
         }),
         onModule("modules/media_viewer/native/MediaSourceUtil.tsx", exports => {
             ["downloadMediaAsset", "downloadMediaAssetWithContentType"].forEach(name => {
@@ -201,8 +327,14 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, open,
 
     return {
         showFiles,
+        getShownMessage,
+        usePictures,
         showPreviews,
-        retry: () => Array.from(sealed.values()).forEach(message => showFiles(message)),
+        retry: () => sealed.forEach(message => {
+            // They look different now if this plugin couldn't open them before
+            if (canOpen(message) && getSealedFiles(message).some(({ id }) => !results.has(id))) redraw(message);
+            showFiles(message);
+        }),
         encryptUploads: (uploads: object[], key: Key): Promise<object[]> => Promise.all(uploads.map(upload => encryptUpload(upload, key))),
         hasDecryptedFiles: ({ attachments }: Message) => attachments.some(({ url }) => names.has(url)),
         isEncryptedUpload: (upload: object) => shared.encryptedUploads.has(upload)
