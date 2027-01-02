@@ -50,9 +50,17 @@ internal fun getLinkSize(url: String) = SIZE.find(url.substringAfter('#', ""))?.
 /** Makes the embeds that Discord can't, because it doesn't know the links in encrypted messages */
 class LinkPreviews(private val directory: File) {
     /** Returns an embed like those from Discord's API, or null if there is nothing to show */
-    fun load(url: String, isEverySiteAllowed: Boolean): Map<String, Any?>? =
-        request(url, { isEverySiteAllowed || isOneOf(it, KNOWN_SITES) }) { describe(url, it) }
-            ?.let { it + ("content_scan_version" to NOT_SCANNED) }
+    fun load(url: String, isEverySiteAllowed: Boolean): Map<String, Any?>? {
+        val isAllowed = { host: String -> isEverySiteAllowed || isOneOf(host, KNOWN_SITES) }
+        // Without waiting for other downloads
+        if (!isAllowed(URL(url).host)) return null
+        val embed = try {
+            request(url, isAllowed) { describe(url, it) }
+        } catch (_: NotAllowed) {
+            null
+        }
+        return embed?.let { it + ("content_scan_version" to NOT_SCANNED) }
+    }
 
     private fun describe(url: String, response: Response): Map<String, Any?>? = when {
         response.mimeType.startsWith("image/") ->

@@ -30,7 +30,8 @@ import { isKnownSite } from "./knownSites";
 export type LinkPreviewResult =
     | { ok: true; kind: "media"; mediaType: "image" | "video" | "audio"; url: string; }
     | { ok: true; kind: "link"; url: string; title?: string; description?: string; image?: string; video?: string; siteName?: string; }
-    | { ok: false; error: string; };
+    /** hasNone: it could be loaded, but has nothing to show */
+    | { ok: false; error: string; hasNone?: boolean; };
 
 export type FetchBytesResult =
     | { ok: true; mimeType: string; data: Uint8Array; }
@@ -180,7 +181,7 @@ export async function fetchLinkPreview(_: IpcMainInvokeEvent, url: string, isKno
         if (contentType.startsWith("image/")) return { ok: true, kind: "media", mediaType: "image", url: res.url || url };
         if (contentType.startsWith("video/")) return { ok: true, kind: "media", mediaType: "video", url: res.url || url };
         if (contentType.startsWith("audio/")) return { ok: true, kind: "media", mediaType: "audio", url: res.url || url };
-        if (!contentType.includes("html")) return { ok: false, error: "Nothing to preview for this link" };
+        if (!contentType.includes("html")) return { ok: false, hasNone: true, error: "Nothing to preview for this link" };
 
         const html = await readCapped(res, MAX_HTML_BYTES);
         const baseUrl = res.url || url;
@@ -216,7 +217,7 @@ export async function fetchLinkPreview(_: IpcMainInvokeEvent, url: string, isKno
             : undefined;
 
         if (!title && !description && !image && !video)
-            return { ok: false, error: "No preview information found" };
+            return { ok: false, hasNone: true, error: "No preview information found" };
 
         return { ok: true, kind: "link", url: baseUrl, title: title && decodeEntities(title), description, image, video, siteName };
     } catch (e) {

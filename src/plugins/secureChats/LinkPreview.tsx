@@ -96,7 +96,7 @@ function fetchPreview(url: string, isKnownOnly: boolean) {
         cache.set(key, result);
         if (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value!);
         const forget = () => { cache.delete(key); };
-        result.then(res => { if (!res.ok) forget(); }, forget);
+        result.then(res => { if (!res.ok && !res.hasNone) forget(); }, forget);
     }
     return result;
 }
@@ -248,6 +248,9 @@ function LinkPreview({ url, isEverySiteAllowed }: { url: string; isEverySiteAllo
 
     if (directMedia && state === "loaded")
         return <Media kind={directMedia} url={mediaUrl} gif={urlExtension(url) === "gifv" || isGifSite(url)} isKnownOnly={isKnownOnly} />;
+
+    // Like in other messages, unless the user asked for it
+    if (result && !result.ok && result.hasNone && !isClicked) return null;
 
     if (state === "error" || !result || !result.ok)
         return (
