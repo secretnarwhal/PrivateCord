@@ -5,7 +5,6 @@
  */
 
 import { fromBase64, toBase64 } from "../../../src/plugins/secureChats/protocol/bytes";
-import { getSendKey } from "../../../src/plugins/secureChats/protocol/dm";
 import { ACCOUNT, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "../../../src/plugins/secureChats/protocol/engine";
 import { isHidden, MessageKey, parse, startFile } from "../../../src/plugins/secureChats/protocol/messages";
 import { toRaw } from "../../../src/plugins/secureChats/protocol/raw";
@@ -270,11 +269,8 @@ export function useAttention(channelId: string) {
 
 export const isSecureChat = (channelId: string) => engine?.isSecure(channelId) ?? false;
 
-/** Whether the user has to decide something before messages can be sent */
-export function isBlocked(channelId: string) {
-    const dm = engine?.getRecord(channelId)?.dm;
-    return dm !== undefined && getSendKey(dm) === "blocked";
-}
+/** Why messages can't be sent, as far as this is known without waiting */
+export const getProblem = (channelId: string) => engine?.getProblem(channelId);
 
 export const prepareSend = (channelId: string): Promise<SendKey> =>
     getPrivateChannel(channelId) || isSecureChat(channelId) ? load().then(loaded => loaded.prepareSend(channelId)) : Promise.resolve(undefined);

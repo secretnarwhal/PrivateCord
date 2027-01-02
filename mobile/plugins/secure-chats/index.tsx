@@ -14,7 +14,7 @@ import { addTrayButton } from "../../shared/tray";
 import { Devices } from "./Devices";
 import { callNative } from "./native";
 import { openSecureChat } from "./SecureChat";
-import { decryptChatFile, encryptChatFile, encryptForChat, FileKey, getDisplayName, getEngine, isBlocked, isSecureChat, isUnexpectedlyPlain, prepareSend, readMessage, startSecureChats, useAttention, waitForKeys } from "./secureChats";
+import { decryptChatFile, encryptChatFile, encryptForChat, FileKey, getDisplayName, getEngine, getProblem as getKeyProblem, isSecureChat, isUnexpectedlyPlain, prepareSend, readMessage, startSecureChats, useAttention, waitForKeys } from "./secureChats";
 
 interface Settings {
     previewEverySite: boolean;
@@ -25,10 +25,11 @@ interface Settings {
 const defaultSettings: Settings = { previewEverySite: false, disabledChats: {} };
 
 const UNSUPPORTED = "Not sent: SecureChats doesn't work with this version of Discord. Turn off encryption to send";
-const BLOCKED = "Not sent: this chat waits for a new key, or for you to decide about one";
-const NO_MEMBERS = "Not sent: nobody else can read this chat yet. Let somebody in, or turn off encryption";
-const NOT_LET_IN = "Not sent: somebody in this group has to let you in first";
-const NO_COPY = "Not sent: your phone doesn't have the newest key yet. It is asking the others, so try again in a minute";
+const KEY_PROBLEMS = {
+    blocked: "Not sent: this chat waits for a new key, or for you to decide about one",
+    "not-let-in": "Not sent: somebody in this group has to let you in first",
+    "no-copy": "Not sent: your phone doesn't have the newest key yet. It is asking the others, so try again in a minute"
+};
 const NO_KEY = "Not sent: this chat doesn't have a key";
 const TOO_LONG = "Not sent: this is too long to encrypt. Split it into shorter messages";
 const NO_SETTINGS = "Not sent: the settings of SecureChats can't be read. Install it again to fix that";
@@ -63,9 +64,12 @@ export default plugin<Settings>({
         const getProblem = (channelId: string) => {
             if (!isSecureChat(channelId) || isOff(channelId)) return;
             if (!messages.canEncrypt()) return UNSUPPORTED;
-            if (!isBlocked(channelId)) return;
-            openChat(channelId);
-            return BLOCKED;
+            const problem = getKeyProblem(channelId);
+            if (!problem) return;
+            // This asks the others for the key
+            if (problem === "no-copy") prepareSend(channelId).catch(error => console.error("SecureChats", error));
+            else openChat(channelId);
+            return KEY_PROBLEMS[problem];
         };
 
         const media = startMedia<FileKey>({
@@ -95,11 +99,9 @@ export default plugin<Settings>({
                     // The engine could have stopped in the meantime
                     if (!key) return wasEncrypted || isSecureChat(channelId) ? refuse(NO_KEY) : undefined;
                     if (!messages.canEncrypt()) refuse(UNSUPPORTED);
-                    if (key === "no-members") return refuse(NO_MEMBERS);
-                    if (key === "no-copy") return refuse(NO_COPY);
-                    if (key === "blocked" || key === "not-let-in") {
-                        openChat(channelId);
-                        return refuse(key === "blocked" ? BLOCKED : NOT_LET_IN);
+                    if (typeof key === "string") {
+                        if (key !== "no-copy") openChat(channelId);
+                        return refuse(KEY_PROBLEMS[key]);
                     }
 
                     const engine = getEngine()!;

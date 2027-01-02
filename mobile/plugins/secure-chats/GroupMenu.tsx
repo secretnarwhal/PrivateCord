@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { GroupView, Member } from "../../../src/plugins/secureChats/protocol/engine";
+import { GroupView, isSplit, Member } from "../../../src/plugins/secureChats/protocol/engine";
 import { ASKS_AGAIN, describeCurrent, describeGroup, describeMember, describeNoAnswer, describeOffer, describeOther, HISTORY, isIn, needsAnswer, REMOVE, sortMembers, Tone } from "../../../src/plugins/secureChats/protocol/texts";
 import { Action, Body, Chat, Code, OffWarning, Title, TurnOff } from "./chatParts";
 import { getDisplayName, getEngine, getUser } from "./secureChats";
@@ -303,6 +303,7 @@ export function GroupMenu(chat: Chat) {
     const others = sortMembers(view.members.filter(it => !waiting.includes(it)));
     const renderRow = (it: Member) => <MemberRow key={it.id} channelId={channelId} view={view} member={it} open={open} />;
     const selfId: string = valenced.discord.flux.Stores.UserStore.getCurrentUser().id;
+    const otherChats = <Section title="Other secure chats in this group"><OtherChats channelId={channelId} view={view} /></Section>;
 
     return (
         <>
@@ -317,7 +318,9 @@ export function GroupMenu(chat: Chat) {
             {action === "ask" && <Action text="Ask to be let in" onPress={() => engine.askToJoin(channelId)} />}
             {!view.hasChat && <OtherChats channelId={channelId} view={view} />}
             {view.state !== "none" && <OffWarning {...chat} />}
+            {isSplit(view) && otherChats}
             {waiting.length > 0 && <Section title="Waiting for your answer">{waiting.map(renderRow)}</Section>}
+            {(view.state === "in" || view.state === "choose") && <TurnOff {...chat} />}
             <Section title="Members">
                 <Row
                     userId={selfId}
@@ -326,8 +329,7 @@ export function GroupMenu(chat: Chat) {
                 />
                 {others.map(renderRow)}
             </Section>
-            {view.hasChat && view.others.length > 0 && <Section title="Other secure chats in this group"><OtherChats channelId={channelId} view={view} /></Section>}
-            {(view.state === "in" || view.state === "choose") && <TurnOff {...chat} />}
+            {view.hasChat && view.others.length > 0 && !isSplit(view) && otherChats}
             {!["none", "in", "choose"].includes(view.state) && !isOff && (
                 <>
                     <Title>{describeNoAnswer(view).title}</Title>

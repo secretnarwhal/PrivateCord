@@ -23,7 +23,6 @@ import { getFileForChat, replaceFile } from "./uploads";
 
 const PROBLEMS: Record<Extract<SendKey, string>, string> = {
     blocked: "this chat is waiting for a new key, or for you to decide about one.",
-    "no-members": "nobody else can read this chat yet. Let somebody in, or turn encryption off for this group.",
     "not-let-in": "somebody in this group has to let you in first.",
     "no-copy": "this device doesn't have the newest key yet. It is asking the others, so try again in a minute."
 };

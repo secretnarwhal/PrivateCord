@@ -18,6 +18,23 @@ export function openSheet(title: string, children: React.ReactNode) {
     valenced.discord.actions.ActionSheetActionCreators.openLazy(Promise.resolve({ default: Sheet }), "PRIVATECORD_SHEET", {});
 }
 
+/** For content that can be higher than the screen. "scrollable" alone only tells Discord that there is something inside that scrolls */
+export function openLongSheet(title: string, children: React.ReactNode) {
+    const { BottomSheet, BottomSheetTitleHeader } = valenced.discord.design.Design;
+    const { BottomSheetScrollView } = valenced.externals.Gorhom.BottomSheet;
+    const Sheet = () => {
+        const { bottom } = valenced.externals.ReactNativeSafeAreaContext.ReactNativeSafeAreaContext.useSafeAreaInsets();
+        return (
+            <BottomSheet scrollable header={<BottomSheetTitleHeader title={title} />}>
+                <BottomSheetScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: bottom + 16 }}>
+                    {children}
+                </BottomSheetScrollView>
+            </BottomSheet>
+        );
+    };
+    valenced.discord.actions.ActionSheetActionCreators.openLazy(Promise.resolve({ default: Sheet }), "PRIVATECORD_SHEET", {});
+}
+
 export function openAlert(title: string, content: React.ReactNode, confirmText: string, isDestructive: boolean, onConfirm: () => unknown) {
     const { AlertActionButton, AlertModal } = valenced.discord.design.Design;
     closeSheets();
