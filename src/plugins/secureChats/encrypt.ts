@@ -8,9 +8,11 @@ import { CloudUpload } from "@vencord/discord-types";
 import { MessageStore, showToast } from "@webpack/common";
 
 import { encryptChatFile } from "./encryptedAttachment";
-import { Outgoing, refuse } from "./outgoing";
+import { Encoded, Outgoing, refuse } from "./outgoing";
 import { SendKey } from "./protocol/engine";
 import { isEncryptedText, MAX_TEXT_BYTES } from "./protocol/messages";
+import { splitFirst } from "./protocol/split";
+import { UNREAD } from "./protocol/texts";
 import { openSecureChatModal } from "./SecureChat";
 import { encryptForChat, getEngine, isRunning, isSecureChat, prepareSend, waitForKeys } from "./secureChats";
 import { disabledChats } from "./store";
@@ -28,6 +30,8 @@ const PROBLEMS: Record<Extract<SendKey, string>, string> = {
 };
 
 const stickerWarnSeen = new Set<string>();
+/** Groups where the user knows that somebody has another secure chat */
+const splitNotices = new Set<string>();
 
 /** Returns the text if it was encrypted with a password */
 type PasswordOpener = (channelId: string, content: string) => Promise<string | undefined>;
@@ -38,21 +42,24 @@ export const setPasswordOpener = (opener: PasswordOpener | undefined) => { openP
 
 async function getKey(channelId: string, isRequired = false) {
     const key = await prepareSend(channelId);
-    if (key === "blocked" || key === "not-let-in") openSecureChatModal(channelId);
+    const view = key === "no-copy" ? getEngine()!.getGroupView(channelId) : undefined;
+    if (key === "blocked" || key === "not-let-in" || view?.canAsk || view?.hasAsked) openSecureChatModal(channelId);
+    if (view?.hasAsked) return refuse(PROBLEMS["not-let-in"]);
+    if (view?.canAsk) return refuse("this device can't read this chat. Ask to be let in.");
     if (typeof key === "string") return refuse(PROBLEMS[key]);
     // The engine could have stopped in the meantime
     return key ?? (isRequired || isSecureChat(channelId) ? refuse("this chat doesn't have a key.") : undefined);
 }
 
 /** Resolves with what to send, or with undefined if this isn't a secure chat. Rejects if nothing may be sent */
-export async function encryptText({ channelId, content, editedId, hasStickerOrPoll }: Outgoing): Promise<string | undefined> {
+export async function encryptText({ channelId, content, editedId, hasStickerOrPoll, part }: Outgoing): Promise<Encoded | undefined> {
     if (!isRunning()) return;
     // Everything that Discord sends ends up here, so it may be encrypted already. Failed messages can be sent again much later
     if (isEncryptedText(content) && !getEngine()) await waitForKeys();
     const sealed = isEncryptedText(content) ? getEngine()?.reopen(channelId, content, editedId) : undefined;
     // An edit of an encrypted message stays encrypted, also if encryption is off now
     const edited = editedId ? MessageStore.getMessage(channelId, editedId)?.content : undefined;
-    const wasEncrypted = sealed !== undefined || edited !== undefined && isEncryptedText(edited);
+    const wasEncrypted = part === "encrypted" || sealed !== undefined || edited !== undefined && isEncryptedText(edited);
 
     await disabledChats.ready;
     if (disabledChats.get(channelId) && !wasEncrypted) return;
@@ -63,10 +70,15 @@ export async function encryptText({ channelId, content, editedId, hasStickerOrPo
         stickerWarnSeen.add(channelId);
         showToast({ text: "Stickers and polls can't be encrypted. Discord can see them." });
     }
-    if (!content || sealed?.keyId === key.keyId) return content;
+    if (!editedId && !splitNotices.has(channelId) && getEngine()!.getAttention(channelId).isSplit) {
+        splitNotices.add(channelId);
+        showToast({ text: `${UNREAD}.` });
+    }
+    if (!content || sealed?.keyId === key.keyId) return { content };
     const text = sealed?.text ?? await openPasswordText?.(channelId, content) ?? content;
-    if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) refuse("it's too long to encrypt. Split it into shorter ones.");
-    return encryptForChat(channelId, text, key, editedId);
+    if (!part && new TextEncoder().encode(text).length > MAX_TEXT_BYTES) refuse("it's too long to encrypt. Split it into shorter ones.");
+    const split = part ? splitFirst(text, MAX_TEXT_BYTES) : { part: text };
+    return { content: encryptForChat(channelId, split.part, key, editedId), rest: split.rest };
 }
 
 /** Resolves with false if this isn't a secure chat. Rejects if the file may not be uploaded */
