@@ -8,14 +8,14 @@ import { CloudUpload } from "@vencord/discord-types";
 import { MessageStore, showToast } from "@webpack/common";
 
 import { encryptChatFile } from "./encryptedAttachment";
-import { Encoded, Outgoing, refuse } from "./outgoing";
+import { Encoded, holdText, isHeld, Outgoing, refuse } from "./outgoing";
 import { getPhrase, reveal } from "./protocol/carrier";
 import { SendKey } from "./protocol/engine";
 import { isEncryptedText, MAX_TEXT_BYTES } from "./protocol/messages";
 import { splitFirst } from "./protocol/split";
 import { UNREAD } from "./protocol/texts";
 import { openSecureChatModal } from "./SecureChat";
-import { encryptForChat, getDelivery, getEngine, isRunning, isSecureChat, prepareSend, waitForKeys } from "./secureChats";
+import { encryptForChat, getDelivery, getEngine, isRunning, isSecureChat, mayBeSecure, prepareSend, waitForKeys } from "./secureChats";
 import { disabledChats } from "./store";
 import { getFileForChat, replaceFile } from "./uploads";
 
@@ -41,20 +41,41 @@ let openPasswordText: PasswordOpener | undefined;
 
 export const setPasswordOpener = (opener: PasswordOpener | undefined) => { openPasswordText = opener; };
 
+function refuseFor(channelId: string, problem: keyof typeof PROBLEMS): never {
+    const view = problem === "no-copy" ? getEngine()!.getGroupView(channelId) : undefined;
+    if (problem !== "no-copy" || view?.canAsk || view?.hasAsked) openSecureChatModal(channelId);
+    if (view?.hasAsked) return refuse(PROBLEMS["not-let-in"]);
+    return refuse(view?.canAsk ? "this device can't read this chat. Ask to be let in." : PROBLEMS[problem]);
+}
+
 async function getKey(channelId: string, isRequired = false) {
     const key = await prepareSend(channelId);
-    const view = key === "no-copy" ? getEngine()!.getGroupView(channelId) : undefined;
-    if (key === "blocked" || key === "not-let-in" || view?.canAsk || view?.hasAsked) openSecureChatModal(channelId);
-    if (view?.hasAsked) return refuse(PROBLEMS["not-let-in"]);
-    if (view?.canAsk) return refuse("this device can't read this chat. Ask to be let in.");
-    if (typeof key === "string") return refuse(PROBLEMS[key]);
+    if (typeof key === "string") return refuseFor(channelId, key);
     // The engine could have stopped in the meantime
     return key ?? (isRequired || isSecureChat(channelId) ? refuse("this chat doesn't have a key.") : undefined);
+}
+
+/** Whether messages are encrypted here, or that isn't known yet */
+export const mayEncrypt = (channelId: string) => isRunning() && mayBeSecure(channelId) && !disabledChats.get(channelId)
+    && (isSecureChat(channelId) || !getEngine()?.isUpToDate(channelId));
+
+/** For the text box. The message is in the chat while it is encrypted, but stays in the text box if it is known already that it can't be sent */
+export async function holdMessage(channelId: string, message: { content: string; }) {
+    await disabledChats.ready;
+    if (!mayEncrypt(channelId) || isHeld(message.content)) return;
+    const problem = getEngine()?.getProblem(channelId);
+    if (problem) {
+        // It asks for the key
+        if (problem === "no-copy") prepareSend(channelId).catch(() => { });
+        refuseFor(channelId, problem);
+    }
+    if (message.content) message.content = holdText(message.content);
 }
 
 /** Resolves with what to send, or with undefined if this isn't a secure chat. Rejects if nothing may be sent */
 export async function encryptText({ channelId, content, editedId, hasStickerOrPoll, part }: Outgoing): Promise<Encoded | undefined> {
     if (!isRunning()) return;
+    if (isHeld(content)) return { content };
     // Everything that Discord sends ends up here, so it may be encrypted already. Failed messages can be sent again much later
     if (isEncryptedText(content) && !getEngine()) await waitForKeys();
     const sealed = isEncryptedText(content) ? getEngine()?.reopen(channelId, content, editedId) : undefined;

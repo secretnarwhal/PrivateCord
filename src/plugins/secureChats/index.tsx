@@ -14,9 +14,12 @@ import { Channel, CloudUpload, Message, User } from "@vencord/discord-types";
 import { ChannelStore, DraftType, FluxDispatcher, Menu, showToast, UploadAttachmentStore } from "@webpack/common";
 
 import { Accessory } from "./Accessory";
-import { encryptText, encryptUpload, hideText } from "./encrypt";
+import { hasDetails, openDetails } from "./Details";
+import { encryptText, encryptUpload, hideText, holdMessage, mayEncrypt } from "./encrypt";
 import { ChatBarIcon } from "./Icon";
-import { addEncoder, NotSentError, Outgoing, refuse } from "./outgoing";
+import { addEncoder, NotSentError, Outgoing, refuse, waitingMessages } from "./outgoing";
+import { isEncryptedText } from "./protocol/messages";
+import { DETAILS } from "./protocol/texts";
 import { openSecureChatModal } from "./SecureChat";
 import { connect, endSecureChats, getEngine, interceptEvent, isSecureChat, mayBeSecure, readMessage, startSecureChats, stopSecureChats, useAttention } from "./secureChats";
 import { settings } from "./settings";
@@ -82,8 +85,14 @@ const groupContextPatch: NavContextMenuPatchCallback = (children, { channel }: {
 /** Otherwise this would copy the phrase that the message is hidden in */
 const messageContextPatch: NavContextMenuPatchCallback = (children, { message }: { message?: Message; }) => {
     const result = message && readMessage(message);
+    const text = result?.kind === "text" ? result.text : message && waitingMessages.get(message.id)?.text;
     const item = findGroupChildrenByChildId("copy-text", children)?.find(child => child?.props?.id === "copy-text");
-    if (item && result?.kind === "text") item.props.action = () => copyWithToast(result.text);
+    if (item && text !== undefined) item.props.action = () => copyWithToast(text);
+    if (message && hasDetails(message)) children.push(
+        <Menu.MenuGroup>
+            <Menu.MenuItem id="vc-secure-chats-details" label={DETAILS} icon={ShieldIcon} action={() => openDetails(message)} />
+        </Menu.MenuGroup>
+    );
 };
 
 let removeEncoder: (() => void) | undefined;
@@ -130,15 +139,13 @@ export default definePlugin({
         useBadge: useAttention,
     },
 
-    /** Also in the text box, so that the message stays there if it can't be sent */
+    /** Everything is encrypted once Discord sends it, see outgoing.ts */
     async onBeforeMessageSend(channelId, message, _options, props) {
         // The text is still in the text box, so this would send it twice
         if (checking.has(channelId)) return { cancel: true };
         checking.add(channelId);
         try {
-            const encoded = await encodeOrRefuse({ channelId, content: message.content, hasStickerOrPoll: false, part: "any" });
-            // Long ones are split and encrypted once Discord sends them
-            if (encoded && encoded.rest === undefined) message.content = encoded.content;
+            await holdMessage(channelId, message);
         } catch {
             return { cancel: true };
         } finally {
@@ -169,7 +176,12 @@ export default definePlugin({
     },
 
     start() {
-        removeEncoder = addEncoder(encodeAndHide, channelId => isSecureChat(channelId) && !disabledChats.get(channelId));
+        removeEncoder = addEncoder(encodeAndHide, {
+            isEncrypting: channelId => isSecureChat(channelId) && !disabledChats.get(channelId),
+            mayEncrypt,
+            isOff: channelId => Boolean(disabledChats.get(channelId)),
+            open: (channelId, content) => isEncryptedText(content) ? getEngine()?.reopen(channelId, content)?.text : undefined
+        });
         FluxDispatcher.addInterceptor(interceptEvent);
         startSecureChats(openSecureChatModal);
     },

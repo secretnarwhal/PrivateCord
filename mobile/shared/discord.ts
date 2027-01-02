@@ -18,6 +18,8 @@ export interface Message {
     content: string;
     /** 0 for normal messages, 19 for replies, others for calls and the like */
     type: number;
+    /** Missing in messages that are shown for the first time. "SENDING" and "SEND_FAILED" only exist on this device */
+    state?: string;
     flags: number;
     author: { id: string; };
     timestamp: Date;
@@ -25,8 +27,6 @@ export interface Message {
     attachments: Attachment[];
     embeds: object[];
     messageReference?: { channel_id: string; message_id: string; };
-    /** Returns a changed copy */
-    set<Key extends "attachments" | "flags">(key: Key, value: Message[Key]): Message;
 }
 
 interface Command {
@@ -52,6 +52,9 @@ export const onModule = (path: string, callback: (exports: any, id: number) => v
 export const showToast = (text: string) => valenced.discord.actions.ToastActionCreators.open("PRIVATECORD", { text });
 
 type Changes = Partial<Pick<Message, "content" | "flags" | "attachments" | "embeds">>;
+
+/** Returns a changed copy, also of an object with a class */
+export const withChanges = <T extends object>(object: T, changes: Partial<T>): T => Object.assign(Object.create(Object.getPrototypeOf(object)), object, changes);
 
 /** Changes how a message is shown. This isn't dispatched, because Discord would save it to its database */
 export function showChanges(channelId: string, id: string, changes: Changes, store: "MessageStore" | "ReferencedMessageStore" = "MessageStore") {
