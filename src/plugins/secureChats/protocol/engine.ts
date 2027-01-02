@@ -14,6 +14,7 @@ import { addGroupKeys, addId, addSharedKeys, canFollow, Change, checkProof, choo
 import { acceptReply, Chat, createInit, createReply, hashInit, isFresh, NO_KEY_ID, readInit, readReply } from "./handshake";
 import { createRequest, decryptText, encryptText, hexToBytes, isHidden, MessageKey, parse, readFileHeader, readRequest, readText, startFile, toText, Type, Wanted } from "./messages";
 import { RawMessage } from "./raw";
+import { shorten } from "./short";
 
 export type { RawMessage };
 
@@ -931,7 +932,7 @@ export function createEngine(platform: Platform, userId: string, account: Accoun
         const count = posts.get(text) ?? 0;
         if (isStopped || inFlight.has(text) || count >= MAX_UNSEEN_POSTS) return Promise.resolve();
         inFlight.set(text, undefined);
-        return platform.post(channelId, text).then(() => {
+        return platform.post(channelId, shorten(text)).then(() => {
             inFlight.set(text, now());
             posts.set(text, count + 1);
             scheduleSync(channelId);

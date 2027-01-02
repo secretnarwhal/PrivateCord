@@ -7,7 +7,7 @@
 import { utf8ToBytes } from "@noble/hashes/utils.js";
 
 import { concat, fromBase64, id, MAGIC, read, toBase64, toHex, toUtf8, uint } from "./bytes";
-import { reveal } from "./carrier";
+import { isBare, reveal } from "./carrier";
 import { derive, hash, open, Random, seal } from "./crypto";
 
 const MAGIC_TEXT = toBase64(MAGIC);
@@ -43,7 +43,7 @@ export const toText = (bytes: Uint8Array) => {
     return text;
 };
 
-/** Returns undefined if the text isn't a message of this version. It can be base64 or invisible */
+/** Returns undefined if the text isn't a message of this version. It can be base64, short or invisible */
 export function parse(content: string): { type: number; bytes: Uint8Array; } | undefined {
     const text = reveal(content);
     if (!text.startsWith(MAGIC_TEXT)) return;
@@ -67,7 +67,7 @@ export const isEncryptedText = (content: string) => {
  */
 export const isHidden = (content: string) => {
     const message = parse(content);
-    return message !== undefined && message.type >= 0x10 && reveal(content) === content;
+    return message !== undefined && message.type >= 0x10 && isBare(content);
 };
 
 export const header = (type: number) => concat(MAGIC, uint(type, 1));

@@ -15,6 +15,7 @@ import { addQrCode, createQrCodes, readQrTransfer, writeTransfer } from "./devic
 import { ACCOUNT, Account, ChatRecord, createEngine, Engine, Platform, RawMessage } from "./engine";
 import { GroupChat, readGroupKey } from "./group";
 import { parse, Type } from "./messages";
+import { expand, shorten } from "./short";
 
 export const [ALICE, BOB, CAROL, DAVE, ERIN] = ["100000000000000001", "100000000000000002", "100000000000000003", "100000000000000004", "100000000000000005"];
 export const GROUP = "500";
@@ -22,7 +23,8 @@ export const names: Record<string, string> = { [ALICE]: "alice", [BOB]: "bob", [
 
 const drain = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)); };
 
-const hidden = (text: string) => hide(text, "👋", "dense") ?? text;
+/** Older versions see text that they don't know instead of short messages */
+const toView = ({ isOld }: Pick<Device, "isOld">, message: RawMessage) => isOld && expand(message.text) !== message.text ? { ...message, text: "." } : message;
 
 /** Whoever changes the text later edits it */
 const createMessage = ({ text: first, ...message }: RawMessage): RawMessage => {
@@ -62,11 +64,13 @@ export function createDiscord() {
     let count = 0;
     const timers: { time: number; resolve(value: unknown): void; }[] = [];
     const devices: Device[] = [];
+    /** Not each of them has a phrase */
+    const hidden = (text: string) => count % 3 && hide(text, "👋", "dense") || shorten(text);
 
     const send = (channelId: string, senderId: string, text: string, movedIds?: string[]) => {
         const message = createMessage({ id: String(BigInt(toSnowflake(now)) + BigInt(count++)), senderId, text, ...movedIds && { movedIds } });
         channels[channelId].log.push(message);
-        devices.filter(({ isOnline, userId, hides }) => isOnline && channels[channelId].userIds.includes(userId) && !hides(message)).forEach(({ engine }) => engine.onMessage(channelId, message));
+        devices.filter(({ isOnline, userId, hides }) => isOnline && channels[channelId].userIds.includes(userId) && !hides(message)).forEach(({ engine, ...device }) => engine.onMessage(channelId, toView(device, message)));
         return message;
     };
 
@@ -95,11 +99,11 @@ export function createDiscord() {
             save: async (name, value) => { disk[name] = structuredClone(value); },
             post: async (channelId, text) => {
                 if (!device.isOnline) throw new Error("Offline");
-                send(channelId, userId, text);
+                send(channelId, userId, device.isOld ? expand(text) : text);
             },
             fetch: async (channelId, after, limit, before) => {
                 const log = channels[channelId].log.filter(message => !device.hides(message) && (!after || BigInt(message.id) > BigInt(after)) && (!before || BigInt(message.id) < BigInt(before)));
-                return (after ? log.slice(0, limit) : log.slice(-limit)).reverse();
+                return (after ? log.slice(0, limit) : log.slice(-limit)).map(message => toView(device, message)).reverse();
             },
             exists: async (channelId, id) => channels[channelId].log.some(message => message.id === id),
             getChannel: channelId => {
@@ -174,6 +178,8 @@ export function createDiscord() {
 export interface Device {
     userId: string;
     isOnline: boolean;
+    /** Has a version that only knows the long form of messages */
+    isOld?: boolean;
     /** What a Discord that lies doesn't show here */
     hides(message: RawMessage): boolean;
     engine: Engine;

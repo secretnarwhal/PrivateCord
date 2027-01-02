@@ -10,8 +10,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { hide } from "./carrier";
+import { createVectors } from "./createVectors";
 import { describeDetails } from "./details";
 import { ReadResult } from "./engine";
+import { shorten } from "./short";
 import { getLabel } from "./texts";
 
 const opened = { epoch: 4, keyId: "k", time: 0, isOutdated: false, isWrongTime: false, isCopy: false };
@@ -37,6 +39,15 @@ test("details say who can read a message and what Discord has", () => {
     assert.equal(hidden.phrase, "Encrypted message");
     assert.equal(hidden.raw, raw);
     assert.doesNotMatch(JSON.stringify(hidden), /secret/);
+
+    // Messages without a phrase are shown as they are, and nobody sees one there
+    const text = createVectors().texts[0].message;
+    for (const content of [text, shorten(text)]) {
+        const { raw, rows, phrase } = describe({ content });
+        assert.equal(raw, content);
+        assert.equal(phrase, undefined);
+        assert.match(rows.at(-1)!.value, /random letters/);
+    }
 });
 
 test("nothing unencrypted is called encrypted", () => {

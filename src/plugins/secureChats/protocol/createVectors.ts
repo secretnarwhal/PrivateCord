@@ -18,6 +18,7 @@ import { createState, DmState, getOutbox, handle, rotate, start } from "./dm";
 import { createGroupKey, createHistory, createJoin, createPair, shareGroupKey } from "./group";
 import { acceptReply, Chat, createConfirm, createInit, createReply, getSafetyCode, NO_KEY_ID, readInit, Session } from "./handshake";
 import { createRequest, encryptText, hexToBytes, startFile, toText, Wanted } from "./messages";
+import { shorten } from "./short";
 
 /** Predictable, only for tests */
 export const createRandom = (name: string): Random => {
@@ -42,7 +43,7 @@ const describe = ({ epoch, keyId, root, secret, password }: Session) =>
 export const deriveKey = (password: string, salt: Uint8Array, iterations: number) =>
     new Uint8Array(pbkdf2Sync(password, salt, iterations, 32, "sha256"));
 
-export function createVectors() {
+const createMessages = () => {
     const passwordKey = deriveKey("correct horse", new TextEncoder().encode("vencord-baseconv-v1"), 100_000);
     const linkKey = createRandom("link key")(32);
     const aliceChat: Chat = { channelId: DM, userId: ALICE, partnerId: BOB, linkKey, passwordKey };
@@ -165,6 +166,26 @@ export function createVectors() {
             devicesForPair: createDevicesMessage(linkKey, BOB, GROUP, groupTransfer.chats[1].entries, createRandom("devices of a pair"), CAROL)
         },
         backup: { password: "a long backup password", file: toBase64(finishBackup(backupHead, backupKey, transfer, aliceRandom)) }
+    };
+};
+
+export function createVectors() {
+    const vectors = createMessages();
+    const { handshake, texts, group, join, pairWithProof, request, devices, groupTransfer } = vectors;
+    const messages = [
+        texts[0].message, texts[1].message, handshake.init, handshake.reply, handshake.confirm, request, join.reply, join.confirm, pairWithProof.message, groupTransfer.devicesForPair,
+        group.message, join.groupKey.message, group.shareByBob, join.groupHistory, join.message, devices
+    ];
+    const withoutMark = `.${devices.slice(8)}`;
+    return {
+        ...vectors,
+        short: messages.map(message => ({ message, content: shorten(message) })),
+        // These are no messages, although they look like one
+        notShort: [
+            ".hidden", ".EwThatIsSoLong", `.${"M".repeat(40)}`, withoutMark, `.${request.slice(8, -2)}`, `${shorten(texts[0].message)}=`, `${shorten(texts[0].message)} `, `${shorten(handshake.confirm)}AAAA`, shorten(group.message).slice(0, -4),
+            // A type that doesn't exist, and key number 0
+            `.Fw${shorten(texts[0].message).slice(3)}`, `.AQAAAACO${shorten(texts[0].message).slice(9)}`
+        ]
     };
 }
 

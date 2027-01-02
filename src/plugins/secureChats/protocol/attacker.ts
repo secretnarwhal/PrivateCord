@@ -8,7 +8,6 @@
 
 import assert from "node:assert/strict";
 
-import { fromBase64 } from "./bytes";
 import { createRandom } from "./createVectors";
 import { getLockKey } from "./dm";
 import { RawMessage } from "./engine";
@@ -64,7 +63,7 @@ export const forgeJoin = (discord: Discord, as: string, memberId: string, keyId 
     };
 };
 export const forgeAnswer = (discord: Discord, as: string, memberId: string) => {
-    const { init } = readJoin(fromBase64(getLog(discord, memberId, Type.Join).at(-1)!.text));
+    const { init } = readJoin(parse(getLog(discord, memberId, Type.Join).at(-1)!.text)!.bytes);
     const { session, bytes } = createReply({ channelId: GROUP, userId: as, partnerId: memberId }, undefined, readInit(init), createRandom(`forged ${forgeries++}`));
     discord.send(GROUP, as, createPair(as, memberId, bytes));
     return session;

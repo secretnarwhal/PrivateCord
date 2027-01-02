@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fromBase64, toHex } from "./bytes";
+import { toHex } from "./bytes";
 import { createRandom } from "./createVectors";
 import { ROTATE_AFTER_MS } from "./dm";
 import { ChatRecord } from "./engine";
@@ -264,7 +264,7 @@ test("only somebody who is in can let others in", async () => {
     await only(discord, devices, bob);
     // Carol wasn't let in, and is faster than Alice
     const random = createRandom("carol");
-    const wish = readJoin(fromBase64(discord.channels[GROUP].log.find(({ senderId, text }) => senderId === BOB && parse(text)?.type === Type.Join)!.text));
+    const wish = readJoin(parse(discord.channels[GROUP].log.find(({ senderId, text }) => senderId === BOB && parse(text)?.type === Type.Join)!.text)!.bytes);
     const { session, bytes } = createReply({ channelId: GROUP, userId: CAROL, partnerId: BOB }, undefined, readInit(wish.init), random);
     discord.send(GROUP, CAROL, createPair(CAROL, BOB, bytes));
     for (const replaces of [undefined, getGroup(alice).current]) {
@@ -328,7 +328,7 @@ test("every changed byte makes a message of the group invalid", async () => {
     const start = log.length;
     await discord.say(alice, GROUP, "x");
     const key = log.slice(start).find(({ text }) => parse(text)!.type === Type.GroupKey)!;
-    const bytes = fromBase64(key.text);
+    const { bytes } = parse(key.text)!;
     const message = readGroupKey(bytes, Type.GroupKey, GROUP, ALICE);
     discord.channels[GROUP].log = log.slice(0, start);
     const old = getKeyId(bob);
@@ -349,7 +349,7 @@ test("a key for somebody else can't be used as one for this user", async () => {
     await startGroup(discord, alice, bob, carol);
     const answers = discord.channels[GROUP].log.filter(({ text }) => parse(text)?.type === Type.Pair);
     const swap = (text: string, partnerId: string) => {
-        const bytes = fromBase64(text);
+        const { bytes } = parse(text)!;
         bytes.set(Uint8Array.from(partnerId === BOB ? [0x01, 0x63, 0x45, 0x78, 0x5d, 0x8a, 0, 2] : [0x01, 0x63, 0x45, 0x78, 0x5d, 0x8a, 0, 3]), 7);
         return toText(bytes);
     };
@@ -392,7 +392,7 @@ test("an answer without a proof isn't taken for an exchange that had one", async
     await discord.say(bob, GROUP, "hi");
     await discord.pass();
     const sent = discord.channels[GROUP].log.filter(({ senderId, text }) => senderId === BOB && parse(text)!.type === Type.Pair).at(-1)!;
-    const init = fromBase64(sent.text).slice(7 + 8 + 32);
+    const init = parse(sent.text)!.bytes.slice(7 + 8 + 32);
     const reply = createReply({ channelId: GROUP, userId: CAROL, partnerId: BOB }, undefined, readInit(init), createRandom("discord")).bytes;
     discord.send(GROUP, CAROL, createPair(CAROL, BOB, reply));
     discord.send(GROUP, CAROL, createPair(CAROL, BOB, reply, { epoch: 1, keyId: getKeyId(bob)!, secret: new Uint8Array(32) }));
@@ -417,7 +417,7 @@ test("a forged answer to a wish to join doesn't replace a key without a warning"
         void bob.engine.askToJoin(GROUP);
         await discord.pass(5000);
         // It doesn't matter what the tags say, because Discord can't read them
-        const init = readInit(readJoin(fromBase64(discord.channels[GROUP].log.at(-1)!.text)).init);
+        const init = readInit(readJoin(parse(discord.channels[GROUP].log.at(-1)!.text)!.bytes).init);
         const { session, bytes } = createReply({ channelId: GROUP, userId: ALICE, partnerId: BOB }, undefined, init, createRandom("discord"));
         discord.send(GROUP, ALICE, createPair(ALICE, BOB, bytes));
         const forged = createGroupKey({ channelId: GROUP, userId: ALICE, memberIds: [BOB], allowedIds: [ALICE, BOB], dmKeys: { [BOB]: session }, replaces: getGroup(bob).next }, createRandom("discord 2"));
@@ -677,7 +677,7 @@ test("old types of group keys are ignored", async () => {
     const [alice, bob] = devices;
     await startGroup(discord, alice, bob);
     const before = getKeyId(alice);
-    const key = fromBase64(discord.channels[GROUP].log.find(({ text }) => parse(text)?.type === Type.GroupKey)!.text);
+    const key = parse(discord.channels[GROUP].log.find(({ text }) => parse(text)?.type === Type.GroupKey)!.text)!.bytes;
     for (const type of [0x20, 0x21]) {
         const old = new Uint8Array(key);
         old[6] = type;
