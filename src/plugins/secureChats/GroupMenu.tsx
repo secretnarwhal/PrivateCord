@@ -19,7 +19,7 @@ import { ReactNode } from "react";
 import { DisabledWarning, TurnOff, useAction, VerifySection } from "./chatParts";
 import { GroupView, isSplit, Member } from "./protocol/engine";
 import { ASKS_AGAIN, describeCurrent, describeGroup, describeMember, describeNoAnswer, describeOffer, describeOther, HISTORY, isIn, needsAnswer, REMOVE, sortMembers, Tone } from "./protocol/texts";
-import { getEngine } from "./secureChats";
+import { getEngine, setups } from "./secureChats";
 import { ShieldIcon } from "./ShieldIcon";
 import { disabledChats, getDisplayName } from "./store";
 import { cl } from "./utils";
@@ -138,7 +138,7 @@ function PageFrame({ title, memberId, children, onBack }: { title: string; membe
 function LetInPage({ channelId, member: { id, state, wish }, open }: PersonProps) {
     const { isBusy, run } = useAction();
     const name = getDisplayName(id);
-    const letIn = (withHistory: boolean) => run(() => getEngine()!.letIn(channelId, id, withHistory, wish).then(() => open()));
+    const letIn = (withHistory: boolean) => run(() => setups.letIn(channelId, name, () => getEngine()!.letIn(channelId, id, withHistory, wish)).then(() => open()));
     return (
         <PageFrame title={`Let ${name} in?`} memberId={id} onBack={() => open()}>
             {state === "asks-again" && <ErrorCard className={cl("warning")}><Paragraph>{ASKS_AGAIN(name)}</Paragraph></ErrorCard>}
@@ -292,7 +292,7 @@ export function GroupMenu({ channelId, children }: { channelId: string; children
                     <Paragraph>{text}</Paragraph>
                 </div>
             </div>
-            {action === "start" && <Button className={Margins.top16} disabled={isBusy} onClick={run(() => engine.start(channelId))}>Encrypt this group</Button>}
+            {action === "start" && <Button className={Margins.top16} disabled={isBusy} onClick={run(() => setups.setUp(channelId, () => engine.start(channelId)))}>Encrypt this group</Button>}
             {action === "ask" && <Button className={Margins.top16} disabled={isBusy} onClick={run(() => engine.askToJoin(channelId))}>Ask to be let in</Button>}
             {!view.hasChat && <OtherChats channelId={channelId} view={view} />}
             {view.state !== "none" && <DisabledWarning channelId={channelId} />}
@@ -311,7 +311,7 @@ export function GroupMenu({ channelId, children }: { channelId: string; children
                     <Heading tag="h4" className={cl("section-title")}>{describeNoAnswer(view).title}</Heading>
                     <Paragraph className={Margins.bottom8}>{describeNoAnswer(view).text}</Paragraph>
                     <div className={cl("choices")}>
-                        {view.state !== "removed" && view.canStart && <Button variant="secondary" size="small" disabled={isBusy} onClick={run(() => engine.start(channelId))}>Start a new secure chat</Button>}
+                        {view.state !== "removed" && view.canStart && <Button variant="secondary" size="small" disabled={isBusy} onClick={run(() => setups.setUp(channelId, () => engine.start(channelId)))}>Start a new secure chat</Button>}
                         <Button variant="dangerSecondary" size="small" onClick={() => disabledChats.set(channelId, true)}>Turn encryption off here</Button>
                     </div>
                 </section>

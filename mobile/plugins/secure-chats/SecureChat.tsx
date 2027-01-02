@@ -10,7 +10,8 @@ import { openLongSheet } from "../../shared/sheets";
 import { Action, Body, Chat, Code, OffWarning, Title, TurnOff } from "./chatParts";
 import { GroupMenu } from "./GroupMenu";
 import { PhrasesEntry } from "./Phrases";
-import { getChatName, getEngine, hasLoadFailed, useEngine } from "./secureChats";
+import { getChatName, getEngine, hasLoadFailed, setups, useEngine } from "./secureChats";
+import { SetupProgress } from "./SetupProgress";
 
 function Dm(chat: Chat) {
     const { channelId } = chat;
@@ -18,7 +19,7 @@ function Dm(chat: Chat) {
     const record = engine.getRecord(channelId);
     const state = record?.dm;
     const name = getChatName(channelId);
-    const start = () => engine.start(channelId);
+    const start = () => setups.setUp(channelId, () => engine.start(channelId));
 
     if (state?.offer) {
         const { offer } = state;
@@ -66,15 +67,18 @@ function Dm(chat: Chat) {
 }
 
 function SecureChat(chat: Chat) {
-    const { View } = valenced.react.ReactNative;
+    const { React, ReactNative: { View } } = valenced.react;
     const engine = useEngine();
+    const setup = setups.get(chat.channelId);
+    React.useEffect(() => () => setups.close(chat.channelId), []);
     const channel = valenced.discord.flux.Stores.ChannelStore.getChannel(chat.channelId);
     return (
         <View style={{ padding: 16, gap: 12 }}>
             {!channel?.isDM() && !channel?.isGroupDM() ? <Body>Only direct messages and groups can have a secure chat.</Body>
                 : !engine ? <Body>{hasLoadFailed() ? "Your keys couldn't be loaded, so nothing is sent in direct messages and groups. Restart Discord to try again." : "Loading…"}</Body>
                     : <>
-                        {!channel.isDM() ? <GroupMenu {...chat} /> : (
+                        {setup && <SetupProgress {...setup} />}
+                        {setup?.state === "running" ? null : !channel.isDM() ? <GroupMenu {...chat} /> : (
                             <>
                                 {engine.isSecure(chat.channelId) && <OffWarning {...chat} />}
                                 <Dm {...chat} />

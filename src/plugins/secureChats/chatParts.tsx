@@ -15,7 +15,7 @@ import { showToast, useState } from "@webpack/common";
 import { DmState } from "./protocol/dm";
 import { getSafetyCode } from "./protocol/handshake";
 import { describeFailure } from "./protocol/texts";
-import { getEngine } from "./secureChats";
+import { getEngine, prepareSend, setups } from "./secureChats";
 import { disabledChats } from "./store";
 import { cl } from "./utils";
 
@@ -37,10 +37,14 @@ export function useAction() {
 export function DisabledWarning({ channelId }: { channelId: string; }) {
     disabledChats.use();
     if (!disabledChats.get(channelId)) return null;
+    const turnOn = () => {
+        disabledChats.remove(channelId);
+        setups.setUp(channelId, () => prepareSend(channelId));
+    };
     return (
         <ErrorCard className={cl("warning")}>
             <Paragraph className={Margins.bottom8}>You turned encryption off in this chat. Discord can read what you send.</Paragraph>
-            <Button size="small" onClick={() => disabledChats.remove(channelId)}>Turn on</Button>
+            <Button size="small" onClick={turnOn}>Turn on</Button>
         </ErrorCard>
     );
 }

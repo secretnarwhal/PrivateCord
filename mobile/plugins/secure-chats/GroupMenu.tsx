@@ -8,7 +8,7 @@ import { GroupView, isSplit, Member } from "../../../src/plugins/secureChats/pro
 import { ASKS_AGAIN, describeCurrent, describeGroup, describeMember, describeNoAnswer, describeOffer, describeOther, HISTORY, isIn, needsAnswer, REMOVE, sortMembers, Tone } from "../../../src/plugins/secureChats/protocol/texts";
 import { Action, Body, Chat, Code, OffWarning, Title, TurnOff } from "./chatParts";
 import { PhrasesEntry } from "./Phrases";
-import { getDisplayName, getEngine, getUser } from "./secureChats";
+import { getDisplayName, getEngine, getUser, setups } from "./secureChats";
 
 interface Page {
     kind: "person" | "let-in" | "remove";
@@ -164,7 +164,7 @@ function PageFrame({ title, memberId, children, onBack }: { title: string; membe
 function LetInPage({ channelId, member: { id, state, wish }, open }: PersonProps) {
     const { Text } = valenced.discord.design.Design;
     const name = getDisplayName(id);
-    const letIn = (withHistory: boolean) => () => getEngine()!.letIn(channelId, id, withHistory, wish).then(() => open());
+    const letIn = (withHistory: boolean) => () => setups.letIn(channelId, name, () => getEngine()!.letIn(channelId, id, withHistory, wish)).then(() => open());
     return (
         <PageFrame title={`Let ${name} in?`} memberId={id} onBack={() => open()}>
             {state === "asks-again" && <StatusText text={ASKS_AGAIN(name)} tone="warning" />}
@@ -315,7 +315,7 @@ export function GroupMenu(chat: Chat) {
                     <Body>{text}</Body>
                 </View>
             </View>
-            {action === "start" && <Action text="Encrypt this group" onPress={() => engine.start(channelId)} />}
+            {action === "start" && <Action text="Encrypt this group" onPress={() => setups.setUp(channelId, () => engine.start(channelId))} />}
             {action === "ask" && <Action text="Ask to be let in" onPress={() => engine.askToJoin(channelId)} />}
             {!view.hasChat && <OtherChats channelId={channelId} view={view} />}
             {view.state !== "none" && <OffWarning {...chat} />}
@@ -327,7 +327,7 @@ export function GroupMenu(chat: Chat) {
                 <>
                     <Title>{describeNoAnswer(view).title}</Title>
                     <Body>{describeNoAnswer(view).text}</Body>
-                    {view.state !== "removed" && view.canStart && <Action text="Start a new secure chat" variant="secondary" onPress={() => engine.start(channelId)} />}
+                    {view.state !== "removed" && view.canStart && <Action text="Start a new secure chat" variant="secondary" onPress={() => setups.setUp(channelId, () => engine.start(channelId))} />}
                     <Button text="Turn encryption off here" variant="secondary" onPress={() => setOff(true)} />
                 </>
             )}
