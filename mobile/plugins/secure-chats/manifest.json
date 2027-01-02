@@ -5,7 +5,7 @@
     "description": "Encrypts direct messages and groups, with files, without a password. Works together with SecureChats on desktop. Start with Chat Tray or /secure.",
     "author": "secretnarwhal (https://github.com/secretnarwhal/PrivateCord \"PrivateCord\")",
     "icon": "ShieldIcon",
-    "version": "1.0.3",
+    "version": "1.1.0",
     "dependencies": {
         "valenced.api": { "version": ">=1 <2" },
         "discord": { "version": "*" }

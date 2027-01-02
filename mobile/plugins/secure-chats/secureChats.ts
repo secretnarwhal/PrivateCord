@@ -8,13 +8,17 @@ import { fromBase64, toBase64 } from "../../../src/plugins/secureChats/protocol/
 import { getSendKey } from "../../../src/plugins/secureChats/protocol/dm";
 import { ACCOUNT, createEngine, Engine, EngineEvent, Platform, RawMessage, SendKey, WRONG_TIME_MS } from "../../../src/plugins/secureChats/protocol/engine";
 import { isHidden, MessageKey, parse, startFile } from "../../../src/plugins/secureChats/protocol/messages";
-import { getLabel } from "../../../src/plugins/secureChats/protocol/texts";
+import { describeAttention, getLabel, needsAnswer } from "../../../src/plugins/secureChats/protocol/texts";
 import { Message, onModule, showToast } from "../../shared/discord";
 import type { DecryptedFile, Once } from "../../shared/encryptedMedia";
 import { fromJson, toJson } from "./json";
 import { callNative, callNativeSync } from "./native";
 
 interface Options {
+    /** Resolves once isOff knows the settings */
+    ready(): Promise<unknown>;
+    /** Whether the user turned encryption off in this chat */
+    isOff(channelId: string): boolean;
     /** There is a key now, so encryption has to be on again */
     onSecured(channelId: string): void;
     /** Something changed */
@@ -23,6 +27,8 @@ interface Options {
 
 const SUPPRESS_NOTIFICATIONS = 1 << 12;
 const HTTP_TIMEOUT_MS = 60_000;
+/** Others may have answered by then */
+const WANTS_IN_DELAY_MS = 5000;
 const HTTP_UTILS = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
 
 let options: Options;
@@ -60,20 +66,27 @@ const getPrivateChannel = (channelId: string) => {
     return channel?.isDM() || channel?.isGroupDM() ? channel : undefined;
 };
 
-const getUserName = (id: string): string => getStores().UserStore.getUser(id)?.username ?? id;
+export const getUser = (id: string) => getStores().UserStore.getUser(id);
 
-export const getNames = (ids: string[]) => ids.map(getUserName).join(", ");
+/** The name that Discord shows for somebody in DMs and groups */
+export function getDisplayName(id: string): string {
+    const user = getUser(id);
+    return getStores().RelationshipStore.getNickname?.(id) || user?.globalName || user?.username || "Somebody";
+}
 
 export function getChatName(channelId: string): string {
     const channel = getPrivateChannel(channelId);
-    return channel?.name || (channel ? getNames(channel.recipients) : channelId);
+    if (!channel) return channelId;
+    if (channel.isDM()) return getUser(channel.recipients[0])?.username ?? channel.recipients[0];
+    return channel.name || channel.recipients.map(getDisplayName).join(", ");
 }
 
 const NOTICES: Partial<Record<EngineEvent, (name: string) => string>> = {
     warning: name => `${name}'s key changed. Nothing is sent there until you decide, with Secure chat in the tray or /secure`,
     asked: name => `${name} wants to start a secure chat. Answer with Secure chat in the tray or /secure`,
     established: name => `New messages with ${name} are encrypted`,
-    "group-secured": name => `${name} is encrypted now. Secure chat in the tray shows who can't read new messages`,
+    "group-secured": name => `${name} is encrypted now. Secure chat in the tray shows who can read new messages`,
+    "let-in": name => `You were let into ${name}. You can read and write encrypted messages there now`,
     failed: () => "A message of the key exchange couldn't be sent. SecureChats tries again later"
 };
 
@@ -99,16 +112,28 @@ const createPlatform = (userId: string, saves = { last: Promise.resolve() as Pro
         const channel = getPrivateChannel(channelId);
         return channel && { isGroup: channel.isGroupDM(), userIds: channel.recipients, lastMessageId: channel.lastMessageId ?? undefined };
     },
+    getChannelIds: () => (getStores().ChannelStore.getSortedPrivateChannels?.() ?? []).map(({ id }: { id: string; }) => id),
+    isOff: channelId => options.isOff(channelId),
     getDm: partnerId => getStores().ChannelStore.getDMFromUserId(partnerId),
     mustAsk: (channelId, partnerId) => !getStores().RelationshipStore.isFriend(partnerId)
         && !getStores().MessageStore.getMessages(channelId)._array.some(({ author }: Message) => author.id === userId),
-    onEvent(channelId, event) {
+    onEvent(channelId, event, memberId) {
         if (event === "established" || event === "secured") options.onSecured(channelId);
+        if (event === "wants-in") {
+            setTimeout(() => showWantsIn(channelId, memberId!), WANTS_IN_DELAY_MS);
+            return;
+        }
         const notice = NOTICES[event]?.(getChatName(channelId));
         if (notice) showToast(notice);
     },
     onError: logError
 });
+
+function showWantsIn(channelId: string, memberId: string) {
+    const member = engine?.getGroupView(channelId).members.find(({ id }) => id === memberId);
+    if (!member || !needsAnswer(member, "in") || options.isOff(channelId)) return;
+    showToast(`${getDisplayName(memberId)} wants to join ${getChatName(channelId)}. Answer with Secure chat in the tray or /secure`);
+}
 
 /** Rejects if the keys can't be loaded, so that nothing is sent without them by accident */
 function load(): Promise<Engine> {
@@ -118,7 +143,7 @@ function load(): Promise<Engine> {
 
     unload();
     loadingId = userId;
-    const current: Promise<Engine> = Promise.resolve().then(() => callNative("load-keys", userId)).then((saved: Record<string, string>) => {
+    const current: Promise<Engine> = options.ready().then(() => callNative("load-keys", userId)).then((saved: Record<string, string>) => {
         const { [ACCOUNT]: account = {}, ...chats } = Object.fromEntries(Object.entries(saved).map(([name, text]) => [name, fromJson(text)]));
         const loaded = createEngine(createPlatform(userId), userId, account, chats);
         if (loading !== current) {
@@ -239,6 +264,12 @@ export function useEngine() {
     return engine;
 }
 
+/** What the user has to answer in this chat */
+export function useAttention(channelId: string) {
+    const loaded = useEngine();
+    return loaded && !options.isOff(channelId) ? describeAttention(loaded.getAttention(channelId)) : undefined;
+}
+
 export const isSecureChat = (channelId: string) => engine?.isSecure(channelId) ?? false;
 
 /** Whether the user has to decide something before messages can be sent */
@@ -282,7 +313,7 @@ export function decryptChatFile(message: Message, { id, getUrl }: { id: string; 
         const key = engine?.openFile(message.channel_id, message.author.id, fromBase64(sealed.head), getMessageTime(message));
         if (!key || key === "missing") return;
         return once(sealed.sealedName, () => callNative("decrypt-file", sealed.sealedName, ...toNativeKey(key))).then(opened =>
-            opened && { file: opened.file, label: getLabel({ ...key, time: opened.time, isWrongTime: isWrongTime(message, opened.time) }) }
+            opened && { file: opened.file, label: getLabel({ ...key, time: opened.time, isWrongTime: isWrongTime(message, opened.time) }, getDisplayName) }
         );
     });
 }

@@ -4,89 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { DmState } from "../../../src/plugins/secureChats/protocol/dm";
-import { getSafetyCode, NO_KEY_ID } from "../../../src/plugins/secureChats/protocol/handshake";
+import { NO_KEY_ID } from "../../../src/plugins/secureChats/protocol/handshake";
 import { WARNINGS } from "../../../src/plugins/secureChats/protocol/texts";
-import { showToast } from "../../shared/discord";
 import { openSheet } from "../../shared/sheets";
-import { getChatName, getEngine, getNames, hasLoadFailed, useEngine } from "./secureChats";
-
-interface Chat {
-    channelId: string;
-    useIsOff(): boolean;
-    setOff(value: boolean): void;
-}
-
-const CODE_COLUMNS = 4;
-
-const Body = ({ children }: { children: React.ReactNode; }) => {
-    const { Text } = valenced.discord.design.Design;
-    return <Text variant="text-md/medium" color="text-default">{children}</Text>;
-};
-
-const Title = ({ children, color = "text-default" }: { children: React.ReactNode; color?: string; }) => {
-    const { Text } = valenced.discord.design.Design;
-    return <Text variant="heading-lg/bold" color={color}>{children}</Text>;
-};
-
-/** Can't be pressed again while it is still working */
-function Action({ text, variant, onPress }: { text: string; variant?: string; onPress(): Promise<unknown>; }) {
-    const { Button } = valenced.discord.design.Design;
-    const [isBusy, setIsBusy] = valenced.react.React.useState(false);
-    const press = () => {
-        setIsBusy(true);
-        onPress().catch(error => {
-            console.error("SecureChats", error);
-            showToast("That didn't work. Check your connection and try again");
-        }).then(() => setIsBusy(false));
-    };
-    return <Button text={text} variant={variant} loading={isBusy} disabled={isBusy} onPress={press} />;
-}
-
-function OffWarning({ useIsOff, setOff }: Chat) {
-    const { Button } = valenced.discord.design.Design;
-    if (!useIsOff()) return null;
-    return (
-        <>
-            <Body>You turned encryption off in this chat. Discord can read what you send.</Body>
-            <Button text="Turn encryption on" onPress={() => setOff(false)} />
-        </>
-    );
-}
-
-/** Also for chats without a key, because anybody can write something that looks encrypted */
-function TurnOff({ useIsOff, setOff }: Chat) {
-    const { Button } = valenced.discord.design.Design;
-    if (useIsOff()) return null;
-    return (
-        <>
-            <Body>If you don't want to encrypt this chat, you can turn that off. Discord can read what you send then.</Body>
-            <Button text="Turn encryption off here" variant="secondary" onPress={() => setOff(true)} />
-        </>
-    );
-}
-
-function Code({ channelId, state, name }: { channelId: string; state: DmState; name: string; }) {
-    const { Text } = valenced.discord.design.Design;
-    const { View } = valenced.react.ReactNative;
-    const session = state.session!;
-    const groups = getSafetyCode(session).split(" ");
-    const lines = Array.from({ length: Math.ceil(groups.length / CODE_COLUMNS) }, (_, i) => groups.slice(i * CODE_COLUMNS, (i + 1) * CODE_COLUMNS).join("  "));
-    return (
-        <>
-            <Title>Code of key {session.epoch}</Title>
-            <Body>
-                {state.isVerified
-                    ? "You compared the code of this chat. It changes with every new key, and the chat stays verified."
-                    : `Compare this code with ${name}, best in person or in a call, and not in this chat. If both of you see the same one, nobody is in between.`}
-            </Body>
-            <View style={{ alignItems: "center", gap: 4, paddingVertical: 8 }}>
-                {lines.map(line => <Text key={line} variant="text-lg/medium" color="text-default" style={{ fontFamily: "monospace" }}>{line}</Text>)}
-            </View>
-            {!state.isVerified && <Action text="The codes are the same" onPress={() => getEngine()!.verify(channelId, session.keyId)} />}
-        </>
-    );
-}
+import { Action, Body, Chat, Code, OffWarning, Title, TurnOff } from "./chatParts";
+import { GroupMenu } from "./GroupMenu";
+import { getChatName, getEngine, hasLoadFailed, useEngine } from "./secureChats";
 
 function Dm(chat: Chat) {
     const { channelId } = chat;
@@ -141,33 +64,6 @@ function Dm(chat: Chat) {
     );
 }
 
-function Group(chat: Chat) {
-    const { channelId } = chat;
-    const engine = getEngine()!;
-    const group = engine.getRecord(channelId)?.group;
-    const start = () => engine.start(channelId).then(result => {
-        if (result === "no-members") showToast("Start a secure chat with at least one person in this group first");
-    });
-
-    if (!group?.isSecure) return (
-        <>
-            <Body>Everybody who has a secure chat with you gets a key for this group. People who join or leave get no access to what was written before or after.</Body>
-            <Action text="Encrypt this group" onPress={start} />
-        </>
-    );
-
-    const session = group.state?.session;
-    const recipients: string[] = valenced.discord.flux.Stores.ChannelStore.getChannel(channelId)?.recipients ?? [];
-    const without = recipients.filter(id => !session?.readerIds.includes(id));
-    return (
-        <>
-            <Title>Encrypted</Title>
-            <Body>{session ? `Everybody uses key ${session.epoch}.` : "This device doesn't have the newest key. Others are asked for it, and a new one is made when you write."}</Body>
-            {session && without.length > 0 && <Body>Can't read new messages: {getNames(without)}. They need SecureChats and a secure chat with somebody in this group.</Body>}
-        </>
-    );
-}
-
 function SecureChat(chat: Chat) {
     const { View } = valenced.react.ReactNative;
     const engine = useEngine();
@@ -177,9 +73,13 @@ function SecureChat(chat: Chat) {
             {!channel?.isDM() && !channel?.isGroupDM() ? <Body>Only direct messages and groups can have a secure chat.</Body>
                 : !engine ? <Body>{hasLoadFailed() ? "Your keys couldn't be loaded, so nothing is sent in direct messages and groups. Restart Discord to try again." : "Loading…"}</Body>
                     : <>
-                        {engine.isSecure(chat.channelId) && <OffWarning {...chat} />}
-                        {channel.isDM() ? <Dm {...chat} /> : <Group {...chat} />}
-                        {engine.isSecure(chat.channelId) && <TurnOff {...chat} />}
+                        {!channel.isDM() ? <GroupMenu {...chat} /> : (
+                            <>
+                                {engine.isSecure(chat.channelId) && <OffWarning {...chat} />}
+                                <Dm {...chat} />
+                                {engine.isSecure(chat.channelId) && <TurnOff {...chat} />}
+                            </>
+                        )}
                     </>}
         </View>
     );
