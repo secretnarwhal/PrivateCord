@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Attachment, Message, onModule, showChanges, showToast } from "./discord";
+import { Attachment, Message, onModule, showChanges, showToast, withChanges } from "./discord";
 import { shared } from "./encryptionPlugins";
 
 interface Options<Key> {
@@ -63,7 +63,7 @@ const DISCORD_FILE = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)
 
 const isSealed = ({ filename, url }: Attachment) => filename.endsWith(EXTENSION) && url.startsWith("https:");
 
-const getSealedFiles = ({ attachments }: Message) => attachments.filter(isSealed);
+export const getSealedFiles = ({ attachments }: Message) => attachments.filter(isSealed);
 
 const getLinks = (text: string) => {
     const links = Array.from(text.matchAll(LINK)).filter(([, bracket]) => !bracket).map(([, , url]) => url.replace(/[.,!?)\]}'"]+$/, ""));
@@ -169,8 +169,7 @@ export function startMedia<Key>({ cleanup, callNative, isEverySiteAllowed, canOp
             loadSpinner();
             const attachments = message.attachments.map((attachment, i) => getShownFile(attachment, shown.attachments[i]));
             const isVoiceMessage = attachments.some(({ id }) => (results.get(id) as DecryptedFile | undefined)?.waveform);
-            const changed = shown.set("attachments", attachments);
-            return isVoiceMessage ? changed.set("flags", changed.flags | IS_VOICE_MESSAGE) : changed;
+            return withChanges(shown, { attachments, flags: isVoiceMessage ? shown.flags | IS_VOICE_MESSAGE : shown.flags });
         } catch (error) {
             console.error("PrivateCord", error);
             return shown;

@@ -76,7 +76,7 @@ export class AttachmentError extends Error { }
 interface Props {
     message: Message;
     /** Resolves with nothing if another plugin shows this file */
-    decrypt(bytes: Uint8Array): Promise<DecryptedAttachment & { label?: string; } | undefined>;
+    decrypt(bytes: Uint8Array, id: string): Promise<DecryptedAttachment & { label?: string; } | undefined>;
     /** Tries again when it changes */
     keysId: string;
     enabled: boolean;
@@ -146,7 +146,7 @@ export function EncryptedAttachments({ message, decrypt, keysId, enabled, isQuie
         encrypted.forEach(async ({ id, url }) => {
             let item: Item = null;
             try {
-                const dec = await decrypt(await fetchAttachmentBytes(url));
+                const dec = await decrypt(await fetchAttachmentBytes(url), id);
                 if (cancelled) return;
                 if (dec) {
                     const { filename, mimeType, label } = dec;
