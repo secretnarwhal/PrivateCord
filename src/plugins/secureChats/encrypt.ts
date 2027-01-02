@@ -12,6 +12,7 @@ import { Encoded, holdText, isHeld, Outgoing, refuse } from "./outgoing";
 import { getPhrase, reveal } from "./protocol/carrier";
 import { SendKey } from "./protocol/engine";
 import { isEncryptedText, MAX_TEXT_BYTES } from "./protocol/messages";
+import { shorten } from "./protocol/short";
 import { splitFirst } from "./protocol/split";
 import { UNREAD } from "./protocol/texts";
 import { openSecureChatModal } from "./SecureChat";
@@ -108,7 +109,7 @@ export async function hideText({ channelId, content, editedId, isScheduled }: Ou
     const text = reveal(encrypted);
     // Edited messages and failed ones that are sent again keep their phrase
     const before = editedId ? MessageStore.getMessage(channelId, editedId)?.content : content;
-    return isScheduled ? text : await getDelivery()?.hide({ channelId, text, editedId, phrase: before && getPhrase(before) }) ?? text;
+    return isScheduled ? shorten(text) : await getDelivery()?.hide({ channelId, text, editedId, phrase: before && getPhrase(before) }) ?? shorten(text);
 }
 
 /** Resolves with false if this isn't a secure chat. Rejects if the file may not be uploaded */

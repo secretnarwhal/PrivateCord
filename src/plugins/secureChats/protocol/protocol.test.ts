@@ -20,6 +20,7 @@ import { addQrCode, createDevicesMessage, createQrCodes, isPairOf, MAX_ENTRIES, 
 import { checkProof, createGroup, createGroupKey, createHistory, createJoin, createPair, handleGroupKey, handleGroupShare, hasJoinKey, openGroupKey, openHistory, readGroupKey, readHistory, readJoin, readPair, shareGroupKey } from "./group";
 import { acceptReply, createInit, createReply, NO_KEY_ID, readInit } from "./handshake";
 import { decryptText, encryptText, isHidden, MAX_LENGTH, MessageKey, parse, readFileHeader, toText } from "./messages";
+import { shorten } from "./short";
 
 const directory = dirname(process.argv[1]);
 const load = (name: string) => JSON.parse(readFileSync(join(directory, name), "utf8"));
@@ -187,6 +188,16 @@ test("texts are bound to the person, chat, key and edited message", () => {
     assert.throws(() => encryptText("a".repeat(1500), 5, key, place, random));
 });
 
+test("the short forms are the ones of the vectors", () => {
+    for (const { message, content } of vectors.short) {
+        assert.equal(content[0], ".");
+        assert.equal(content.slice(1).replace(/=+$/, ""), message.slice(8).replace(/=+$/, ""));
+        assert.equal(shorten(message), content);
+        assert.deepEqual(parse(content), parse(message));
+    }
+    for (const content of vectors.notShort) assert.equal(parse(content), undefined, content);
+});
+
 test("the old and the new format can't be mixed up", () => {
     const old = toBase64(createRandom("old")(60));
     assert.equal(parse(old), undefined);
@@ -196,6 +207,8 @@ test("the old and the new format can't be mixed up", () => {
     const ENCRYPTED = /^(?:[\w+/-]{4}){9,}(?:[\w+/-]{4}|[\w+/-]{3}=|[\w+/-]{2}==)$/;
     assert.match(vectors.texts[0].message, ENCRYPTED);
     assert.match(vectors.handshake.init, ENCRYPTED);
+    // EncryptDMs doesn't try its passwords with the short ones, here and in all versions of the desktop plugin
+    for (const { content } of vectors.short) for (const pattern of [ENCRYPTED, /^[\w+/=-]{36,}$/, /^[A-Za-z0-9+/]+=*$/]) assert.doesNotMatch(content, pattern);
 });
 
 const groupSetup = () => {

@@ -8,6 +8,7 @@ import { getPhrase, reveal } from "../../../src/plugins/secureChats/protocol/car
 import { describeDetails, Opened } from "../../../src/plugins/secureChats/protocol/details";
 import { isEncryptedText, MAX_TEXT_BYTES } from "../../../src/plugins/secureChats/protocol/messages";
 import { defaultPhrases, PhraseSettings } from "../../../src/plugins/secureChats/protocol/phrases";
+import { shorten } from "../../../src/plugins/secureChats/protocol/short";
 import { splitFirst } from "../../../src/plugins/secureChats/protocol/split";
 import { DETAILS, ENCRYPTED_LABEL, getLabel, PLAIN, PROBLEMS, UNREAD, UNUSUAL_LABEL } from "../../../src/plugins/secureChats/protocol/texts";
 import { addCommand, ENCRYPTED, onModule, showToast, withChanges } from "../../shared/discord";
@@ -151,7 +152,7 @@ export default plugin<Settings>({
         const hideText = (channelId: string, content: string, encrypted: string, editedId?: string) => {
             const text = reveal(encrypted);
             const phrase = editedId ? phrases.get(editedId) : getPhrase(content);
-            return getDelivery()?.hide({ channelId, text, editedId, phrase }) ?? Promise.resolve(text);
+            return getDelivery()?.hide({ channelId, text, editedId, phrase }) ?? Promise.resolve(shorten(text));
         };
 
         /** Resolves with nothing if this isn't a secure chat. This doesn't use async functions, because Hermes can lose what they return or throw */

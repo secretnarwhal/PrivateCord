@@ -5,12 +5,13 @@
  */
 
 // Discord can remove invisible characters, and that can change at any time. So everything that is sent hidden is compared with
-// what Discord made of it. If the message isn't in there anymore, it's replaced with the normal text at once, and the next one is hidden in another way
+// what Discord made of it. If the message isn't in there anymore, it's replaced with the short base64 text at once, and the next one is hidden in another way
 
 import { getTime, toBase64, toSnowflake } from "./bytes";
-import { hide, isSingle, Method, METHODS, reveal } from "./carrier";
+import { hide, isBare, isSingle, Method, METHODS, reveal } from "./carrier";
 import { isEncryptedText } from "./messages";
 import { DEFAULT_PHRASE, getNextPhrases, getPhraseProblem, PhraseSettings } from "./phrases";
+import { shorten } from "./short";
 
 /** From Discord's servers, or from an event */
 export interface SentMessage {
@@ -188,9 +189,10 @@ export function createDelivery(platform: DeliveryPlatform, userId: string, saved
         const { channelId, messageId, text, withPing } = entry;
         const running = repairs.get(messageId!);
         if (running) return running;
+        const short = shorten(text);
         const allowedMentions = withPing !== undefined && { allowed_mentions: { parse: [], replied_user: withPing } };
-        const result = platform.edit(channelId, messageId!, { content: text, ...allowedMentions }).then(({ content }) => {
-            if (content !== text) throw new Error("Discord changed an encrypted message");
+        const result = platform.edit(channelId, messageId!, { content: short, ...allowedMentions }).then(({ content }) => {
+            if (content !== short) throw new Error("Discord changed an encrypted message");
             drop(entry);
         }).catch(error => {
             if (!isGone(error)) throw error;
@@ -209,7 +211,7 @@ export function createDelivery(platform: DeliveryPlatform, userId: string, saved
         const text = reveal(content);
         const arrived = entries.find(entry => entry.text === text);
         if (arrived) {
-            if (content === text) return dropUnsent(arrived);
+            if (isBare(content)) return dropUnsent(arrived);
             // The servers could still have something else than what they just said, so this is only believed once it was loaded again
             if (isFetched || content.length <= (state.methods[arrived.method]?.worked ?? 0)) {
                 noteResult(arrived, true);
@@ -281,7 +283,7 @@ export function createDelivery(platform: DeliveryPlatform, userId: string, saved
     const isUnsure = () => state.pending.filter(({ sentAt }) => platform.now() - sentAt > UNKNOWN_MS).length >= MAX_UNKNOWN;
 
     return {
-        /** Resolves with what to send instead of the base64 text, or with that text if it can't be hidden. Never rejects */
+        /** Resolves with what to send instead of the base64 text, or with its short form if it can't be hidden. Never rejects */
         hide({ channelId, text, editedId, phrase }: Outgoing): Promise<string> {
             // Otherwise that could replace the edit
             return Promise.resolve(editedId && repairs.get(editedId)).then(() => {
@@ -291,10 +293,10 @@ export function createDelivery(platform: DeliveryPlatform, userId: string, saved
 
                 const phrases = platform.getPhrases();
                 const isRefused = state.pending.some(entry => entry.channelId === channelId && entry.hasFailed);
-                if (isStopped || !phrases.isOn || !isEncryptedText(text) || isRefused || isUnsure()) return text;
+                if (isStopped || !phrases.isOn || !isEncryptedText(text) || isRefused || isUnsure()) return shorten(text);
                 const isKept = phrase !== undefined && !getPhraseProblem(phrase);
                 const chosen = choose(text, [...isKept ? [phrase] : [], ...getNextPhrases(phrases, state.lastPhrase), DEFAULT_PHRASE]);
-                if (!chosen) return text;
+                if (!chosen) return shorten(text);
 
                 const after = platform.getLastMessageId(channelId) ?? toSnowflake(platform.now() - MAX_DELAY_MS);
                 const entry: Pending = { channelId, text, content: chosen.content, method: chosen.method, sentAt: platform.now(), after, messageId: editedId };
@@ -308,7 +310,7 @@ export function createDelivery(platform: DeliveryPlatform, userId: string, saved
                 }, error => {
                     platform.onError(error);
                     state.pending = state.pending.filter(it => it !== entry);
-                    return text;
+                    return shorten(text);
                 });
             });
         },
