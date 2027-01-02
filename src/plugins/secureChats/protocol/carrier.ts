@@ -8,6 +8,7 @@
 // Discord can remove invisible characters, so whoever sends with this has to compare what arrived, see delivery.ts
 
 import { fromBase64, MAGIC, toBase64 } from "./bytes";
+import { expand } from "./short";
 
 /** In UTF-16 units. Discord doesn't say how it counts, and this is the strictest way */
 export const MAX_LENGTH = 2000;
@@ -110,8 +111,13 @@ function find(content: string): Found | undefined {
     }
 }
 
-/** Returns the base64 text that is hidden in a message, or the message itself if there is none */
-export const reveal = (content: string) => (find(content) ?? findSelectors(content))?.text ?? content;
+const findHidden = (content: string) => find(content) ?? findSelectors(content);
+
+/** Returns the whole base64 text of a message that is hidden or short, and everything else as it is. So the same message is always the same text */
+export const reveal = (content: string) => findHidden(content)?.text ?? expand(content);
+
+/** Whether nothing is around a message, so others see random letters */
+export const isBare = (content: string) => !findHidden(content);
 
 /** The phrase that a message is hidden in */
 export function getPhrase(content: string) {

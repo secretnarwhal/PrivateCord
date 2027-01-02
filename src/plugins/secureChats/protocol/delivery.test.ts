@@ -10,11 +10,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { toSnowflake } from "./bytes";
-import { reveal } from "./carrier";
+import { isBare, reveal } from "./carrier";
 import { createRandom } from "./createVectors";
 import { createDelivery, Delivery, DeliveryPlatform, DeliveryState, SentMessage } from "./delivery";
 import { decryptText, encryptText, isEncryptedText, MAX_TEXT_BYTES, MessageKey, parse } from "./messages";
 import { defaultPhrases, PhraseSettings } from "./phrases";
+import { expand, shorten } from "./short";
 
 const ALICE = "1";
 const CHANNEL = "500";
@@ -71,7 +72,7 @@ function createDiscord(treat: (content: string) => string, { isLate, phrases, ha
         assert(content.length <= 2000);
         assert(isEncryptedText(content), "Sent without encryption");
         // Base64 always arrives
-        return reveal(content) === content ? content : discord.treat(content);
+        return isBare(content) ? content : discord.treat(content);
     };
     const platform: DeliveryPlatform = {
         now: () => discord.now,
@@ -223,7 +224,7 @@ test("the other methods are tried, and then none", async () => {
             await say("Hi");
             await pass();
         }
-        return { edits: discord.edits, isHidden: reveal(log.at(-1)!.content) !== log.at(-1)!.content, isWorking: getDelivery().isWorking("Encrypted message") };
+        return { edits: discord.edits, isHidden: !isBare(log.at(-1)!.content), isWorking: getDelivery().isWorking("Encrypted message") };
     };
     assert.deepEqual(await shown("keeps everything"), { edits: 0, isHidden: true, isWorking: true });
     assert.deepEqual(await shown("removes invisible operators"), { edits: 1, isHidden: true, isWorking: true });
@@ -317,7 +318,7 @@ test("a failed message that is sent again keeps its phrase, and nothing is hidde
     assert.deepEqual(getState().pending, []);
 
     settings.isOn = false;
-    assert.equal(await getDelivery().hide({ channelId: CHANNEL, text }), text);
+    assert.equal(await getDelivery().hide({ channelId: CHANNEL, text }), shorten(text));
 });
 
 test("if Discord refuses hidden messages, they can be sent again without that", async () => {
@@ -329,10 +330,10 @@ test("if Discord refuses hidden messages, they can be sent again without that", 
     for (let i = 0; i < 4; i++) {
         const text = encrypt("Hi");
         const content = await getDelivery().hide({ channelId: CHANNEL, text });
-        assert.equal(reveal(content) === content, i === 3);
+        assert.equal(isBare(content), i === 3);
         if (i < 3) refuse(content);
         const again = await getDelivery().hide({ channelId: CHANNEL, text, phrase: "Encrypted message" });
-        assert.equal(again, text);
+        assert.equal(again, shorten(text));
         deliver(again);
         await pass();
     }
@@ -346,10 +347,29 @@ test("nothing is hidden if it can't be saved or nobody knows what happened to th
     for (let i = 0; i < 3; i++) assert.notEqual(reveal(await getDelivery().hide({ channelId: CHANNEL, text: encrypt("x") })), "");
     await pass();
     const text = encrypt("x");
-    assert.equal(await getDelivery().hide({ channelId: CHANNEL, text }), text);
+    assert.equal(await getDelivery().hide({ channelId: CHANNEL, text }), shorten(text));
 
     const failing = createDelivery({ now: () => 0, wait: () => new Promise(() => { }), save: () => Promise.reject(new Error("Full")), fetch: async () => [], edit: async () => ({ id: "1" }), getLastMessageId: () => "1", canRead: () => false, getPhrases: () => defaultPhrases, onChange() { }, onError() { } }, ALICE);
-    assert.equal(await failing.hide({ channelId: CHANNEL, text }), text);
+    assert.equal(await failing.hide({ channelId: CHANNEL, text }), shorten(text));
+});
+
+test("messages that version 1.1 posted in the long form are the same ones", async () => {
+    for (const isShort of [false, true]) {
+        const { log, edit, encrypt, post, pass, see, emit, getDelivery, getState } = createDiscord(TREATMENTS["removes everything invisible"]);
+        const text = encrypt("first");
+        await getDelivery().hide({ channelId: CHANNEL, text });
+        // What was still unknown before the update can be there as base64
+        const message = post(isShort ? shorten(text) : text);
+        emit({ type: "MESSAGE_CREATE", channelId: CHANNEL, message });
+        await pass(1000);
+        assert.deepEqual(getState().pending, []);
+
+        await edit(log[0], "second");
+        await pass();
+        assert.equal(see(log[0]), "second");
+        assert.match(log[0].content, /^\.AQAA/);
+        assert.notEqual(expand(log[0].content), log[0].content);
+    }
 });
 
 test("sending doesn't wait for a disk that hangs", async () => {
@@ -368,7 +388,7 @@ test("sending doesn't wait for a disk that hangs", async () => {
     }, ALICE);
     for (const text of ["one", "two"]) {
         const encrypted = encryptText(text, 0, key, place, createRandom(text));
-        assert.equal(await delivery.hide({ channelId: CHANNEL, text: encrypted }), encrypted);
+        assert.equal(await delivery.hide({ channelId: CHANNEL, text: encrypted }), shorten(encrypted));
     }
     assert.ok(waits.every(ms => ms <= 1000));
 });
