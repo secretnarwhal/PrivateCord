@@ -178,7 +178,7 @@
             "icon": "ShieldIcon",
             "channels": {
                 "latest": "1.1.0",
-                "beta": "1.1.1-beta2"
+                "beta": "1.1.1-beta3"
             },
             "versions": {
                 "1.1.0": {
@@ -207,10 +207,10 @@
                         }
                     }
                 },
-                "1.1.1-beta2": {
-                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.secure-chats@1.1.1-beta2.zip",
-                    "sha256": "a73ab5ab0fb1136d937e6baa68038906675f6ed451cf8f96f7b8174c1a27df16",
-                    "size": 386958,
+                "1.1.1-beta3": {
+                    "url": "https://raw.githubusercontent.com/secretnarwhal/PrivateCord/claude/dreamy-gates-gyzzmo/mobile/repo/privatecord.secure-chats@1.1.1-beta3.zip",
+                    "sha256": "6850a2daf9278b3bc0e211828f288512e358d4a5dfa481366f104fd5aacb9268",
+                    "size": 383858,
                     "dependencies": {
                         "valenced.api": {
                             "version": ">=1 <2"
