@@ -10,8 +10,8 @@ import { pbkdf2Sync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { concat, toBase64, toHex, toSnowflake,uint } from "./bytes";
-import { hide, hideInSelectors, METHODS } from "./carrier";
+import { concat, fromBase64, toBase64, toHex, toSnowflake,uint } from "./bytes";
+import { hide, hideInSelectors, hideWithMagic, METHODS } from "./carrier";
 import { Random, seal, sha256 } from "./crypto";
 import { BACKUP_ITERATIONS, createDevicesMessage, createQrCodes, EntryKind, finishBackup, PasswordKind, startBackup, Transfer, writeTransfer } from "./devices";
 import { createState, DmState, getOutbox, handle, rotate, start } from "./dm";
@@ -122,6 +122,7 @@ const createMessages = () => {
     const backupKey = deriveKey("a long backup password", backupHead.slice(12), BACKUP_ITERATIONS);
 
     const texts = [textVector("Hello 👋"), textVector("Edited", "700000000000000008")];
+    const phrases = [...METHODS.map(method => ["Encrypted message", method] as const), ["👋", "dense"] as const, ["<:wave:123456789012345678> hi", "safe"] as const];
     return {
         users: { alice: ALICE, bob: BOB, carol: CAROL },
         channels: { dm: DM, bobAndCarol: BOB_CAROL_DM, group: GROUP },
@@ -131,10 +132,8 @@ const createMessages = () => {
         handshake: first.vector,
         rotation: second.vector,
         texts,
-        hidden: [...METHODS.map(method => ["Encrypted message", method] as const), ["👋", "dense"] as const, ["<:wave:123456789012345678> hi", "safe"] as const].map(([phrase, method]) => ({
-            phrase, method, message: texts[0].message,
-            content: hide(texts[0].message, phrase, method)!
-        })),
+        hidden: phrases.map(([phrase, method]) => ({ phrase, method, message: texts[0].message, content: hide(texts[0].message, phrase, method)! })),
+        hiddenWithMagic: phrases.map(([phrase, method]) => ({ phrase, method, message: texts[0].message, content: hideWithMagic(texts[0].message, phrase, method)! })),
         hiddenInSelectors: hideInSelectors(texts[0].message, "Encrypted message"),
         file: { filename: "höhle.txt", mimeType: "text/plain", content: "Hello file", time: TIME, file: toBase64(sealedFile) },
         group: {
@@ -169,6 +168,45 @@ const createMessages = () => {
     };
 };
 
+/** What a text can look like if Discord or somebody changed it, or if something else is invisible */
+const createHiddenCases = (texts: { message: string; }[], handshake: { confirm: string; }, request: string) => {
+    const [first, second] = texts.map(({ message }) => message);
+    const symbols = (text: string, method: typeof METHODS[number] = "dense") => hide(text, "x y", method)!.slice(2, -1);
+    const dense = symbols(first);
+    const change = (place: number, value: number) => {
+        const bytes = fromBase64(first);
+        bytes[place] = value;
+        return toBase64(bytes);
+    };
+    // Somebody else's tool, which writes each bit as one symbol. The first letters are the type and the key number here
+    const bits = Array.from("ကကကကကကကကကကကကကက", char => char.charCodeAt(0).toString(2).padStart(16, "0")).join("");
+    return {
+        // The last two are cut, and read as a message that can't be opened
+        hiddenCases: [
+            { message: first, content: `👩‍💻 ${dense}👩‍💻` },
+            { message: first, content: `Encrypted ${dense}` },
+            { message: first, content: `a ${dense}b ${symbols(second)}c` },
+            { message: first, content: `a ${symbols(second)}b ${hideWithMagic(first, "x y", "dense")}` },
+            { message: first, content: `More words before ${hideWithMagic(first, "x y", "safe")}` },
+            { message: toBase64(fromBase64(first).slice(0, -1)), content: `Encrypted ${symbols(first, "safe").slice(0, -4)}message` },
+            { message: toBase64(fromBase64(first).slice(0, -10)), content: `Encrypted ${symbols(first, "safe").slice(0, -40)}message` }
+        ],
+        // These stay as they are
+        notHidden: [
+            "Encrypted message", "👋 \u2800", "👩‍💻 hi", "می‌خواهم بروم", `x ${"\u200b".repeat(200)}y`,
+            // Without the first symbol, without one in between, with one more, and with less than the shortest text
+            `Encrypted ${dense.slice(1)}message`, `Encrypted ${dense.slice(0, 50)}${dense.slice(51)}message`, `Encrypted ${dense}\u200bmessage`, `Encrypted ${symbols(first, "safe").slice(0, 47 * 4)}message`,
+            // Not directly behind the first space
+            dense, `👋${dense}`, `👋${dense} \u2800`, `Not encrypted ${dense}message`, `Encrypted \u200d${dense}message`, `Encrypted ${dense.slice(0, 40)} ${dense.slice(40)}message`,
+            // Other types, and key numbers 0 and 65536
+            hide(handshake.confirm, "👋", "dense")!, hide(request, "👋", "safe")!, hide(change(6, 2), "👋", "dense")!, hide(change(10, 0), "👋", "safe")!, hide(change(8, 1), "👋", "tags")!,
+            // Only the 4 symbols of "safe", but with the start of "dense", and then only 2 symbols
+            `x \u200b\u200b\u200d${"\u200b".repeat(9)}${"\u200d\u200c\u2060\u200b".repeat(29)}y`,
+            `x ${Array.from(bits, bit => bit === "0" ? "\u200b" : "\u200c").join("")}y`
+        ]
+    };
+};
+
 export function createVectors() {
     const vectors = createMessages();
     const { handshake, texts, group, join, pairWithProof, request, devices, groupTransfer } = vectors;
@@ -181,6 +219,7 @@ export function createVectors() {
     const withoutMark = `.${devices.slice(8)}`;
     return {
         ...vectors,
+        ...createHiddenCases(texts, handshake, request),
         short: messages.map(message => ({ message, content: shorten(message) })),
         // These are no messages, although they look like one
         notShort: [

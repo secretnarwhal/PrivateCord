@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { toHex } from "./bytes";
+import { getHidden, isBare, reveal } from "./carrier";
 import { createRandom } from "./createVectors";
 import { ROTATE_AFTER_MS } from "./dm";
 import { ChatRecord, RawMessage } from "./engine";
@@ -540,6 +541,43 @@ test("whoever had a version that couldn't read short messages catches up after t
     const [first, second] = [alice, carol].map(({ engine }) => engine.getRecord(dm)!.dm!.session!);
     assert.equal(first.epoch, 2);
     assert.equal(first.keyId, second.keyId);
+});
+
+test("whoever had a version that couldn't find hidden texts without the magic has nothing to catch up on after the update", async () => {
+    const { discord, devices } = create(ALICE, BOB, CAROL, DAVE);
+    const [alice, bob, carol, dave] = devices;
+    const dm = discord.getDm(ALICE, CAROL);
+    carol.onlyReadsMagic = true;
+    await discord.connect(alice, carol);
+    await startGroup(discord, alice, bob, carol, dave);
+
+    const messages: [channelId: string, sent: RawMessage | string][] = [];
+    const sayAll = async (...senders: Device[]) => {
+        for (let i = 0; i < 3; i++) {
+            for (const device of senders) messages.push([GROUP, await discord.say(device, GROUP, "x")]);
+            for (const device of [alice, carol]) messages.push([dm, await discord.say(device, dm, "x")]);
+        }
+        await discord.pass();
+    };
+    await sayAll(alice, bob, carol, dave);
+    await discord.pass(ROTATE_AFTER_MS);
+    await sayAll(alice, bob, carol, dave);
+    await remove(discord, alice, DAVE);
+    await sayAll(alice, bob, carol);
+    // The keys were never in hidden messages, so it always had the same ones
+    assert.equal(getKeyId(carol), getKeyId(alice));
+    assert(messages.some(([, message]) => typeof message === "object" && !isBare(message.text) && getHidden(message.text) !== reveal(message.text)));
+
+    carol.onlyReadsMagic = false;
+    const { cursor } = carol.engine.getRecord(GROUP)!;
+    await carol.restart();
+    assert(BigInt(carol.engine.getRecord(GROUP)!.cursor!) >= BigInt(cursor!));
+    await discord.pass();
+    for (const [channelId, message] of messages) for (const device of [alice, carol]) assert.equal(discord.see(device, channelId, message), "x");
+    await assertSame(discord, alice, bob, carol);
+    const [first, second] = [alice, carol].map(({ engine }) => engine.getRecord(dm)!.dm!.session!);
+    assert.equal(first.keyId, second.keyId);
+    withoutErrors(alice, bob, carol);
 });
 
 test("linked devices share a group, also if it was started without anybody else", async () => {

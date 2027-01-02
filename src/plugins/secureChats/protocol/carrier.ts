@@ -8,7 +8,7 @@
 // Discord can remove invisible characters, so whoever sends with this has to compare what arrived, see delivery.ts
 
 import { fromBase64, MAGIC, toBase64 } from "./bytes";
-import { expand } from "./short";
+import { expand, isComplete } from "./short";
 
 /** In UTF-16 units. Discord doesn't say how it counts, and this is the strictest way */
 export const MAX_LENGTH = 2000;
@@ -80,41 +80,74 @@ const BLANK = "\u2800";
 /** Whether there is no place inside of the phrase, like in a single emoji. The message is behind it then */
 export const isSingle = (phrase: string) => !phrase.includes(" ");
 
-/** Returns undefined if it doesn't fit. The phrase has to be one that phrases.ts allows, and the text base64 */
-export function hide(text: string, phrase: string, method: Method) {
-    const place = isSingle(phrase) ? phrase.length + 1 : phrase.indexOf(" ") + 1;
+const putInside = (bytes: Uint8Array, phrase: string, method: Method) => {
     const padded = isSingle(phrase) ? `${phrase} ${BLANK}` : phrase;
-    const content = padded.slice(0, place) + toSymbols(fromBase64(text), ALPHABETS[method]) + padded.slice(place);
+    const place = padded.indexOf(" ") + 1;
+    const content = padded.slice(0, place) + toSymbols(bytes, ALPHABETS[method]) + padded.slice(place);
     return content.length <= MAX_LENGTH ? content : undefined;
-}
+};
+
+/** Returns undefined if it doesn't fit. The phrase has to be one that phrases.ts allows, and the text that of a message with type 0x01. Others wouldn't be found again */
+export const hide = (text: string, phrase: string, method: Method) => putInside(fromBase64(text).slice(MAGIC.length), phrase, method);
+
+/** What versions up to 1.1.1-beta7 sent. Only for tests */
+export const hideWithMagic = (text: string, phrase: string, method: Method) => putInside(fromBase64(text), phrase, method);
 
 interface Found {
+    /** The whole base64 text */
     text: string;
+    /** What is really in the content, as base64 */
+    hidden: string;
     start: number;
     end: number;
 }
 
-function find(content: string): Found | undefined {
-    for (const { magic, bits, values } of FORMATS) {
-        const start = content.indexOf(magic);
+const readSymbols = (content: string, start: number, { values }: typeof FORMATS[number]) => {
+    const found: number[] = [];
+    let end = start;
+    for (const char of content.slice(start)) {
+        const value = values.get(char);
+        if (value === undefined) break;
+        found.push(value);
+        end += char.length;
+    }
+    return { found, end };
+};
+
+function findWithMagic(content: string): Found | undefined {
+    for (const format of FORMATS) {
+        const start = content.indexOf(format.magic);
         if (start < 0) continue;
-        const found: number[] = [];
-        let end = start;
-        for (const char of content.slice(start)) {
-            const value = values.get(char);
-            if (value === undefined) break;
-            found.push(value);
-            end += char.length;
-        }
-        const bytes = fromSymbols(found, bits);
-        return bytes && { text: toBase64(bytes), start, end };
+        const { found, end } = readSymbols(content, start, format);
+        const bytes = fromSymbols(found, format.bits);
+        return bytes && { text: toBase64(bytes), hidden: toBase64(bytes), start, end };
     }
 }
 
+/** Messages are random, so they have all 4 symbols of "safe", and more than those with the other methods. What other tools hide often only has 2 or 3 */
+const MIN_DIFFERENT = 5;
+
+/** Only right behind the first space, and only what has exactly the format of a text. Everything else could be from something else, and stays as it is */
+function findText(content: string): Found | undefined {
+    const start = content.indexOf(" ") + 1;
+    if (!start) return;
+    for (const format of FORMATS) {
+        const { found, end } = readSymbols(content, start, format);
+        const hidden = new Set(found).size >= Math.min(format.values.size, MIN_DIFFERENT) && fromSymbols(found, format.bits);
+        if (!hidden) continue;
+        const bytes = new Uint8Array([...MAGIC, ...hidden]);
+        if (isComplete(bytes, [0x01])) return { text: toBase64(bytes), hidden: toBase64(hidden), start, end };
+    }
+}
+
+const find = (content: string) => findWithMagic(content) ?? findText(content);
 const findHidden = (content: string) => find(content) ?? findSelectors(content);
 
 /** Returns the whole base64 text of a message that is hidden or short, and everything else as it is. So the same message is always the same text */
 export const reveal = (content: string) => findHidden(content)?.text ?? expand(content);
+
+/** What is hidden in the content as base64, exactly as it was sent */
+export const getHidden = (content: string) => findHidden(content)?.hidden;
 
 /** Whether nothing is around a message, so others see random letters */
 export const isBare = (content: string) => !findHidden(content);
@@ -144,7 +177,8 @@ function findSelectors(content: string): Found | undefined {
         else if (code >= 0xe0100 && code <= 0xe01ef) bytes.push(code - 0xe0100 + 16);
         else return;
     }
-    return { text: toBase64(new Uint8Array(bytes)), start, end: content.length };
+    const text = toBase64(new Uint8Array(bytes));
+    return { text, hidden: text, start, end: content.length };
 }
 
 /** Only for tests */
