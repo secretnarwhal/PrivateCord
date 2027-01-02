@@ -5,7 +5,7 @@
  */
 
 import { GroupView, Member } from "../../../src/plugins/secureChats/protocol/engine";
-import { ASKS_AGAIN, describeGroup, describeMember, describeNoAnswer, describeOffer, describeOther, HISTORY, isIn, needsAnswer, REMOVE, sortMembers, Tone } from "../../../src/plugins/secureChats/protocol/texts";
+import { ASKS_AGAIN, describeCurrent, describeGroup, describeMember, describeNoAnswer, describeOffer, describeOther, HISTORY, isIn, needsAnswer, REMOVE, sortMembers, Tone } from "../../../src/plugins/secureChats/protocol/texts";
 import { Action, Body, Chat, Code, OffWarning, Title, TurnOff } from "./chatParts";
 import { getDisplayName, getEngine, getUser } from "./secureChats";
 
@@ -241,24 +241,37 @@ function Section({ title, children }: { title: string; children: React.ReactNode
     );
 }
 
-/** The button is about the chat that is shown here, so it does nothing if that one changed in the meantime */
-function OtherChats({ channelId, view }: { channelId: string; view: GroupView; }) {
+interface ChatCardProps {
+    title: string;
+    text: string;
+    warning?: string;
+    button: string;
+    variant?: string;
+    onChoose(): Promise<unknown>;
+}
+
+function ChatCard({ title, text, warning, button, variant, onChoose }: ChatCardProps) {
     const { Text } = valenced.discord.design.Design;
     const { View } = valenced.react.ReactNative;
+    return (
+        <View style={getStyles().other}>
+            <Text variant="text-md/semibold" color="text-default">{title}</Text>
+            <Body>{text}</Body>
+            {warning && <Text variant="text-sm/medium" color="text-muted">{warning}</Text>}
+            <Action text={button} variant={variant} onPress={onChoose} />
+        </View>
+    );
+}
+
+/** The buttons are about the chats that are shown here, so they do nothing if those changed in the meantime */
+function OtherChats({ channelId, view }: { channelId: string; view: GroupView; }) {
+    const engine = getEngine()!;
     const selfId: string = valenced.discord.flux.Stores.UserStore.getCurrentUser().id;
+    const variant = view.hasChat ? "secondary" : undefined;
     return (
         <>
-            {view.others.map(other => {
-                const { title, text, warning } = describeOther(other, view, getDisplayName, selfId);
-                return (
-                    <View key={other.id} style={getStyles().other}>
-                        <Text variant="text-md/semibold" color="text-default">{title}</Text>
-                        <Body>{text}</Body>
-                        {warning && <Text variant="text-sm/medium" color="text-muted">{warning}</Text>}
-                        <Action text={view.others.length > 1 || view.hasChat ? "Ask to join this one" : "Ask to join"} variant={view.hasChat ? "secondary" : undefined} onPress={() => getEngine()!.askToJoin(channelId, other.id)} />
-                    </View>
-                );
-            })}
+            {view.state === "choose" && <ChatCard {...describeCurrent(view, getDisplayName, selfId)} variant={variant} onChoose={() => engine.stay(channelId, view.others.map(({ id }) => id))} />}
+            {view.others.map(other => <ChatCard key={other.id} {...describeOther(other, view, getDisplayName, selfId)} variant={variant} onChoose={() => engine.askToJoin(channelId, other.id)} />)}
         </>
     );
 }
@@ -309,13 +322,13 @@ export function GroupMenu(chat: Chat) {
                 <Row
                     userId={selfId}
                     name={`${getDisplayName(selfId)} (you)`}
-                    status={view.state === "in" ? { text: "Can read this chat", tone: "good" } : { text: view.state === "none" ? "Uses SecureChats" : "Can't read new messages yet", tone: "muted" }}
+                    status={view.state === "in" ? { text: "Can read this chat", tone: "good" } : { text: view.state === "none" || view.state === "choose" ? "Uses SecureChats" : "Can't read new messages yet", tone: "muted" }}
                 />
                 {others.map(renderRow)}
             </Section>
             {view.hasChat && view.others.length > 0 && <Section title="Other secure chats in this group"><OtherChats channelId={channelId} view={view} /></Section>}
-            {view.state === "in" && <TurnOff {...chat} />}
-            {view.state !== "none" && view.state !== "in" && !isOff && (
+            {(view.state === "in" || view.state === "choose") && <TurnOff {...chat} />}
+            {!["none", "in", "choose"].includes(view.state) && !isOff && (
                 <>
                     <Title>{describeNoAnswer(view).title}</Title>
                     <Body>{describeNoAnswer(view).text}</Body>

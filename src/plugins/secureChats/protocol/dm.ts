@@ -331,7 +331,10 @@ export function accept(state: DmState, chat: Chat, offer: Offer, now: number, ra
 export function decline(state: DmState): DmState {
     const { offer, history } = state;
     // The new one is right, so whoever uses the key from before is somebody else
-    if (offer?.kind === "previous") return { ...state, offer: undefined, session: undefined, isVerified: false, history: addDeclined(history, offer.session) };
+    if (offer?.kind === "previous") {
+        const isCurrent = state.session?.keyId === offer.session.keyId;
+        return { ...state, offer: undefined, ...isCurrent && { session: undefined, isVerified: false }, history: addDeclined(history, offer.session) };
+    }
     const replies = declineReplies(state.replies);
     const next: DmState = { ...state, offer: undefined, approval: undefined, pending: isStarting(state) ? undefined : state.pending, replies };
     if (!hasSession(offer)) return next;

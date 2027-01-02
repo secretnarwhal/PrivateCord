@@ -74,7 +74,7 @@ export function describeMember({ state, exchange, isWaiting, isUnsafe, isConnect
     if (exchange?.dm.offer) return { text: "Something changed, so check who this is", tone: "warning" };
     if (groupState === "none") return exchange?.dm.session ? { text: "Can read it right away", tone: "good" } : state === "plugin" ? { text: "Can ask to join", tone: "muted" } : MEMBERS.none;
     // Who can read depends on the chat that the user chooses
-    if (!hasChat && state === "plugin") return { text: "Has SecureChats", tone: "muted" };
+    if (!hasChat && ["plugin", "in", "verified", "listed"].includes(state)) return { text: "Has SecureChats", tone: "muted" };
     if (state === "in" && isUnsafe) return { text: "Gets a new key first, because you unlinked a device", tone: "waiting" };
     if (state === "in" && isWaiting) return { text: "Let in, waiting for them to come online", tone: "waiting" };
     if (state === "in" && !isConnected && groupState === "in") return { text: "Let in, but not connected with you yet", tone: "waiting" };
@@ -126,6 +126,11 @@ export function describeGroup({ state, canAsk, hasAsked, hasChat, others, member
             text: hasAsked ? "Somebody in this chat has to let you in." : "If another device of yours can, link the two in \"Devices and backups\". Otherwise ask to be let in again.",
             ...ask
         };
+        case "choose": return {
+            title: "Which secure chat is the right one?",
+            text: "Somebody may have been removed from yours while you were away. If you aren't sure, ask your friends in another way first. Nothing is sent until you choose.",
+            tone: "warning"
+        };
         case "out": return !hasChat && others.length ? {
             title: others.length > 1 ? "Which secure chat do you want to join?" : "Do you want to join this secure chat?",
             text: others.length > 1
@@ -140,14 +145,26 @@ export function describeGroup({ state, canAsk, hasAsked, hasChat, others, member
     }
 }
 
+const listPeople = (ids: string[], getName: (id: string) => string, selfId: string) => {
+    const names = ids.map(id => id === selfId ? "you" : getName(id));
+    return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+};
+
+/** The one that the user is in, next to the others that it may have become */
+export const describeCurrent = ({ memberIds }: GroupView, getName: (id: string) => string, selfId: string) => ({
+    title: "Your secure chat so far",
+    text: `Who can read it: ${listPeople(memberIds, getName, selfId)}.`,
+    button: "Stay in this one"
+});
+
 /** Another secure chat in the group. Only the user can decide to join that one. getName returns the name of a member */
-export function describeOther({ makerId, memberIds }: GroupView["others"][number], { state }: GroupView, getName: (id: string) => string, selfId: string) {
-    const names = memberIds.map(id => id === selfId ? "you" : getName(id));
-    const people = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+export function describeOther({ makerId, memberIds }: GroupView["others"][number], { state, hasChat, others }: GroupView, getName: (id: string) => string, selfId: string) {
+    const people = listPeople(memberIds, getName, selfId);
     return {
         title: makerId === selfId ? "Yours, from another device" : `${getName(makerId)}'s secure chat`,
         text: makerId === selfId ? `Who can read it: ${people}.` : `According to ${getName(makerId)}, this is who can read it: ${people}.`,
-        warning: state === "in" ? "If you ask to join this one, you leave the one that you're in now." : undefined
+        warning: state === "in" ? "If you ask to join this one, you leave the one that you're in now." : undefined,
+        button: state === "choose" ? "Switch to this one" : others.length > 1 || hasChat ? "Ask to join this one" : "Ask to join"
     };
 }
 

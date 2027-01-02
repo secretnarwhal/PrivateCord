@@ -18,7 +18,7 @@ import { ReactNode } from "react";
 
 import { DisabledWarning, useAction, VerifySection } from "./chatParts";
 import { GroupView, Member } from "./protocol/engine";
-import { ASKS_AGAIN, describeGroup, describeMember, describeNoAnswer, describeOffer, describeOther, HISTORY, isIn, needsAnswer, REMOVE, sortMembers, Tone } from "./protocol/texts";
+import { ASKS_AGAIN, describeCurrent, describeGroup, describeMember, describeNoAnswer, describeOffer, describeOther, HISTORY, isIn, needsAnswer, REMOVE, sortMembers, Tone } from "./protocol/texts";
 import { getEngine } from "./secureChats";
 import { ShieldIcon } from "./ShieldIcon";
 import { disabledChats, getDisplayName } from "./store";
@@ -214,20 +214,38 @@ function Section({ title, children }: { title: string; children: ReactNode; }) {
     );
 }
 
-/** The button is about the chat that is shown here, so it does nothing if that one changed in the meantime */
-function OtherChats({ channelId, view }: { channelId: string; view: GroupView; }) {
+interface ChatCardProps {
+    title: string;
+    text: string;
+    warning?: string;
+    button: string;
+    variant: "primary" | "secondary";
+    onChoose(): Promise<unknown>;
+}
+
+function ChatCard({ title, text, warning, button, variant, onChoose }: ChatCardProps) {
     const { isBusy, run } = useAction();
-    return view.others.map(other => {
-        const { title, text, warning } = describeOther(other, view, getDisplayName, UserStore.getCurrentUser().id);
-        return (
-            <div key={other.id} className={cl("other")} role="group" aria-label={title}>
-                <Heading tag="h5">{title}</Heading>
-                <Paragraph>{text}</Paragraph>
-                {warning && <Paragraph className={cl("hint")}>{warning}</Paragraph>}
-                <Button size="small" variant={view.hasChat ? "secondary" : "primary"} disabled={isBusy} onClick={run(() => getEngine()!.askToJoin(channelId, other.id))}>{view.others.length > 1 || view.hasChat ? "Ask to join this one" : "Ask to join"}</Button>
-            </div>
-        );
-    });
+    return (
+        <div className={cl("other")} role="group" aria-label={title}>
+            <Heading tag="h5">{title}</Heading>
+            <Paragraph>{text}</Paragraph>
+            {warning && <Paragraph className={cl("hint")}>{warning}</Paragraph>}
+            <Button size="small" variant={variant} disabled={isBusy} onClick={run(onChoose)}>{button}</Button>
+        </div>
+    );
+}
+
+/** The buttons are about the chats that are shown here, so they do nothing if those changed in the meantime */
+function OtherChats({ channelId, view }: { channelId: string; view: GroupView; }) {
+    const engine = getEngine()!;
+    const selfId = UserStore.getCurrentUser().id;
+    const variant = view.hasChat ? "secondary" : "primary";
+    return (
+        <>
+            {view.state === "choose" && <ChatCard {...describeCurrent(view, getDisplayName, selfId)} variant={variant} onChoose={() => engine.stay(channelId, view.others.map(({ id }) => id))} />}
+            {view.others.map(other => <ChatCard key={other.id} {...describeOther(other, view, getDisplayName, selfId)} variant={variant} onChoose={() => engine.askToJoin(channelId, other.id)} />)}
+        </>
+    );
 }
 
 /** Somebody else can answer at the same time, and then a page makes no sense anymore */
@@ -275,7 +293,7 @@ export function GroupMenu({ channelId, children }: { channelId: string; children
             {waiting.length > 0 && <Section title="Waiting for your answer">{waiting.map(renderRow)}</Section>}
             <Section title="Members">
                 <Row userId={self.id} name={`${getDisplayName(self.id)} (you)`}>
-                    <StatusText {...view.state === "in" ? { text: "Can read this chat", tone: "good" } : { text: view.state === "none" ? "Uses SecureChats" : "Can't read new messages yet", tone: "muted" }} />
+                    <StatusText {...view.state === "in" ? { text: "Can read this chat", tone: "good" } : { text: view.state === "none" || view.state === "choose" ? "Uses SecureChats" : "Can't read new messages yet", tone: "muted" }} />
                 </Row>
                 {others.map(renderRow)}
             </Section>
@@ -285,7 +303,7 @@ export function GroupMenu({ channelId, children }: { channelId: string; children
                     <OtherChats channelId={channelId} view={view} />
                 </section>
             )}
-            {view.state !== "none" && view.state !== "in" && !isOff && (
+            {!["none", "in", "choose"].includes(view.state) && !isOff && (
                 <section className={Margins.top16}>
                     <Heading tag="h4" className={cl("section-title")}>{describeNoAnswer(view).title}</Heading>
                     <Paragraph className={Margins.bottom8}>{describeNoAnswer(view).text}</Paragraph>
