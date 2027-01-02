@@ -26,7 +26,11 @@ What it doesn't protect:
 - Somebody who steals the keys **and** can post as the user, or is Discord, can take part in the next rotation. The safety code then differs from the other side's. Compare it again if in doubt.
 - Linked devices share one key. If a device is stolen, unlink it (see below). Until then it can read newer keys too.
 - In a group, members can pretend to be another member if Discord helps them. Discord's own sender check is what prevents that normally. That includes the first exchange between two members that somebody else let in. Comparing codes shows it.
-- Discord can show group keys that nobody made. They let nobody in, but they can keep somebody from writing for a minute, or take somebody out, who then has to ask again. If that goes on for long enough, everybody can lose the key. Then only turning encryption off and starting again helps.
+- Discord can show group keys that nobody made. They let nobody in, but they can keep somebody from writing for a minute, or take somebody out, who then has to ask again. If that goes on for long enough, everybody can lose the key. Then somebody has to start again, which the UI offers after a day without an answer.
+- **Who left a group is what Discord says.** It can make up that somebody left or was added, and then that person is out and has to be let in again. That is only annoying. It can also hide that somebody left and came back, or who was removed by a GROUP_KEY. Then a device that saw neither still thinks that they are in. Without the help of Discord nobody can do that, because those messages can't be deleted or edited.
+- If Discord repeats an own REPLY, there is a warning about another device. If the user accepts a new key there and nobody else has a key with that member, the two can't connect by themselves anymore: the proof needs a group key that the member can't open. Nothing is readable for others then, but the two can't read each other. The UI shows that they aren't connected, and removing them and letting them in again helps.
+- Discord can hide that a message was edited. Then somebody who was removed can put a GROUP_KEY into an own message from before that, but only for devices that read the chat for the first time or were offline.
+- Discord can show different things to different people. The rules below give the same result on every device only if all of them read the same messages.
 - **Joining a group is like the first exchange of a 1:1 chat: before codes are compared, Discord can be in between.** It can change a JOIN, or make one up in the name of somebody, and a member who taps "Let in" then lets in Discord. It can also answer a JOIN before the real members do, and so put a newcomer into a group of its own. That one can look like the real one, but nothing of the real one can be read there. The codes differ in both cases.
 - **The list of who can read is only what the maker of the key says.** The UI shows who was let in, not who has the key.
 - **Whoever is in can pass on everything:** let in anybody, or share the keys and messages in any other way. That includes somebody who was removed, for the time before that.
@@ -71,6 +75,8 @@ Every message is standard base64 with padding, at most 2000 characters. Decoding
 | `0x30` | DEVICES | Hidden |
 
 Everything from `0x10` is hidden, also unknown types, and is always posted as base64. If it comes with an invisible text instead, it still counts, but it is shown: people without the plugin see the text in front of it, so the user has to see it too. An unknown type below that is shown as "Made by a newer version of SecureChats". Extra or missing bytes, unknown flags, a password check that isn't zeros without its flag, and wrong MACs make a message invalid, and **an invalid message changes nothing**. The one exception is a GROUP_KEY whose copies can't be opened, see there.
+
+**A hidden message that was ever edited is ignored**, in DMs and groups, also if it was read before the edit and is loaded again. Discord keeps the place of an edited message in the chat, so somebody who was removed could turn one from before that into a GROUP_KEY. A message counts as edited if Discord gives a time for that: `edited_timestamp` from its servers, `editedTimestamp` in its client. It has none when Discord adds a preview of a link, and hidden messages have no links anyway. Messages of type `0x01` can be edited.
 
 Anything that doesn't start with `PrivDMv2` is the password format of version 1, or not encrypted. Version 1 plugins see a version 2 message as base64 that they can't decrypt: Android 1.3.0 marks it "not decrypted", desktop shows the base64.
 
@@ -230,6 +236,7 @@ Discord's order is the same for everybody, so both decide the same. A rule like 
 - If the keys aren't loaded yet or can't be read, nothing is sent in DMs and groups.
 - Load what was missed before sending. If that fails, don't send, and try again later. Until it worked, the position in the chat must not move past what wasn't loaded, because a key change could be in there.
 - Posting a hidden message again after an error is up to the plugin: try it again with longer and longer pauses, and after each connection. Stop after 3 times if it was posted but never shows up in the chat.
+- **Before the first message in a group without a known key**, a device looks for a secure chat in the last 1000 messages (10 requests), also if none of the newest ones is encrypted. Otherwise one that was installed again would send unencrypted after 100 such messages of others. It does that once for each group, remembers the newest message from then, and after a restart only looks at what came after that. Opening the group is enough to start it. If there are more than 1000 unencrypted messages after the last encrypted one, it doesn't find it.
 - Once a chat gets its first key, turn encryption on there, also if it was off before. Tell the user if somebody else encrypted a group.
 - A text with an unknown key id shows that somebody uses encryption here, for example an own device that this one isn't linked with. Load what was missed first, because the exchange may just not be loaded yet. If the key is still unknown, this chat counts as one that had a key from then on. Anybody can write such a text, so the user has to be able to turn encryption off there. The same goes for a group after a valid GROUP_KEY, also without a copy.
 - Discord may send a failed message again as it was. It goes through all checks like a new one, and is encrypted again if the key isn't the current one anymore.
@@ -314,7 +321,10 @@ Two members of a group that have a **secure 1:1 chat with a key use that one**, 
 - The first INIT of a pair always has a proof (below). One without is ignored, because JOIN is there for that.
 - The key that is used to lock copies can also come from an exchange that only the other side still has to finish: an own fresh REPLY that wasn't declined, or an own CONFIRM that isn't in the chat yet. Only the owner of the private key can open what is locked with it, and that is all that a CONFIRM would show too. A copy from the partner that can be opened with it counts as the CONFIRM.
 - While the user has accepted a new INIT, only the REPLY to that one counts.
-- If the partner locks a copy with the key from before the user let them in with a new one, or posts a JOIN with a tag of it, they don't use the answer. Maybe somebody else let them in first, or the JOIN wasn't theirs. Then neither of the two keys counts, and the UI shows a warning (`previous`): the user can take the older key again, or keep neither.
+- **Warning `previous`:** the user let the partner in with a new key, but the partner goes on with the one from before. Maybe somebody else let them in first, or the JOIN wasn't theirs. It is only shown if the partner locks a copy of a GROUP_KEY with the older key, and only if that GROUP_KEY is new and counts, or is a GROUP_SHARE of the newest one. So a repeated message and a JOIN never cause it. Until the user decides, neither of the two keys counts, both are kept, and a new group key is needed. The UI asks if it was the partner who asked to join again:
+  - Yes: the newer key counts. The older one is given up.
+  - No: the older key counts again. The newer one is declined.
+- If a linked device posts a GROUP_KEY with a copy for the partner that is locked with a REPLY of the partner that this device didn't accept, there is a `device` warning.
 
 ### PAIR
 
@@ -329,7 +339,7 @@ Two members of a group that have a **secure 1:1 chat with a key use that one**, 
 
 - Only a fresh INIT and the REPLY to it can have one. **A fresh INIT without one, or with a wrong one, is ignored.**
 - A REPLY has one exactly if its INIT had one. Otherwise it has to answer an own JOIN. **A REPLY without a proof to an INIT that had one is ignored.**
-- The group key can be the current one or one before it, **as long as nobody was taken off the list since then**. Remember up to 10 of those. Somebody who was removed could make the proof otherwise.
+- The group key can be the current one or one before it, **as long as nobody was taken off the list or went out since then** (see "Who is in"). Remember up to 10 of those. Somebody who was removed could make the proof otherwise. **While anybody on the newest list is out, there are no proofs**, and a key whose list has somebody who is out is never used for one, also not later.
 - The sender of a REPLY makes its proof with the same group key as that of the INIT. If that isn't allowed anymore by then, it isn't posted, and a new INIT follows at the next chance. Whoever receives it accepts a proof with any group key that is allowed for them at that point.
 - An INIT whose proof can't be checked because the device has no copy of the newest group key yet is kept, and handled once there is one.
 
@@ -400,7 +410,7 @@ There is one tag for each member that the sender still has a 1:1 or pair key wit
 
 `tag = first 8 bytes of MAC(KDF(HISTORY of that key, "join", u64 channel || u64 sender || u64 member), HASH("init", INIT))`
 
-It shows that member that this is the same device as before, so it doesn't look like a changed key. Without a tag that fits one of the member's last keys with them, it is a new device, or somebody else. Each answer is a normal REPLY in a PAIR, without a proof. `SCOPE` and the transcript have the one who answers, so each of them gets a different key from the same INIT.
+It shows that member that this is the same device as before, so it doesn't look like a changed key. A tag fits if it is from the key that the member locks group keys with for them, or from one that directly replaces it and still has to be confirmed. **Keys that were replaced or given up don't count.** Without one that fits it is a new device, or somebody else. Each answer is a normal REPLY in a PAIR, without a proof. `SCOPE` and the transcript have the one who answers, so each of them gets a different key from the same INIT.
 
 **It proves nothing else.** Like the first INIT of a 1:1 chat it is trusted once the user taps, and only comparing codes shows that Discord didn't change it.
 
@@ -412,28 +422,43 @@ These terms are used below:
 - **The list** is that of the newest key. It decides about everything that somebody sends, and not the one of the last key that the device could open.
 - **The current key** is the last one that this device could open and use. If it isn't the newest one, the device doesn't send with it.
 
-Each device that has a current key also remembers **who is out**: everybody who was on the list and isn't on that of a newer key, and everybody who left the group. For each of them it keeps the ids of the keys since then that don't have them (the last 50, for up to 200 people).
+**Who is out** follows from the chat alone, so every device that reads the same messages knows the same, also if it is new, was offline or can't open the keys. It is kept for the chat that the device follows, and in the same way for each of the others (see "Joining"). Go through the messages in their order, and keep for each person who is out a set of key ids. At the first key nobody is out.
 
-- If a later key has them on its list again, they only count as let in if it **directly replaces one of those keys** and this device can use it. Its maker knew then that they were out, so it was a new decision. Otherwise they are **back without a decision**: nothing of what they send counts, they get no copies, and the next key that this device makes is without them.
-- So whoever lets in somebody who is back makes **two keys**: one without them, and right after it one with them.
-- A device without a current key can't judge that, and uses the list as it is. It keeps what it remembered. When somebody lets the user in, only that person is taken off.
+- **A GROUP_KEY that counts:** everybody who was on the list or is out, and isn't on the new list, is out, and the id of this key is added to their set. Somebody who is out and is on the new list:
+  - is in again if the key **directly replaces one from their set**. Its maker knew that they were out, so it was a new decision.
+  - is in again if the key that it replaces never was in the chat for this device. That one was deleted, and the maker knew more.
+  - otherwise stays out, and nothing is added to their set. Its maker didn't know yet.
+- **A system message that somebody was removed, left or was added:** that person is out. Their set is empty if they are on the list, and has the id of the newest key otherwise. So if they are on the list, they can only be in again after a key without them. What they asked for, and what the user decided about them, is gone too.
+
+These are messages of Discord itself: type 1 (`RECIPIENT_ADD`) and type 2 (`RECIPIENT_REMOVE`), and the person is in `mentions`. Members can't send, edit or delete them. **Only the type counts, never the text**, and a text in them is ignored. Both types are needed, because Discord lets people leave without a message, but not come back without one. Somebody on the list who isn't in the Discord group is out as well, from the next key on.
+
+- **Nothing counts of what somebody sends who is out**, they get no copies, and the next key that anybody makes is without them.
+- Sets have the last 50 ids, and there are up to 200 people. If there are more, those who aren't in the Discord group go first, because anybody on the list could make them up.
+- A device that couldn't read the chat from its start takes the first list that it finds as it is.
+- A device that has an older current key doesn't trust those who were on its list and were out since then. They can't give it a copy, and it doesn't let them in with an own key, until it could open a newer one.
+
+**A new key right away:** as soon as somebody who has the newest key is out or isn't in the Discord group anymore, the others make one without them, without waiting for the next message. They take turns like with copies: member number n of the list, without those who left, waits n × 3 seconds (+ 1), linked devices up to 2.5 seconds longer, and checks that nobody else did it.
 
 ### Joining
 
 - **Start:** the first key is made by whoever taps "Encrypt this group". Everybody they have a 1:1 key with is let in right away. If somebody else's first key was faster, the device asks to join instead.
 - **Finding the chat:** a device that sees a group for the first time loads messages from the newest one backwards, until there are no more or it has 1000. It follows the chat in there by itself only if all of this is true:
+  - It got to the first message of the group. **If it had to stop because of the limit, the user always chooses**, because somebody could have written that much to hide the real one.
   - The first GROUP_KEY that it found has zeros as the one that it replaces, so this is the start.
   - The GROUP_KEY of each text is there too, and comes before it.
-  - Every GROUP_KEY that replaces another one, but doesn't count, is from somebody who is on the newest list.
+  - Every GROUP_KEY that replaces another one, but doesn't count, is from somebody who is on the newest list, or from somebody who is out and only goes on with a key that is there.
+  - Somebody is in there who isn't out.
 
-  Otherwise **it follows none and doesn't ask by itself.** The UI shows which chats there are, and who is in each of them according to whom, and the user picks one.
-- **Other chats:** a GROUP_KEY from somebody who isn't on the list never changes anything. The UI shows it as another secure chat in this group, at most one for each maker. Only the user can go there, with a tap that is about exactly the key that was shown. If it isn't there anymore, nothing happens. Then this device gives up the chat that it was in, and keeps its keys for reading.
+  Otherwise **it follows none and doesn't ask by itself.** The UI shows which chats there are, and who is in each of them according to whom, and the user picks one. If there is only one, that is one button.
+- **Other chats:** a GROUP_KEY from somebody who isn't on the list never changes anything. The UI shows it as another secure chat in this group, at most one for each maker. Somebody who is out can start one too, with zeros as the key that it replaces, but not go on with the one that they are out of. Chats of people who are in this one aren't shown. Only the user can go there, with a tap that is about exactly the key that was shown. If it isn't there anymore, nothing happens. Then this device gives up the chat that it was in, and keeps its keys for reading.
 - **Asking:** a device that follows a chat where the user isn't on the list posts JOIN by itself, and saves the private key. It does that once more if the user was let in with a copy that it can't open. It never does if it has a current key, or if the user turned encryption off in this group. At most 3 in a row. **Somebody who was removed, and a device that lost its keys, only ask if the user taps "Ask to be let in".** A JOIN that was deleted is posted again.
-- **Wishes:** only the newest JOIN of each person counts. One that was handled before is ignored, and so is one with an invalid public key. It is gone when the person is let in by anybody, finishes an exchange, or writes with the current key. If they are let in already and one of the tags fits, they only need a copy. There is one notification per person until the user answers.
+- **Wishes:** only the newest JOIN of each person counts. One that was handled before is ignored, and so is one with an invalid public key. It is gone when the person is let in by anybody, leaves, finishes an exchange, or writes with the current key. If they are in already and one of the tags fits, they only need a copy, except if there is another wish in their name: then this one takes its place. There is one notification per person until the user answers.
 - **Letting in:** the UI of everybody who was let in shows who asked. Nothing happens without the user's tap, and the tap is about one person. It is only for the JOIN that the UI showed, so if another one came in the meantime, the user has to look again. The UI asks whether they may also read older messages, and **the default is no**.
-  1. If there was no fitting tag, a REPLY to the JOIN is posted, also if an exchange with them waits for something. If the two had a key before, the UI says first that it changed. From then on the key of the pair counts here, and not that old key of the 1:1 chat (see "Replaced key").
-  2. Right after that, a new group key with their bit and a copy for them. So they can't read what was written before.
-  3. If the user chose to share older messages, GROUP_HISTORY once that key is in the chat.
+  1. If there was no fitting tag, a REPLY to the JOIN is posted, also if an exchange with them waits for something. If the two had a key before, the UI says first that it changed, also if that key was given up (the state is called `asks-again`). From then on the key of the pair counts here, and not that old key of the 1:1 chat (see "Replaced key").
+     If a tag fits that old key of the 1:1 chat, after somebody else was let in as them, there is no REPLY, and the 1:1 chat counts again.
+  2. If they are on the newest list, a new group key without them. Otherwise the others couldn't see that this is a new decision.
+  3. Right after that, a new group key with their bit and a copy for them. So they can't read what was written before.
+  4. If the user chose to share older messages, GROUP_HISTORY once that key is in the chat.
 
   The person opens all of that when they are online the next time, and their CONFIRM follows. Encryption is on for them from then on, also if they had turned it off before.
 - **REPLY to a JOIN:** anybody can write one, so **it is only an offer**. Keep up to 3 of each member. Its key may only open a GROUP_KEY or GROUP_SHARE **of that same member**, and nothing is ever locked with it. If that group key becomes the current one, the key of the two is real, and only then a CONFIRM is posted. All other answers are thrown away, and the private keys too. Everybody else is met with an INIT with a proof.
@@ -445,7 +470,8 @@ Each device that has a current key also remembers **who is out**: everybody who 
 - **Ignoring** is only on this device, and only hides the person. Others can still let them in.
 - **Removing** makes a new group key without their bit. They keep what they could read before, and the UI says so.
 - Letting in and removing are saved until a key with that change is the current one and the next key builds on it. If the next key has another key as the one that it replaces, its creator didn't know about the change, so it is made again. If it does build on the change, they decided something else, and that counts. **Letting in is never made again** if the newer key replaces one that this device hasn't seen: somebody may have removed the person there. That also counts for keys that it can't open.
-- **Lost:** if a device can't open the newest key and has no key with anybody on the list who could give it a copy, it doesn't make one either. A REPLY to a JOIN that wasn't confirmed isn't enough for that, because maybe nobody has its key. The UI says so and offers to ask again. It also offers that after an hour without a copy. It never offers to start a new chat there, because the others think that the user can read this one.
+- **Lost:** if a device can't open the newest key and has no key with anybody on the list who could give it a copy, it doesn't make one either. A REPLY to a JOIN that wasn't confirmed isn't enough for that, because maybe nobody has its key. The UI says so and offers to ask again. It also offers that after an hour without a copy.
+- **Starting a new chat** is only offered to somebody who isn't on the list of any chat that is shown, because otherwise the others think that the user can read this one, and would never see the new one. Asking is offered instead. The one exception: if the user asked and nobody let them in for a day, maybe nobody has the key anymore. Then everybody can start again, and sees the others' wishes there. The same is refused if it is tried without the UI.
 
 ### Copies
 
@@ -458,25 +484,25 @@ A GROUP_KEY shows who was let in without a copy for them. **Everybody who has th
 ### Which key counts
 
 - **The newest GROUP_KEY in the chat counts**, also for those who have no copy of it. The same rule as in 1:1 chats, so two at once are no problem. It has to fulfil all of this:
-  - **Its sender is on the list at this point**, and isn't back without a decision. It doesn't matter if they are in the group at the moment.
+  - **Its sender is on the list at this point**, and isn't out. It doesn't matter if they are in the group at the moment.
   - It doesn't have zeros as the one that it replaces, except if it is the first one. Two people can start at the same time, and then the first one counts.
   - Its number is at most 1000 higher than that of the newest key. So nobody can use up the numbers.
-  - It wasn't handled before, also not if it was ignored then. Remember the last 500 key ids that counted. Only keys of people on the list are remembered there, otherwise others could push out the real ones.
+  - It was never edited.
+  - It wasn't handled before, also not if it was ignored then. Remember the last 500 key ids that counted, and 50 for each other chat. Only keys of people on the list are remembered there, otherwise others could push out the real ones.
   - It isn't one that this device already replaced. That is checked with the saved keys too, so an old key can't come back when those 500 are full. It is the same for keys from linked devices.
-- **A key that counts is used only if** its copy was locked with the key of the two that was current when it was opened, there was no warning, and its sender is also on the list of the current key. Somebody with an old key could have made it otherwise. With one that was current when the message was written, the group key can only be used to read. With one that was replaced before that, or that the user didn't accept, it isn't opened at all.
+- **A key that counts is used only if** its copy was locked with the key of the two that was current when it was opened, there was no warning, and its sender is also on the list of the current key and wasn't out since then. Somebody with an old key could have made it otherwise. With one that was current when the message was written, the group key can only be used to read. With one that was replaced before that, or that the user didn't accept, it isn't opened at all.
 - **Own GROUP_KEYs that this device didn't make:** the copies in there prove nothing, because everybody who has a key with the user could have made it, and Discord could show it as the user's own. It is only used if a linked device sends the key itself with the `LINK KEY` (DEVICES, entry of kind 3). That message follows every GROUP_KEY right away if there are linked devices. Without any, it is never used.
 
 ### Rules
 
-- **Before every message**, the sender compares the member list of the current key with who is in the group now. If they differ, it makes a new key first. Whoever left is no member and not let in anymore, also if they come back. Somebody new is a member, but isn't let in.
+- **Before every message**, the sender compares the member list of the current key with who is in the group now. If they differ, it makes a new key first, if nobody did yet. Whoever left is no member and not let in anymore, also if they come back. Somebody new is a member, but isn't let in.
 - A device without a copy of the newest key **doesn't send**, not even with the one before. It waits up to 60 seconds for a copy. If nobody is online, it makes a new key itself, for those who are in both lists: the last one that it could open, and the newest one. If the newest list only takes people out, it doesn't have to wait. If it let in people that this device doesn't know, the new key has the last key that this device could open as the one that it replaces. So the device of whoever let them in notices, and does it again.
-- **Starting again:** somebody who isn't on the list can make a new key for themselves and the people they have a key with. For the others it is another chat (see "Joining").
+- **Starting again:** if there was a secure chat already, the first key of the new one is only for its maker, and everybody else has to be let in. Having a key with somebody isn't enough, because they could be out of the chat before. For the others it is another chat (see "Joining").
 - **Nobody is let in by somebody else's device by itself.** When a device makes a key because of time, messages or members, it takes the list of the current key, without those who left.
 - **A GROUP_KEY or GROUP_SHARE is invalid if it has a copy for somebody who isn't let in with it**, for its sender, or two for the same person. Otherwise somebody outside could make a key with a copy for themselves, and Discord could show it as the user's own.
 - If somebody who is let in writes with a key that has a higher number and was never in the chat, its message was deleted. Then the device waits for a copy too.
-- Whoever leaves is out. Devices notice that when they next load the group, so somebody who leaves and comes back in between may still be let in.
 - The number is that of the newest key + 1, from 1 to 2^31. It is only for people, and for the limit above.
-- After the user accepted a new key of a member, make a new group key.
+- After the user accepted a new key of a member, or decided about a `previous` or `device` warning, make a new group key. Also when one of those two appears, because whoever had the other key can read until then.
 - Everybody can open the key from the chat later, so it is used right away. No CONFIRM is needed.
 - After 7 days or 300 messages, whoever writes next makes a new key first and sends their message with it. If two do that at once, the tie rule decides.
 - 1:1 and pair keys that are due are rotated whenever a group key was locked with them, also if nobody writes in those chats. Otherwise an old stolen key would open new group keys.
@@ -485,9 +511,13 @@ A GROUP_KEY shows who was let in without a copy for them. **Everybody who has th
 - If the user closed the 1:1 chat with a member, Discord doesn't list it anymore. Remember whose it was. Otherwise its key and its warnings wouldn't count in groups.
 - **Introducing:** whoever writes and has no key with somebody who was let in posts an INIT with a proof for that pair, for at most 3 people at once, and again after a day without an answer. Until it is done, others give them copies. So not everybody has to let in everybody. Nobody does this if the 1:1 chat with that person has a warning.
 - A group where somebody posted a group key counts as secure for everybody who saw that, also if they aren't let in: nothing is sent unencrypted there unless the user turns encryption off.
-- The UI lists all members and says who can read, who wants to join, and who doesn't use the plugin yet.
+- The UI lists all members and says who can read, who wants to join, and who doesn't use the plugin yet. It only says what the device knows:
+  - "Can read this chat": on the list of the newest key, which this device has.
+  - "Let in, but not connected with you yet": the same, but there is no key with them, or it was declined.
+  - "Should be able to read this chat": on a newer list that this device can't open.
+  - While the user has to choose a chat, only who uses the plugin.
 
-**Groups of SecureChats 1.0 and 1.1:** the old keys stay for reading. The first message makes a key of the new type, with zeros as the one it replaces, and lets in everybody who had a copy of the last old key and is still in the group. Only these people can make it. A key from anybody else is another chat.
+**Groups of SecureChats 1.0 and 1.1:** the old keys stay for reading. The first message makes a key of the new type, with zeros as the one it replaces, and lets in everybody who had a copy of the last old key and is still in the group. Only these people can make it. A key from anybody else is another chat. Who of them is out follows from the system messages like above. Those from before the update count too: read the 8 days before the last message that was handled again, once. Whoever left earlier than that and came back is still in.
 
 ## Own devices
 
@@ -572,7 +602,7 @@ A port is done when it reads and writes the same bytes as the other platforms, a
 5. **The rules of 1:1 chats.** Port [`dm.ts`](protocol/dm.ts) function by function. It has no network or UI code: messages go in, and the new state and what to post come out. Writing it again from the text above isn't a good idea, because the difficult cases are in the order of events.
 6. **Groups and linked devices.** Port [`group.ts`](protocol/group.ts) the same way. It uses `dm.ts` for pairs. Linked devices can come later. A port without them fills device boxes with random bytes.
 
-[`engine.ts`](protocol/engine.ts) connects all of this to a chat app: the order of messages, catching up after being offline, saving, posting and asking for missing keys. It only needs the few functions of `Platform`, so it shows what an app has to offer. [`engine.test.ts`](protocol/engine.test.ts) and [`group.test.ts`](protocol/group.test.ts) run it against a [simulated Discord](protocol/simulation.ts). [`attack.test.ts`](protocol/attack.test.ts) has what outsiders, removed members and a Discord that lies can try in a group, and [`randomGroups.test.ts`](protocol/randomGroups.test.ts) does that in random order. Port these two if you write the rules for groups yourself.
+[`engine.ts`](protocol/engine.ts) connects all of this to a chat app: the order of messages, catching up after being offline, saving, posting and asking for missing keys. It only needs the few functions of `Platform`, so it shows what an app has to offer. [`engine.test.ts`](protocol/engine.test.ts) and [`group.test.ts`](protocol/group.test.ts) run it against a [simulated Discord](protocol/simulation.ts). [`raw.ts`](protocol/raw.ts) is what it needs from a message of Discord, also system messages and edits. [`attack.test.ts`](protocol/attack.test.ts) has what outsiders, removed members and a Discord that lies can try in a group, [`roster.test.ts`](protocol/roster.test.ts) is about who is in and out, and [`randomGroups.test.ts`](protocol/randomGroups.test.ts) does that in random order. They share [`attacker.ts`](protocol/attacker.ts). Port these three if you write the rules for groups yourself.
 
 Worth porting too: [`protocol.test.ts`](protocol/protocol.test.ts) for the formats, and [`chat.test.ts`](protocol/chat.test.ts), which simulates chats with devices that are offline, deleted messages and attacks. Its random runs found most of the mistakes in this code.
 
