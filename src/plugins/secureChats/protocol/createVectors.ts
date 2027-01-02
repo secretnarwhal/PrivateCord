@@ -17,7 +17,7 @@ import { BACKUP_ITERATIONS, createDevicesMessage, createQrCodes, EntryKind, fini
 import { createState, DmState, getOutbox, handle, rotate, start } from "./dm";
 import { createGroupKey, createHistory, createJoin, createPair, shareGroupKey } from "./group";
 import { acceptReply, Chat, createConfirm, createInit, createReply, getSafetyCode, NO_KEY_ID, readInit, Session } from "./handshake";
-import { createRequest, encryptText, hexToBytes, startFile, toText, Wanted } from "./messages";
+import { createRequest, encryptText, header, hexToBytes, startFile, toText, Wanted } from "./messages";
 import { shorten } from "./short";
 
 /** Predictable, only for tests */
@@ -172,9 +172,11 @@ const createMessages = () => {
 export function createVectors() {
     const vectors = createMessages();
     const { handshake, texts, group, join, pairWithProof, request, devices, groupTransfer } = vectors;
+    // Made-up bytes, because this version doesn't know that type
+    const roles = toText(concat(header(0x27), createRandom("roles")(1241)));
     const messages = [
         texts[0].message, texts[1].message, handshake.init, handshake.reply, handshake.confirm, request, join.reply, join.confirm, pairWithProof.message, groupTransfer.devicesForPair,
-        group.message, join.groupKey.message, group.shareByBob, join.groupHistory, join.message, devices
+        group.message, join.groupKey.message, group.shareByBob, join.groupHistory, join.message, devices, roles
     ];
     const withoutMark = `.${devices.slice(8)}`;
     return {
@@ -182,7 +184,7 @@ export function createVectors() {
         short: messages.map(message => ({ message, content: shorten(message) })),
         // These are no messages, although they look like one
         notShort: [
-            ".hidden", ".EwThatIsSoLong", `.E${"w".repeat(13)}`, `.EwE${"w".repeat(11)}`, `.${"M".repeat(40)}`, `.JQ${"q".repeat(126)}`, `.AQAA${"a".repeat(60)}`, `.EgAAAAAB${"o".repeat(229)}g`, withoutMark, `.${request.slice(8, -2)}`, `${shorten(texts[0].message)}=`, `${shorten(texts[0].message)} `, `${shorten(handshake.confirm)}AAAA`, shorten(group.message).slice(0, -4),
+            ".hidden", ".EwThatIsSoLong", `.E${"w".repeat(13)}`, `.EwE${"w".repeat(11)}`, `.${"M".repeat(40)}`, `.JQ${"q".repeat(126)}`, `.AQAA${"a".repeat(60)}`, `.EgAAAAAB${"o".repeat(229)}g`, `.J${"w".repeat(1655)}`, `.${roles.slice(8)}`, withoutMark, `.${request.slice(8, -2)}`, `${shorten(texts[0].message)}=`, `${shorten(texts[0].message)} `, `${shorten(handshake.confirm)}AAAA`, shorten(group.message).slice(0, -4),
             // A type that doesn't exist, and key number 0
             `.Fw${shorten(texts[0].message).slice(3)}`, `.AQAAAACO${shorten(texts[0].message).slice(9)}`
         ]

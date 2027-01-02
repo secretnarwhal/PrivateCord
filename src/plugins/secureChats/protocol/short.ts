@@ -11,8 +11,8 @@ import { fromBase64, isEqual, MAGIC, read, toBase64 } from "./bytes";
 
 const MAGIC_TEXT = toBase64(MAGIC);
 const SHORT = /^\.([A-Za-z0-9+/]+)(==)?$/;
-/** REQUEST, GROUP_HISTORY and DEVICES. Only their length can be checked, so a long word or a path could look like one. Nobody ends those with this */
-const MARKED_TYPES = [0x13, 0x25, 0x30];
+/** REQUEST, GROUP_HISTORY, ROLES and DEVICES. Only their length can be checked, so a long word or a path could look like one. Nobody ends those with this */
+const MARKED_TYPES = [0x13, 0x25, 0x27, 0x30];
 const MARK = "==";
 
 /** Larger numbers of a key are possible, but nobody gets there */
@@ -49,6 +49,8 @@ const FORMATS: Record<number, (body: Uint8Array) => boolean> = {
     0x25: body => body.length > 45 && body.length <= 45 + 28 * 50 && (body.length - 45) % 50 === 0,
     // JOIN
     0x26: body => body[8] < 20 && isComplete(body.slice(9 + body[8] * 8), [0x10]),
+    // ROLES, which only newer versions read. This one just hides it
+    0x27: body => body.length === 1241,
     // DEVICES
     0x30: body => body.length >= 29 && body.length <= 29 + 23 * 60 && (body.length - 29) % 60 === 0
 };
