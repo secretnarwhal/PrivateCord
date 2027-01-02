@@ -49,7 +49,7 @@ export const getLabel = ({ isOutdated, isWrongTime, isCopy }: { isOutdated: bool
 export const PHRASES = {
     title: "What others see",
     text: "People without SecureChats see one of these phrases instead of your message. Others with SecureChats see your real message.",
-    off: "Turn this off if somebody with an older version of SecureChats can't read your messages. Everybody else then sees a long text of random letters.",
+    off: "If this is off, everybody without SecureChats sees a long text of random letters.",
     shuffle: "Use a random one each time instead of going in order",
     placeholder: "A phrase or an emoji",
     notWorking: "Discord currently removes what is hidden in phrases. Your messages are sent as a long text of random letters instead, and others with SecureChats can still read them.",
