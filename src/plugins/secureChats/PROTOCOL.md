@@ -120,7 +120,7 @@ Turn short messages into the long form right when they are read, and compare onl
 
 The dot isn't markdown, a mention, a command or a character of base64, and doesn't fit any pattern of version 1. `vectors.json` has both forms of each type in `short`, and texts that are no messages in `notShort`. QR codes, and messages inside of phrases and other messages, don't have a short form.
 
-SecureChats up to 1.1.1-beta5 and Aliucord up to 1.2.2 only know the long form. They show short messages as text that isn't encrypted, skip the keys in them, and go on with their last key, which the others can still read. They may also keep writing with a key that somebody who was removed has. After the update, a device has to read everything since 2027-01-02 again once (the TypeScript version notes that in `readsShort` of each chat). Then it finds the keys that it skipped, who was removed, and all texts.
+SecureChats up to 1.1.1-beta6 and Aliucord up to 1.2.2 only know the long form. They show short messages as text that isn't encrypted, skip the keys in them, and go on with their last key, which the others can still read. They may also keep writing with a key that somebody who was removed has. After the update, a device has to read everything since 2027-01-02 again once (the TypeScript version notes that in `readsShort` of each chat). Then it finds the keys that it skipped, who was removed, and all texts.
 
 ### Invisible text
 
@@ -128,7 +128,7 @@ So that the chat isn't full of base64, a text (type `0x01`) can be hidden inside
 
 **Discord can remove invisible characters**, and it doesn't say which. Variation selectors, which version 1.0 used, arrived as nothing but the phrase. So never post a hidden message without comparing it with what Discord made of it, see "Comparing". An app that can't compare or can't edit messages posts the short form, and only reads hidden ones.
 
-The bytes of the message, without base64, are read as one row of bits, highest bit first. It is filled up with zero bits to a multiple of the bits for each symbol. Each group of bits is one symbol:
+**Leave out the 6 magic bytes.** They would be the same invisible characters in every message. What is hidden starts with the type `01` and the key number. The bytes, without base64, are read as one row of bits, highest bit first. It is filled up with zero bits to a multiple of the bits for each symbol. Each group of bits is one symbol:
 
 | Method | Bits | Symbols for 0, 1, 2, … | UTF-16 units each |
 | --- | --- | --- | --- |
@@ -138,12 +138,29 @@ The bytes of the message, without base64, are read as one row of bits, highest b
 
 - The symbols are directly after the first space (`U+0020`) of the phrase: `Encrypted ` + symbols + `message`. Then they are never at the end, where invisible characters are most likely to be cut off.
 - A phrase without a space, like a single emoji, is posted as phrase + space + symbols + `U+2800`. That last one looks empty, but isn't a space.
-- The result has to have at most 2000 UTF-16 units. With the default phrase, a text of 689 bytes (UTF-8) fits with `dense` and `tags`, and one of 441 bytes with `safe`. Anything longer is posted in the short form.
-- Hidden messages (types from `0x10`) are always posted in the short form.
+- The result has to have at most 2000 UTF-16 units. With the default phrase, a text of 695 bytes (UTF-8) fits with `dense` and `tags`, and one of 447 bytes with `safe`. Anything longer is posted in the short form.
+- Only texts (`0x01`) are hidden. All other types are always posted in the short form, and never found in a phrase without the magic bytes.
+- Post the short form or use another method if reading the result doesn't give the same message again.
 
-To read one, look for the symbols of the 6 magic bytes: first those of `dense` (16 symbols), then `safe` (24), then `tags` (8). From the first place where they are, read until the first character that isn't a symbol of this method. If less than one symbol of bits is left over and these are zeros, the bytes are the message. If not, or if nothing is found, the content is read as it is. What was copied out of a chat can have several. Only the first one counts.
+To read one, try these in this order, and take the first one that works. "Read from" a place means up to the first character that isn't a symbol of this method. It only works if less than one symbol of bits is left over and these are zeros.
+
+1. **With the magic bytes**, which everything up to SecureChats 1.1.1-beta7 and Aliucord 1.2.2 has. Look for their symbols anywhere: first those of `dense` (16 symbols), then `safe` (24), then `tags` (8). Read from the first place of the first method that is found. These bytes are the whole message, with any type. If they can't be read, don't try the other methods, but go on with 2. This has to work forever, but nobody should post it anymore.
+2. **Without them.** Read from directly behind the first space (`U+0020`) of the content, with `dense`, then `safe`, then `tags`. It is a message only if all of this is true:
+   - There are at least 5 different symbols, or all 4 with `safe`. Messages are random, so they always have them. Other tools often write bits with 2 or 3 invisible characters, and `dense` has all those of `safe` too.
+   - The bytes start with `01`, and what comes after that has the format of a text in the table of the [short form](#short-form): at least 47 bytes, and a key number from 1 to 65535.
+
+   Put the 6 magic bytes in front of it, and use only that from then on.
+3. **Variation selectors** of version 1.0, see below.
+
+If nothing is found, it is a normal text, and is shown exactly as it is. People and other plugins use invisible characters too: joiners in emojis and in some languages, tags in flags, and whole texts that are hidden in others. Never remove them, and never call such a text encrypted. InvisibleMessages (StegCloak) doesn't use `U+200B`, and every hidden message starts with it if it isn't in tags, so those two can't be mixed up.
+
+What was copied out of a chat can have several. Only the first one counts. Somebody who writes more words in front of a copied one sees a normal text, except if it has the magic bytes.
 
 Version 1.0 and 1.1 can only read this, and nobody should post it anymore: `phrase || one variation selector for each byte`. A byte below 16 is `U+FE00 + byte`, others are `U+E0100 + byte - 16`. Look for the first place with the 6 selectors of the magic bytes. Everything from there to the end has to be selectors. They show a message with the methods above as its phrase, and can read it after an update.
+
+SecureChats up to 1.1.1-beta7 and Aliucord up to 1.2.2 don't find hidden messages without the magic bytes. They show the phrase as a text that isn't encrypted. Keys are never hidden in a phrase, so nothing has to be read again after the update: then the texts are there. What they post themselves can be read by everybody.
+
+"What Discord sees" in the details of a message shows the base64 of exactly what is hidden: without `PrivDMv2` if the magic bytes aren't there, and with it if they are. Everything else uses the long form.
 
 #### Comparing
 
@@ -152,7 +169,7 @@ Version 1.0 and 1.1 can only read this, and nobody should post it anymore: `phra
 1. Before a hidden message is sent, its content, its long form, the chat and the last message id are saved. If that fails, the short form is sent.
 2. It is compared with everything that Discord says about it: the answer to sending it, MESSAGE_CREATE, MESSAGE_UPDATE, and messages that are loaded again. Discord gives a new message a nonce before it has an id. If there is none, its visible part and time decide which one it is.
 3. If the same message can be read from it, it has arrived. A length that never worked before is loaded from the server once more before this counts.
-4. If not, the message is edited to its short form at once. That is the same message, so everybody can read it. This is tried again until it works or the message is gone, also after a restart. If it is a reply, `allowed_mentions.replied_user` is what it was before, because an edit would change that.
+4. If not, the message is edited to its short form at once. Without the magic bytes, a message that Discord cut is usually a normal text for everybody: until the edit arrives, others see the phrase and that it isn't encrypted. About a fourth of the cuts leave something that still looks like a text, and then it is one that can't be opened. So the sender can't wait for something that looks broken, and has to find its message by the id, the nonce, or what is left of it. That is the same message, so everybody can read it. This is tried again until it works or the message is gone, also after a restart. If it is a reply, `allowed_mentions.replied_user` is what it was before, because an edit would change that.
 5. The method then counts as broken for messages of that length, and the next one is used. Messages with a fourth of that length or less get another chance. If there is no method left, the short form is sent. Phrases without a space are remembered separately.
 6. If Discord refuses a hidden message, it is sent again in the short form.
 
@@ -679,7 +696,7 @@ A backup has no `LINK KEY`, so that a stolen old backup can't be used to read ne
 A port is done when it reads and writes the same bytes as the other platforms, and follows the same rules. This order works well:
 
 1. **X-Wing.** Check the library against [`xwingVectors.json`](protocol/xwingVectors.json): key from seed, encapsulation with fixed randomness, decapsulation.
-2. **Basics.** `LABEL`, `HASH`, `KDF`, `SEAL`, base64, the short form (`short` and `notShort`), invisible text (`hidden` and `hiddenInSelectors` in [`vectors.json`](protocol/vectors.json)). Everything after this depends on them.
+2. **Basics.** `LABEL`, `HASH`, `KDF`, `SEAL`, base64, the short form (`short` and `notShort`), invisible text in [`vectors.json`](protocol/vectors.json): `hidden`, the old `hiddenWithMagic` and `hiddenInSelectors`, `hiddenCases` with what has to be read from several, cut and unusual ones, and `notHidden`, which has to stay as it is. Everything after this depends on them.
 3. **Reading.** Open each text, file, handshake, group key, DEVICES message, transfer and backup in [`vectors.json`](protocol/vectors.json). It has all secrets and results in between, so a difference can be found step by step. This alone is enough to read messages.
 4. **Writing.** What the port makes can be checked by reading it again, and by sending it to somebody with the desktop plugin.
 5. **The rules of 1:1 chats.** Port [`dm.ts`](protocol/dm.ts) function by function. It has no network or UI code: messages go in, and the new state and what to post come out. Writing it again from the text above isn't a good idea, because the difficult cases are in the order of events.

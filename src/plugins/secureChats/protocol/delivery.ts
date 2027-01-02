@@ -120,6 +120,13 @@ const isRemainderOf = (content: string, sent: string) => {
 /** Whether both have the same key, as far as Discord didn't shorten them. The first 19 bytes are the magic, type, epoch and key id */
 const hasSameHead = (text: string, other: string) => other.startsWith(text.replace(/=+$/, "").slice(0, -1).slice(0, 24));
 
+/** Whether some characters are missing, and nothing else is different. Something random that is much shorter could fit by chance */
+const isThinned = (content: string, sent: string) => {
+    let place = 0;
+    for (let i = 0; i < sent.length; i++) if (sent[i] === content[place]) place++;
+    return place === content.length && sent.length < content.length * 2;
+};
+
 const getNames = (method: Method, phrase: string) => isSingle(phrase) ? [method, `${method}-single`] : [method];
 
 export function createDelivery(platform: DeliveryPlatform, userId: string, saved?: DeliveryState) {
@@ -229,7 +236,7 @@ export function createDelivery(platform: DeliveryPlatform, userId: string, saved
         const broken = entries.find(({ messageId }) => messageId)
             ?? entries.filter(entry => nonce && entry.nonce === String(nonce)).pop()
             ?? entries.find(entry => isNew(entry) && !(nonce && entry.nonce) && Math.abs(getTime(id) - entry.sentAt) < MAX_DELAY_MS
-                && isRemainderOf(content, entry.content) && (!isSealed || hasSameHead(text, entry.text)));
+                && isRemainderOf(content, entry.content) && (!isSealed || hasSameHead(text, entry.text) || isThinned(content, entry.content)));
         if (!broken || broken.isBroken) return;
 
         broken.messageId = id;

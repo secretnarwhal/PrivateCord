@@ -55,7 +55,8 @@ const FORMATS: Record<number, (body: Uint8Array) => boolean> = {
     0x30: body => body.length >= 29 && body.length <= 29 + 23 * 60 && (body.length - 29) % 60 === 0
 };
 
-const isComplete = (bytes: Uint8Array, types?: number[]) => {
+/** Whether this is exactly one message of a known type, or of one of these types */
+export const isComplete = (bytes: Uint8Array, types?: number[]) => {
     const type = bytes[MAGIC.length];
     return isEqual(bytes.slice(0, MAGIC.length), MAGIC) && (!types || types.includes(type)) && (FORMATS[type]?.(bytes.slice(MAGIC.length + 1)) ?? false);
 };

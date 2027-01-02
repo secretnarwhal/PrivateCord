@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 
 import { getTime, toSnowflake } from "./bytes";
-import { hide } from "./carrier";
+import { getHidden, getPhrase, hide, hideWithMagic, reveal } from "./carrier";
 import { createRandom } from "./createVectors";
 import { addQrCode, createQrCodes, readQrTransfer, writeTransfer } from "./devices";
 import { ACCOUNT, Account, ChatRecord, createEngine, Engine, Platform, RawMessage } from "./engine";
@@ -24,7 +24,11 @@ export const names: Record<string, string> = { [ALICE]: "alice", [BOB]: "bob", [
 const drain = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)); };
 
 /** Older versions see text that they don't know instead of short messages */
-const toView = ({ isOld }: Pick<Device, "isOld">, message: RawMessage) => isOld && expand(message.text) !== message.text ? { ...message, text: "." } : message;
+const toView = ({ isOld, onlyReadsMagic }: Pick<Device, "isOld" | "onlyReadsMagic">, message: RawMessage) => {
+    const { text } = message;
+    if (isOld && expand(text) !== text) return { ...message, text: "." };
+    return (isOld || onlyReadsMagic) && getPhrase(text) !== undefined && getHidden(text) !== reveal(text) ? { ...message, text: getPhrase(text)! } : message;
+};
 
 /** Whoever changes the text later edits it */
 const createMessage = ({ text: first, ...message }: RawMessage): RawMessage => {
@@ -64,8 +68,8 @@ export function createDiscord() {
     let count = 0;
     const timers: { time: number; resolve(value: unknown): void; }[] = [];
     const devices: Device[] = [];
-    /** Not each of them has a phrase */
-    const hidden = (text: string) => count % 3 && hide(text, "👋", "dense") || shorten(text);
+    /** Not each of them has a phrase, and older versions hide the magic too */
+    const hidden = ({ isOld, onlyReadsMagic }: Device, text: string) => count % 3 && (isOld || onlyReadsMagic ? hideWithMagic : hide)(text, "👋", "dense") || (isOld ? text : shorten(text));
 
     const send = (channelId: string, senderId: string, text: string, movedIds?: string[]) => {
         const message = createMessage({ id: String(BigInt(toSnowflake(now)) + BigInt(count++)), senderId, text, ...movedIds && { movedIds } });
@@ -139,7 +143,7 @@ export function createDiscord() {
         // A key can be replaced right after this
         const sending = device.engine.prepareSend(channelId).then(key => {
             if (typeof key !== "object") return key ?? "plain";
-            const message = send(channelId, device.userId, hidden(device.engine.encrypt(channelId, text, key)));
+            const message = send(channelId, device.userId, hidden(device, device.engine.encrypt(channelId, text, key)));
             const { current } = device.engine.getRecord(channelId)?.group ?? {};
             if (current?.keyId === key.keyId) allowed.set(message.id, current.allowedIds);
             return message;
@@ -154,7 +158,7 @@ export function createDiscord() {
     const edit = async (device: Device, channelId: string, message: RawMessage, text: string) => {
         const key = await device.engine.prepareSend(channelId);
         if (typeof key !== "object") return;
-        message.text = hidden(device.engine.encrypt(channelId, text, key, message.id));
+        message.text = hidden(device, device.engine.encrypt(channelId, text, key, message.id));
         const { current } = device.engine.getRecord(channelId)?.group ?? {};
         allowed.set(message.id, current?.keyId === key.keyId ? current.allowedIds : []);
     };
@@ -180,6 +184,8 @@ export interface Device {
     isOnline: boolean;
     /** Has a version that only knows the long form of messages */
     isOld?: boolean;
+    /** Like 1.1.1-beta7, which doesn't find hidden messages without the magic */
+    onlyReadsMagic?: boolean;
     /** What a Discord that lies doesn't show here */
     hides(message: RawMessage): boolean;
     engine: Engine;

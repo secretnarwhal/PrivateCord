@@ -107,19 +107,26 @@ test("another implementation, which only follows PROTOCOL.md, gets the same keys
 
     const symbols = [0x200b, 0x200c, 0x200d, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064];
     const tags = Array.from({ length: 64 }, (_, i) => 0xe0020 + i);
-    for (const { phrase, method, message, content } of vectors.hidden) {
+    for (const { phrase, method, message, content } of [...vectors.hidden, ...vectors.hiddenWithMagic]) {
         const alphabet = { dense: symbols, safe: symbols.slice(0, 4), tags }[method];
         const shown = Array.from(content).filter(char => !alphabet.includes(char.codePointAt(0)!)).join("");
         assert.equal(shown, phrase.includes(" ") ? phrase : `${phrase} \u2800`);
         const bits = Array.from(content).map(char => alphabet.indexOf(char.codePointAt(0)!)).filter(value => value >= 0)
             .map(value => value.toString(2).padStart(Math.log2(alphabet.length), "0")).join("");
         const bytes = Buffer.from(bits.match(/[01]{8}/g)!.map(byte => parseInt(byte, 2)));
-        assert.equal(bytes.toString("base64"), message);
+        const isOld = bytes.subarray(0, 6).toString("hex") === "3eb8af0ccbf6";
+        assert.equal(isOld, vectors.hiddenWithMagic.some(it => it.content === content));
+        assert.equal(`${isOld ? "" : "PrivDMv2"}${bytes.toString("base64")}`, message);
         assert.equal(Number(bits.slice(bytes.length * 8) || 0), 0);
         assert.equal(content.search(/ [^\w!-~]/), content.indexOf(" "));
         assert.equal(reveal(content), message);
     }
     assert.equal(reveal(vectors.hiddenInSelectors), vectors.texts[0].message);
+    for (const { message, content } of vectors.hiddenCases) assert.equal(reveal(content), message);
+    for (const content of vectors.notHidden) {
+        assert.equal(reveal(content), content);
+        assert.equal(parse(content), undefined);
+    }
     const file = Buffer.from(vectors.file.file, "base64");
     const plainFile = decrypt(kdf(history, "file", u64(ALICE)), file.subarray(20), Buffer.concat([file.subarray(0, 20), u64(DM), u64(ALICE)]));
     const metaEnd = 8 + plainFile.readUInt16BE(6);

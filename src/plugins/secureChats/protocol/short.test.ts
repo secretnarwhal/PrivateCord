@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { concat, MAGIC, toBase64 } from "./bytes";
-import { hide, isBare, reveal } from "./carrier";
+import { hide, hideWithMagic, isBare, reveal } from "./carrier";
 import { createRandom, createVectors } from "./createVectors";
 import { createDevicesMessage, Entry, EntryKind, MAX_ENTRIES } from "./devices";
 import { createGroupKey, createHistory, createJoin, createPair, MAX_HISTORY, MAX_MEMBERS, shareGroupKey } from "./group";
@@ -67,7 +67,7 @@ test("the short form of every message is the same message", () => {
         assert.equal(isHidden(short), isHidden(text));
         assert.equal(isEncryptedText(short), isEncryptedText(text));
         for (const content of [text, short]) assert(isBare(content));
-        const hidden = hide(text, "👋", "dense");
+        const hidden = (isEncryptedText(text) ? hide : hideWithMagic)(text, "👋", "dense");
         if (!hidden) continue;
         assert(!isBare(hidden));
         assert.equal(shorten(hidden), hidden);

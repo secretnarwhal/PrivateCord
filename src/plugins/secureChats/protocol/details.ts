@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { getPhrase, isBare, reveal } from "./carrier";
+import { getHidden, getPhrase } from "./carrier";
 import { ReadResult } from "./engine";
 import { describeProblem, PROBLEMS, Tone } from "./texts";
 
@@ -116,7 +116,7 @@ export function describeDetails(input: DetailsInput): Details {
     const text = result?.kind === "text" ? result : undefined;
     const opened = [...text ? [text] : [], ...openedFiles];
     const phrase = content && result ? getPhrase(content) : undefined;
-    const raw = content && result && !isBare(content) ? reveal(content) : content;
+    const raw = (content && result ? getHidden(content) : undefined) ?? content;
     const main = opened[0];
 
     return {

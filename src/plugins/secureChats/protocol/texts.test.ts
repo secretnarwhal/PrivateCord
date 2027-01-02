@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { hide } from "./carrier";
+import { hide, hideInSelectors, hideWithMagic, METHODS } from "./carrier";
 import { createVectors } from "./createVectors";
 import { describeDetails } from "./details";
 import { ReadResult } from "./engine";
@@ -36,13 +36,24 @@ test("details say who can read a message and what Discord has", () => {
     assert.match(describe({ partner: undefined }).text, /let into this secure chat/);
     assert.equal(describe().raw, raw);
     assert.deepEqual(describe().notes, []);
-    const hidden = describe({ content: hide(raw, "Encrypted message", "dense") });
-    assert.equal(hidden.phrase, "Encrypted message");
-    assert.equal(hidden.raw, raw);
-    assert.doesNotMatch(JSON.stringify(hidden), /secret/);
+
+    // Exactly what is in the chat, so the same 8 characters at the start are only there if they were sent
+    const text = createVectors().texts[0].message;
+    for (const method of METHODS) {
+        for (const [content, expected] of [[hide(text, "Encrypted message", method), text.slice(8)], [hideWithMagic(text, "Encrypted message", method), text]]) {
+            const hidden = describe({ content });
+            assert.equal(hidden.phrase, "Encrypted message");
+            assert.equal(hidden.raw, expected);
+            assert.match(hidden.rows.at(-1)!.value, /see a phrase/);
+            assert.doesNotMatch(JSON.stringify(hidden), /secret/);
+        }
+    }
+    assert.match(text, /^PrivDMv2/);
+    assert.equal(describe({ content: hideInSelectors(text, "👋") }).raw, text);
+    // Without a result it wasn't read as a message
+    assert.equal(describe({ content: "Encrypted message", result: undefined }).raw, "Encrypted message");
 
     // Messages without a phrase are shown as they are, and nobody sees one there
-    const text = createVectors().texts[0].message;
     for (const content of [text, shorten(text)]) {
         const { raw, rows, phrase } = describe({ content });
         assert.equal(raw, content);

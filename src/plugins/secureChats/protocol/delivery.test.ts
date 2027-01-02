@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { toSnowflake } from "./bytes";
-import { isBare, reveal } from "./carrier";
+import { hide, hideWithMagic, isBare, METHODS, reveal } from "./carrier";
 import { createRandom } from "./createVectors";
 import { createDelivery, Delivery, DeliveryPlatform, DeliveryState, SentMessage } from "./delivery";
 import { decryptText, encryptText, isEncryptedText, MAX_TEXT_BYTES, MessageKey, parse } from "./messages";
@@ -39,7 +39,8 @@ const TREATMENTS: Record<string, (content: string) => string> = {
     "allows five in a row": content => content.replace(/((?:[\u200b-\u206f]|\udb40[\udc00-\udc7f]){5})(?:[\u200b-\u206f]|\udb40[\udc00-\udc7f])+/g, "$1"),
     "removes long runs": content => content.replace(/[\u200b-\u206f]{400,}/g, ""),
     "normalizes": content => content.normalize("NFKC"),
-    "replaces them with spaces": content => content.replace(/[\u200b-\u206f]/g, " ").replace(/ +/g, " ").trim(),
+    // Except for the joiners in emojis, which Discord has to keep
+    "replaces them with spaces": content => content.replace(/ [\u200b-\u206f]+/g, " ").trim(),
     "shortens": content => content.slice(0, 200),
     "removes some symbols in a tag": content => content.replace(/\udb40[\udc21\udc22]/g, "").replace(/[\u200b-\u206f]/g, ""),
     "counts bytes": content => Buffer.from(content).subarray(0, 600).toString().replace(/\ufffd$/, "")
@@ -105,7 +106,7 @@ function createDiscord(treat: (content: string) => string, { isLate, phrases, ha
         onError: error => errors.push(error)
     };
     const emit = (event: object) => { if (hasEvents) alice.onEvent(event); };
-    const open = () => { alice = createDelivery(platform, ALICE, disk ? JSON.parse(disk) as DeliveryState : undefined); };
+    const open = (state = disk ? JSON.parse(disk) as DeliveryState : undefined) => { alice = createDelivery(platform, ALICE, state); };
     const pass = async (ms = 120_000) => {
         const end = discord.now + ms;
         for (let i = 0; ; i++) {
@@ -162,9 +163,7 @@ const TEXTS = ["Hi", "Hello 👋", "a".repeat(200), "b".repeat(430), "c".repeat(
 for (const [name, treat] of Object.entries(TREATMENTS)) {
     test(`every message can be read if Discord ${name}`, async () => {
         for (const phrases of Object.values(PHRASES)) {
-            // Without the nonce, a message with another key can't be told from one that was changed
-            const isKeyChanged = name === "removes some symbols in a tag";
-            for (const options of [{}, { hasNonce: isKeyChanged }, { hasEvents: isKeyChanged }, { isLate: true }]) {
+            for (const options of [{}, { hasNonce: false }, { hasEvents: false }, { isLate: true }]) {
                 const { discord, log, errors, say, edit, pass, see, getState } = createDiscord(treat, { ...options, phrases: { phrases } });
                 const expected: string[] = [];
                 for (const text of [...TEXTS, ...TEXTS].reverse()) {
@@ -286,6 +285,56 @@ test("other messages are left alone", async () => {
     await pass();
     assert.equal(discord.edits, 1);
     assert.equal(log[0].content, "Encrypted message");
+});
+
+test("without a nonce, a hidden message of another device isn't taken for one that was changed", async () => {
+    const other: MessageKey = { ...key, keyId: "fedcba9876543210" };
+    for (let i = 0; i < 300; i++) {
+        const { discord, log, pass, emit, post, encrypt, getDelivery } = createDiscord(TREATMENTS["keeps everything"], { hasNonce: false });
+        await getDelivery().hide({ channelId: CHANNEL, text: encrypt("x".repeat(i * 2)) });
+        const method = METHODS[i % METHODS.length];
+        // This device doesn't have that key
+        const content = hide(encryptText("y".repeat(i * 7 % 90), 0, other, place, createRandom(`other ${i}`)), "Encrypted message", method)!;
+        emit({ type: "MESSAGE_CREATE", channelId: CHANNEL, message: { ...post(content), nonce: undefined } });
+        await pass(1000);
+        assert.equal(discord.edits, 0);
+        assert.equal(log[0].content, content);
+    }
+});
+
+test("a message that Discord cut is repaired, and nobody takes it for the whole one before that", async () => {
+    for (const phrases of [["Encrypted message"], ["👋"]]) {
+        // It has 53 bytes without the magic, so 142 symbols
+        for (let length = 1; length < `${phrases[0]} `.length + 130; length++) {
+            const { discord, log, errors, say, pass, see, getState } = createDiscord(content => content.slice(0, length), { phrases: { phrases }, hasNonce: length % 2 === 0 });
+            await say("Hello");
+            assert.equal(discord.edits, 1);
+            assert.match(log[0].content, /^\.AQAA/);
+            await pass();
+            assert.equal(see(log[0]), "Hello");
+            assert.deepEqual(getState().pending, []);
+            assert.deepEqual(errors, []);
+        }
+    }
+});
+
+test("hidden messages with the old magic that were sent right before the update are the same ones", async () => {
+    for (const treatment of ["keeps everything", "removes everything invisible", "shortens"]) {
+        for (const hasNonce of [true, false]) {
+            const { discord, log, encrypt, open, post, pass, see, getDelivery, getState } = createDiscord(TREATMENTS[treatment], { hasNonce });
+            const text = encrypt("x".repeat(100));
+            await getDelivery().hide({ channelId: CHANNEL, text });
+            getDelivery().stop();
+            const content = hideWithMagic(text, "Encrypted message", "dense")!;
+            open({ ...getState(), pending: [{ ...getState().pending[0], content }] });
+            post(discord.treat(content));
+            getDelivery().onConnected();
+            await pass();
+            assert.equal(see(log[0]), "x".repeat(100));
+            assert.equal(discord.edits, treatment === "keeps everything" ? 0 : 1);
+            assert.deepEqual(getState().pending, []);
+        }
+    }
 });
 
 test("an edit and a repair don't get in each other's way", async () => {
